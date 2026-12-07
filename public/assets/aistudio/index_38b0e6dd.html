@@ -1,0 +1,1426 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="description" content="DARK Series: Signal 1986 — a three-season interactive mystery game about radio signals, time fractures and impossible choices.">
+  <meta name="theme-color" content="#07090d">
+  <meta name="color-scheme" content="dark">
+  <title>DARK Series — Signal 1986 v1.23.1</title>
+  <link rel="stylesheet" href="assets/styles.css">
+  <script defer src="assets/game.js"></script>
+</head>
+<body>
+  <a class="skip-link" href="#app">Skip to game</a>
+  <div class="grain" aria-hidden="true"></div>
+  <div class="scanlines" aria-hidden="true"></div>
+
+  <header class="topbar">
+    <a class="brand" href="#" aria-label="DARK Series home">
+      <span class="brand-mark">D</span>
+      <span><strong>DARK SERIES</strong><small>SIGNAL 1986 · v1.23.1</small></span>
+    </a>
+    <div class="top-game-context" id="topGameContext" aria-live="polite">
+      <div><strong id="topEpisodeContext">S1 E1 · THE DEAD FREQUENCY</strong><small id="topLocationContext">RIVER ROAD</small></div>
+      <span class="top-save-state" id="topSaveIndicator">SAVED</span>
+    </div>
+    <div class="top-actions">
+      <button class="icon-btn" id="soundBtn" type="button" aria-pressed="false" title="Game audio">SOUND</button>
+      <button class="icon-btn" id="pauseBtn" type="button" title="Pause game">PAUSE</button>
+    </div>
+  </header>
+
+  <main id="app" tabindex="-1">
+    <section id="landing" class="screen active">
+      <div class="home-shell">
+        <header class="home-topbar">
+          <div class="home-brand">
+            <span class="home-brand-kicker">DARK SERIES</span>
+            <strong>SIGNAL 1986</strong>
+          </div>
+          <button id="landingSettingsBtn" class="home-settings" type="button" aria-label="Open accessibility settings">◐ SETTINGS</button>
+        </header>
+
+        <div class="home-hero">
+          <div class="home-art">
+            <img src="assets/images/cover-signal-1986.webp" fetchpriority="high" decoding="async" alt="Signal 1986 key art showing the main cast, forest, tunnel, radio and bicycle">
+            <div class="home-art-shade"></div>
+            <div class="home-frequency" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span><span></span></div>
+          </div>
+
+          <div class="home-copy">
+            <p class="kicker">ORIGINAL TEMPORAL MYSTERY</p>
+            <h1>Every signal<br><em>has already happened.</em></h1>
+            <p class="home-lead">Follow an impossible broadcast across four years. Find Daniel. Decide whether the loop deserves to survive.</p>
+
+            <div id="returningPlayerCard" class="returning-card hidden">
+              <span>WELCOME BACK</span>
+              <strong id="returningPlayerName">PLAYER</strong>
+              <p id="returningProgress">Season 1 · Episode 1</p>
+              <div class="returning-stats">
+                <div><b id="returningRoute">OBSERVER</b><small>ROUTE</small></div>
+                <div><b id="returningCase">0%</b><small>CASE</small></div>
+              </div>
+            </div>
+
+            <div class="home-actions">
+              <button class="primary xl" id="continueBtn">CONTINUE INVESTIGATION</button>
+              <button class="secondary xl" id="newGameBtn">NEW GAME</button>
+            </div>
+
+            <div class="home-secondary-actions">
+              <button class="text-action" id="chapterBtn">Chapter Select</button>
+              <span>·</span>
+              <button class="text-action" id="galleryBtn">Ending Gallery</button>
+            </div>
+
+            <div id="saveStatus" class="save-status">No active save detected.</div>
+          </div>
+        </div>
+
+        <section class="home-season-strip" aria-label="Season progression">
+          <div class="home-season active" id="homeSeason1">
+            <span>S1</span><strong>THE SIGNAL</strong><small id="homeSeason1Status">AVAILABLE</small>
+          </div>
+          <div class="home-season" id="homeSeason2">
+            <span>S2</span><strong id="homeSeason2Title">THE LOOP</strong><small id="homeSeason2Status">LOCKED</small>
+          </div>
+          <div class="home-season" id="homeSeason3">
+            <span>S3</span><strong id="homeSeason3Title">[REDACTED]</strong><small id="homeSeason3Status">LOCKED</small>
+          </div>
+        </section>
+
+        <footer class="home-meta">
+          <span>15 EPISODES</span><span>INVESTIGATION</span><span>MULTIPLE ENDINGS</span><span>OFFLINE SAVE</span>
+        </footer>
+      </div>
+
+      <div id="landingSettings" class="landing-settings hidden" role="dialog" aria-modal="true" aria-labelledby="landingSettingsTitle">
+        <div class="landing-settings-card">
+          <div class="hint-head">
+            <div><p class="kicker">ACCESSIBILITY</p><strong id="landingSettingsTitle">Before you enter.</strong></div>
+            <button class="icon-btn" id="closeLandingSettingsBtn" aria-label="Close settings">×</button>
+          </div>
+          <div class="setting-row"><span>High Visibility</span><button id="landingVisibilityBtn" class="secondary">TOGGLE</button></div>
+          <div class="setting-row"><span>Reduced Motion</span><button id="reducedMotionBtn" class="secondary">TOGGLE</button></div>
+          <div class="setting-row"><span><strong>Text Size</strong><small>Adjust reading text without scaling the whole interface</small></span><select id="landingTextSizeSelect" class="settings-select"><option value="compact">Compact</option><option value="standard">Standard</option><option value="large">Large</option><option value="xlarge">Extra Large</option></select></div>
+          <div class="setting-row"><span><strong>Game Audio</strong><small>Generated ambience, signal tones and feedback</small></span><button id="landingAudioBtn" class="secondary" aria-pressed="false">OFF</button></div>
+          <div class="setting-row"><span><strong>Audio Captions</strong><small>Show important non-speech sound cues as text</small></span><button id="landingAudioCaptionsBtn" class="secondary" aria-pressed="true">ON</button></div>
+          <p class="setting-note">These preferences are saved locally and can be changed again in-game. No gameplay information depends on sound alone.</p>
+        </div>
+      </div>
+
+      <div id="returnRecap" class="return-recap hidden" role="dialog" aria-modal="true" aria-labelledby="returnRecapTitle">
+        <div class="return-recap-card">
+          <div class="return-recap-head">
+            <div><p class="kicker">PREVIOUSLY · SIGNAL 1986</p><h2 id="returnRecapTitle">Your investigation, in three beats.</h2><p id="returnRecapEpisode">Season 1 · Episode 1</p></div>
+            <button class="icon-btn" id="closeReturnRecapBtn" type="button" aria-label="Close recap">×</button>
+          </div>
+          <div class="return-recap-grid">
+            <article><span>01 · WHAT HAPPENED</span><strong id="returnRecapHappenedTitle">The signal returned.</strong><p id="returnRecapHappened">You followed the case to its current location.</p></article>
+            <article><span>02 · WHAT YOU KNOW</span><strong id="returnRecapKnowTitle">Evidence carried forward</strong><ul id="returnRecapKnow"></ul></article>
+            <article class="current-thread"><span>03 · WHAT YOU WERE DOING</span><strong id="returnRecapThreadTitle">Current lead</strong><p id="returnRecapThread">Resume the investigation.</p></article>
+          </div>
+          <div class="return-recap-actions">
+            <button class="primary" id="resumeFromRecapBtn" type="button">RESUME INVESTIGATION</button>
+            <button class="secondary" id="recapCaseFileBtn" type="button">REVIEW CASE FILE</button>
+          </div>
+          <small class="return-recap-note">The recap only uses evidence and progress already recorded in this save.</small>
+        </div>
+      </div>
+</section>
+
+    <section id="setup" class="screen">
+      <div class="setup-shell">
+        <p class="kicker">WHO ANSWERS THE RADIO?</p>
+        <h2>Enter a name.</h2>
+        <p class="setup-lead">The game will learn who you become from the choices you make.</p>
+        <label class="setup-name">
+          <span>NAME</span>
+          <input id="playerName" maxlength="24" autocomplete="off" placeholder="Your name">
+        </label>
+        <button class="primary xl" id="startGameBtn">ENTER 1986</button>
+        <button class="text-action setup-back" id="setupBackBtn">Return to title</button>
+      </div>
+</section>
+
+    <section id="game" class="screen">
+      <div id="systemUnlockBanner" class="system-unlock-banner hidden" role="status" aria-live="polite">
+        <span class="unlock-mark">◇</span><div><small>NEW INVESTIGATION TOOL</small><strong id="systemUnlockTitle">CASE FILE</strong><p id="systemUnlockText">A new tool is available.</p></div><button id="systemUnlockOpenBtn" class="secondary" type="button">OPEN</button>
+      </div>
+      <aside id="onboardingCoach" class="onboarding-coach hidden" aria-live="polite" aria-label="First Night guide">
+        <div class="onboarding-coach-head"><span>FIRST NIGHT GUIDE</span><button id="dismissOnboardingCoachBtn" type="button" aria-label="Dismiss this tip">×</button></div>
+        <div class="onboarding-coach-body"><small id="onboardingStepLabel">STEP 1 OF 4</small><strong id="onboardingCoachTitle">Look around.</strong><p id="onboardingCoachText">Inspect the room. The game will teach each system when it becomes relevant.</p></div>
+        <div class="onboarding-coach-foot"><div class="onboarding-dots" id="onboardingDots" aria-hidden="true"></div><button class="text-action" id="skipOnboardingBtn" type="button">SKIP GUIDE</button></div>
+      </aside>
+      <aside class="sidebar" id="sidebar">
+        <button class="sidebar-collapse-btn" id="sidebarCollapseBtn" type="button" aria-label="Collapse sidebar" aria-expanded="true" title="Collapse sidebar">‹</button>
+
+        <div class="season-id">
+          <small id="seasonLabel">SEASON 01</small>
+          <strong id="seasonTitle">THE SIGNAL</strong>
+          <span id="episodeLabel">EPISODE 01</span>
+        </div>
+
+        <nav class="side-nav side-nav-v18 side-nav-core" aria-label="Game navigation">
+          <div class="nav-group nav-core-group">
+            <span class="nav-group-label">PLAY & INVESTIGATE</span>
+            <button class="nav-tab active" data-panel="storyPanel" title="Story" data-rail-label="Story"><span class="nav-icon">▶</span><span class="nav-label">STORY</span></button>
+            <button class="nav-tab" data-panel="caseFilePanel" title="Case File" data-rail-label="Case File"><span class="nav-icon">⌕</span><span class="nav-label">CASE FILE</span><b id="clueCount">0</b></button>
+            <button class="nav-tab" data-panel="mapPanel" title="Map" data-rail-label="Map"><span class="nav-icon">⌖</span><span class="nav-label">MAP</span></button>
+            <button class="nav-tab" data-panel="inventoryPanel" title="Inventory" data-rail-label="Inventory"><span class="nav-icon">▣</span><span class="nav-label">INVENTORY</span><b id="inventoryCount">0</b></button>
+          </div>
+
+          <button class="nav-tab nav-more-toggle" id="desktopMoreBtn" type="button" aria-expanded="false" aria-controls="desktopMoreDrawer" title="More sections" data-rail-label="More"><span class="nav-icon">＋</span><span class="nav-label">MORE</span></button>
+
+          <button class="nav-tab arcade-shortcut" id="orbitArcadeBtn" type="button" title="Orbit Arcade" data-rail-label="Orbit Arcade"><span class="nav-icon">▤</span><span class="nav-label"><strong>ORBIT ARCADE</strong><small>FREE PLAY</small></span><b id="arcadeLockMark">LOCKED</b></button>
+
+          <div class="nav-group nav-group-system compact-system-nav" id="contextToolsGroup">
+            <span class="nav-group-label">CONTEXT TOOLS</span>
+            <button class="nav-tab nav-help-btn" id="contextHelpBtn" type="button" title="Player Assist" data-rail-label="Assist"><span class="nav-icon">?</span><span class="nav-label">ASSIST</span></button>
+            <button class="nav-tab signalos-btn context-hidden" id="signalOsBtn" type="button" title="Local terminal" data-rail-label="SignalOS"><span class="nav-icon">&gt;_</span><span class="nav-label">TERMINAL</span></button>
+          </div>
+        </nav>
+
+
+        <div class="desktop-more-drawer hidden" id="desktopMoreDrawer" role="dialog" aria-modal="false" aria-labelledby="desktopMoreTitle">
+          <div class="desktop-more-head"><div><span>MORE</span><strong id="desktopMoreTitle">Casebook & progress</strong></div><button class="icon-btn" id="closeDesktopMoreBtn" type="button" aria-label="Close More menu">×</button></div>
+          <div class="desktop-more-section"><span>CASEBOOK</span>
+            <button class="drawer-nav-btn" data-panel="timelinePanel"><i>◴</i><span><strong>TIMELINE</strong><small>Events across all known years</small></span></button>
+            <button class="drawer-nav-btn" data-panel="relationsPanel"><i>◇</i><span><strong>PEOPLE</strong><small>Relationships and known identities</small></span></button>
+            <button class="drawer-nav-btn" data-panel="journalPanel"><i>≡</i><span><strong>JOURNAL</strong><small>Leads, questions and consequences</small></span></button>
+            <button class="drawer-nav-btn" data-panel="puzzleNotebookPanel"><i>⌗</i><span><strong>PUZZLE NOTEBOOK <b id="notebookActiveCount">0</b></strong><small>Clues, attempts and puzzle progress</small></span></button>
+            <button class="drawer-nav-btn" data-panel="sideMissionsPanel"><i>◆</i><span><strong>SIDE MISSIONS <b id="missionCount">0</b></strong><small>Optional investigations and hidden threads</small></span></button>
+          </div>
+          <div class="desktop-more-section"><span>PROGRESS</span>
+            <button class="drawer-nav-btn" data-panel="seasonPanel"><i>III</i><span><strong>SEASONS</strong><small>Episode and challenge progress</small></span></button>
+            <button class="drawer-nav-btn" data-panel="achievementsPanel"><i>✦</i><span><strong>ACHIEVEMENTS <b id="achievementCount">0</b></strong><small>Unlocked milestones</small></span></button>
+            <button class="drawer-nav-btn" data-panel="endingsPanel"><i>∞</i><span><strong>ENDINGS <b id="endingCount">0</b></strong><small>Known timeline outcomes</small></span></button>
+          </div>
+        </div>
+      </aside>
+
+      <section class="game-main">
+        <div class="game-status-hud" id="gameStatusHud">
+          <button class="game-status-chip" id="hudStatusBtn" type="button" aria-expanded="false" aria-controls="hudStatusPanel">
+            <span class="status-signal-dot" id="hudStatusDot" aria-hidden="true"></span>
+            <span><small>STATUS</small><strong id="hudStatusRoute">OBSERVER</strong></span>
+            <i aria-hidden="true">⌄</i>
+          </button>
+          <div class="game-status-panel hidden" id="hudStatusPanel" role="dialog" aria-modal="false" aria-labelledby="hudStatusTitle">
+            <div class="game-status-head">
+              <div><span>PLAYER STATE</span><strong id="hudStatusTitle">Current path</strong></div>
+              <button class="icon-btn" id="closeHudStatusBtn" type="button" aria-label="Close status">×</button>
+            </div>
+            <div class="route-box">
+              <span>CURRENT PATH</span>
+              <strong id="routeName">UNRESOLVED</strong>
+              <small id="routeHint">Your choices will define the route.</small>
+            </div>
+            <div class="stats">
+              <div><span>TRUST</span><i><b id="trustBar"></b></i><strong id="trustVal">50</strong></div>
+              <div><span>FEAR</span><i><b id="fearBar"></b></i><strong id="fearVal">20</strong></div>
+              <div><span>EVIDENCE</span><i><b id="evidenceBar"></b></i><strong id="evidenceVal">0</strong></div>
+              <div><span>PARADOX</span><i><b id="paradoxBar"></b></i><strong id="paradoxVal">0</strong></div>
+            </div>
+          </div>
+        </div>
+
+        <button id="returnThreadDock" class="return-thread-dock hidden" type="button" aria-label="Return to investigation thread">
+          <span>RETURN TO THREAD</span>
+          <strong id="returnThreadDockTitle">Current lead</strong>
+          <small id="returnThreadDockMeta">Story</small>
+          <i aria-hidden="true">↩</i>
+        </button>
+
+              <div id="rescueTray" class="rescue-tray hidden" aria-live="polite">
+                <div class="rescue-head">
+                  <div><p class="kicker">PLAYER ASSIST</p><strong id="rescueTitle">Need help?</strong></div>
+                  <button id="closeRescueBtn" class="icon-btn" aria-label="Close player assist">×</button>
+                </div>
+                <p id="rescueText">Choose how much help you want.</p>
+                <div class="rescue-orientation">
+                  <button class="secondary" id="rescueRemindBtn">REMIND ME</button>
+                  <button class="secondary" id="rescueMissingBtn">SHOW WHAT'S MISSING</button>
+                </div>
+                <div class="assist-ladder" id="assistLadder" aria-label="Progressive puzzle assistance">
+                  <button class="assist-step" id="rescueHintBtn" data-assist-step="1"><span>1</span><div><strong>HINT</strong><small>Point me in the right direction.</small></div></button>
+                  <button class="assist-step" id="rescueStrongHintBtn" data-assist-step="2"><span>2</span><div><strong>STRONGER HINT</strong><small>Narrow down the rule or pattern.</small></div></button>
+                  <button class="assist-step" id="rescueRevealBtn" data-assist-step="3"><span>3</span><div><strong>REVEAL ONE STEP</strong><small>Show one valid move without finishing it.</small></div></button>
+                  <button class="assist-step" id="rescueAssistBtn" data-assist-step="4"><span>4</span><div><strong>ASSISTED SOLVE</strong><small>Prepare a valid solution for me to confirm.</small></div></button>
+                  <button class="assist-step danger" id="rescueSkipBtn" data-assist-step="5"><span>5</span><div><strong>SKIP PUZZLE</strong><small>Continue with reduced puzzle reward.</small></div></button>
+                </div>
+                <small id="rescuePenalty">Hints do not block progress. Skipping reduces rewards.</small>
+              </div>
+
+              <div id="hintTray" class="hint-tray hidden">
+                <div class="hint-head">
+                  <div><p class="kicker">CONTEXT HINT</p><strong id="hintTitle">Need a nudge?</strong></div>
+                  <button class="icon-btn" id="closeHintBtn" aria-label="Close hint">×</button>
+                </div>
+                <p id="hintText"></p>
+                <div class="hint-actions">
+                  <button class="secondary" id="nextHintBtn">NEXT HINT</button>
+                  <button class="secondary" id="revealStepBtn">REVEAL ONE STEP</button>
+                </div>
+                <small id="hintPenaltyText">Hints are tracked but do not block progress.</small>
+              </div>
+        <div class="mobile-statusbar">
+          <button id="mobileMenuBtn" class="mobile-menu-btn">MENU</button>
+          <div><strong id="mobileSeason">S1 E1</strong><span id="mobileLocation">RIVER ROAD</span></div>
+          <div class="mobile-quick-actions">
+            <button id="mobileObjectiveBtn" class="mobile-menu-btn">NOW</button>
+            <button id="quickInventoryBtn" class="mobile-menu-btn">ITEMS <b id="quickInventoryCount">0</b></button>
+          </div>
+        </div>
+
+        <nav class="mobile-bottom-nav" aria-label="Primary navigation">
+          <button class="mobile-nav-item active" data-mobile-panel="storyPanel"><span>▶</span><b>STORY</b></button>
+          <button class="mobile-nav-item" data-mobile-panel="caseFilePanel"><span>⌕</span><b>CASE</b></button>
+          <button class="mobile-nav-item" data-mobile-panel="mapPanel"><span>⌖</span><b>MAP</b></button>
+          <button class="mobile-nav-item" data-mobile-panel="inventoryPanel"><span>▣</span><b>ITEMS</b></button>
+          <button class="mobile-nav-item" id="mobileMoreBtn" type="button" aria-expanded="false" aria-controls="mobileMoreSheet"><span>＋</span><b>MORE</b></button>
+        </nav>
+        <div id="mobileMoreSheet" class="mobile-more-sheet hidden" aria-label="More game sections">
+          <div class="mobile-more-head"><div><span>MORE</span><small>Casebook · Progress · Tools</small></div><button id="closeMobileMoreBtn" class="icon-btn" type="button">×</button></div>
+          <div class="mobile-more-group"><span>CASEBOOK</span><div class="mobile-more-grid">
+            <button data-mobile-panel="timelinePanel">TIMELINE</button>
+            <button data-mobile-panel="relationsPanel">PEOPLE</button>
+            <button data-mobile-panel="journalPanel">JOURNAL</button>
+            <button data-mobile-panel="puzzleNotebookPanel">PUZZLES</button>
+            <button data-mobile-panel="sideMissionsPanel">SIDE MISSIONS</button>
+          </div></div>
+          <div class="mobile-more-group"><span>PROGRESS</span><div class="mobile-more-grid">
+            <button data-mobile-panel="seasonPanel">SEASONS</button>
+            <button data-mobile-panel="achievementsPanel">ACHIEVEMENTS</button>
+            <button data-mobile-panel="endingsPanel">ENDINGS</button>
+          </div></div>
+          <div class="mobile-more-group"><span>BREAK & TOOLS</span><div class="mobile-more-grid">
+            <button id="mobileArcadeBtn" type="button">ORBIT ARCADE</button>
+            <button id="mobileStatusBtn" type="button">STATUS</button>
+            <button id="mobileAssistBtn" type="button">ASSIST</button>
+            <button id="mobileTerminalBtn" class="context-hidden" type="button">TERMINAL</button>
+          </div></div>
+        </div>
+
+        <div id="storyPanel" class="content-panel active">
+          <div class="scene-head">
+            <div>
+              <p class="kicker" id="locationText">RIVER ROAD / 23:41</p>
+              <h2 id="sceneTitle">The Dead Frequency</h2>
+            </div>
+            <div class="scene-state"><span id="objectiveText">Objective: inspect the room</span></div>
+          </div>
+
+          <div class="episode-flow" aria-label="Episode flow">
+            <div class="flow-step active" data-flow-step="orient"><span>1</span><strong>ORIENT</strong></div>
+            <div class="flow-line"></div>
+            <div class="flow-step" data-flow-step="investigate"><span>2</span><strong>INVESTIGATE</strong></div>
+            <div class="flow-line"></div>
+            <div class="flow-step" data-flow-step="resolve"><span>3</span><strong>RESOLVE</strong></div>
+            <div class="flow-line"></div>
+            <div class="flow-step" data-flow-step="decide"><span>4</span><strong>DECIDE</strong></div>
+          </div>
+
+          <section class="episode-focus episode-focus-rail" id="episodeFocus">
+            <div class="focus-main">
+              <div class="focus-label-stack">
+                <span class="focus-kicker" id="episodeNowLabel">NOW</span>
+                <small class="focus-subline">CURRENT TASK</small>
+              </div>
+              <div class="focus-text-wrap">
+                <strong id="episodeNowText">Look around the room.</strong>
+              </div>
+            </div>
+            <div class="focus-actions">
+              <div class="focus-progress focus-progress-rail">
+                <span id="episodeObjectiveCount">0 / 0</span>
+                <small>OBJECTIVES</small>
+              </div>
+              <button class="primary focus-action-btn" id="episodeFocusActionBtn" type="button">INVESTIGATE</button>
+              <button class="text-action stuck-btn rail-assist-btn" id="stuckBtn">ASSIST</button>
+            </div>
+          </section>
+
+          <section id="pinnedEvidenceTray" class="pinned-evidence-tray hidden" aria-label="Pinned evidence">
+            <div class="pinned-evidence-label"><span>PINNED EVIDENCE</span><small id="pinnedEvidenceCount">0 / 3</small></div>
+            <div id="pinnedEvidenceList" class="pinned-evidence-list"></div>
+            <button id="clearPinnedEvidenceBtn" class="text-action pinned-clear" type="button">CLEAR</button>
+          </section>
+          <div id="paradoxEchoStrip" class="paradox-echo-strip hidden" aria-live="polite">
+            <span id="paradoxEchoType">SIGNAL DRIFT</span>
+            <strong id="paradoxEchoText">A duplicate memory is trying to surface.</strong>
+            <small id="paradoxEchoIndex">∞</small>
+          </div>
+
+          <div class="scene-card">
+            <div class="scene-visual" id="sceneVisual">
+              <img id="sceneImage" class="scene-image" alt="" decoding="async">
+              <div class="scene-image-overlay" aria-hidden="true"></div>
+              <div class="signal-wave" aria-hidden="true"></div>
+              <span class="scene-code" id="sceneCode">86.6 FM</span>
+              <div id="hotspots" class="hotspots" aria-label="Interactive scene hotspots"></div>
+              <div id="sceneDiscoveryToast" class="scene-discovery-toast hidden" aria-live="polite">
+                <span id="sceneDiscoveryType">EVIDENCE DISCOVERED</span>
+                <strong id="sceneDiscoveryTitle">New evidence</strong>
+                <small>CASE FILE UPDATED</small>
+              </div>
+            </div>
+            <div class="scene-copy">
+              <p id="sceneText"></p>
+              <section id="seasonNarrativeLayer" class="season-narrative-layer hidden">
+                <div class="narrative-env">
+                  <span class="narrative-label">ENVIRONMENT</span>
+                  <strong id="narrativeEnvironmentTitle">Temporal environment</strong>
+                  <p id="narrativeEnvironmentText"></p>
+                </div>
+                <div class="narrative-consequence">
+                  <span class="narrative-label">WHAT FOLLOWED YOU HERE</span>
+                  <p id="narrativeConsequenceText"></p>
+                </div>
+              </section>
+
+              <section id="originInsight" class="origin-insight hidden">
+                <div class="origin-insight-head">
+                  <span>ORIGIN DOSSIER</span>
+                  <strong id="originInsightTitle">What the loop is hiding</strong>
+                </div>
+                <p id="originInsightText"></p>
+                <div id="originInsightFacts" class="origin-insight-facts"></div>
+              </section>
+
+              <section id="narrativeEcho" class="narrative-echo hidden" aria-live="polite">
+                <div><span>TEMPORAL ECHO</span><strong id="narrativeEchoTitle">A detail has changed meaning.</strong></div>
+                <p id="narrativeEchoText"></p>
+              </section>
+
+              <details class="objective-drawer" id="objectiveDrawer">
+                <summary>
+                  <span>Episode objectives</span>
+                  <strong id="objectiveSummaryCount">0 / 0</strong>
+                </summary>
+                <div id="objectiveList" class="objective-list"></div>
+              </details>
+
+              <section id="episodeChallenges" class="episode-challenges" aria-label="Episode challenges">
+                <div class="episode-challenges-head">
+                  <div><span>EPISODE CHALLENGES</span><small>Puzzles and interaction gates in this episode</small></div>
+                  <strong id="episodeChallengeCount">0 / 0</strong>
+                </div>
+                <div id="episodeChallengeList" class="episode-challenge-list"></div>
+              </section>
+
+              <section class="play-section investigate-section">
+                <div class="play-section-head">
+                  <div><span class="section-step">STEP 2</span><strong>Investigate the scene</strong></div>
+                  <div class="section-head-actions"><small id="explorationProgress">0 / 0 inspected</small><button id="reviewInvestigationBtn" class="text-action section-review-btn hidden" type="button">REVIEW</button></div>
+                </div>
+                <div class="investigation-hud" id="investigationHud" aria-live="polite">
+                  <div class="investigation-hud-copy">
+                    <span>SCENE SWEEP</span>
+                    <strong id="investigationState">Start by examining the scene.</strong>
+                  </div>
+                  <div class="investigation-meter" aria-hidden="true"><i id="investigationMeter"></i></div>
+                  <small id="investigationRemaining">Nothing examined yet.</small>
+                </div>
+                <div class="action-row">
+                  <div id="exploreActions" class="explore-actions"></div>
+                  <div class="tool-actions">
+                    <button class="secondary tool-btn" id="flashlightBtn" type="button">FLASHLIGHT</button>
+                    <button class="secondary tool-btn investigation-pulse-btn" id="investigationPulseBtn" type="button" title="Temporarily reveal interactable points (V)">PULSE</button>
+                    <button class="secondary tool-btn" id="cassetteBtn" type="button">CASSETTE</button>
+                  </div>
+                </div>
+                <div id="roomNav" class="room-nav"></div>
+
+                <div id="inspectionLog" class="discovery-card hidden" aria-live="polite" aria-label="Investigation discovery">
+                  <div class="discovery-card-head">
+                    <div>
+                      <span id="discoveryCategory">EVIDENCE DISCOVERED</span>
+                      <small id="inspectionSceneRef">INVESTIGATION NOTE</small>
+                    </div>
+                    <div class="discovery-card-tools">
+                      <button id="recentDiscoveriesBtn" class="text-action discovery-history-btn" type="button" aria-expanded="false" aria-controls="recentDiscoveriesPanel">RECENT <span id="recentDiscoveryCount">0</span></button>
+                      <button id="closeDiscoveryBtn" class="text-action discovery-close-btn" type="button" aria-label="Close discovery card">×</button>
+                    </div>
+                  </div>
+                  <strong id="discoveryTitle" class="discovery-title">Scene detail</strong>
+                  <div id="inspectionText"></div>
+                  <div class="discovery-meta-row"><span id="discoveryCaseUpdate">CASE FILE UPDATED</span><small>Recorded in this investigation</small></div>
+                  <div id="inspectionActions"></div>
+                </div>
+
+                <div id="recentDiscoveriesPanel" class="recent-discoveries-panel hidden" aria-label="Recent discoveries">
+                  <div class="recent-discoveries-head"><div><span>RECENT DISCOVERIES</span><small>Latest investigation records</small></div><button id="closeRecentDiscoveriesBtn" class="text-action" type="button">CLOSE</button></div>
+                  <div id="recentDiscoveriesList" class="recent-discoveries-list"></div>
+                  <button id="recentToCaseFileBtn" class="secondary recent-case-btn" type="button">VIEW CASE FILE</button>
+                </div>
+              </section>
+
+              <div id="dialogueBox" class="dialogue-box dialogue-focus-card cinematic-dialogue hidden" aria-live="polite" aria-label="Active conversation">
+                <div class="dialogue-focus-head cinematic-dialogue-head">
+                  <div class="dialogue-live-meta">
+                    <span class="dialogue-live-dot" aria-hidden="true"></span>
+                    <div>
+                      <span id="dialogueModeLabel">CONVERSATION</span>
+                      <small id="dialogueContext">LIVE SCENE</small>
+                    </div>
+                  </div>
+                  <div class="dialogue-head-actions">
+                    <span id="dialogueChoiceAck" class="dialogue-choice-ack hidden" aria-live="polite">CHOICE RECORDED</span>
+                    <button id="dialogueTranscriptBtn" class="text-action dialogue-transcript-btn" type="button" aria-expanded="false" aria-controls="dialogueTranscript">TRANSCRIPT</button>
+                    <strong id="dialogueProgress">1 OF 1</strong>
+                  </div>
+                </div>
+
+                <div class="dialogue-stage">
+                  <aside class="dialogue-character" aria-label="Current speaker">
+                    <div class="dialogue-portrait" id="dialoguePortrait" aria-hidden="true">
+                      <span id="dialogueInitials">?</span>
+                    </div>
+                    <div class="dialogue-character-copy">
+                      <div class="dialogue-speaker" id="dialogueSpeaker"></div>
+                      <small id="dialogueRole">UNKNOWN</small>
+                    </div>
+                  </aside>
+
+                  <div class="dialogue-content">
+                    <div id="dialogueEcho" class="dialogue-echo hidden" aria-live="polite">
+                      <span>◇ TEMPORAL ECHO</span>
+                      <p id="dialogueEchoText"></p>
+                    </div>
+                    <div class="dialogue-text" id="dialogueText"></div>
+                    <div class="dialogue-response-head">
+                      <span>YOUR RESPONSE</span>
+                      <small>1–4 keys also work</small>
+                    </div>
+                    <div class="dialogue-options" id="dialogueOptions"></div>
+                  </div>
+                </div>
+
+                <div id="dialogueTranscript" class="dialogue-transcript hidden" aria-label="Conversation transcript">
+                  <div class="dialogue-transcript-head">
+                    <span>CONVERSATION LOG</span>
+                    <small>Completed exchanges from this scene</small>
+                  </div>
+                  <div id="dialogueTranscriptList" class="dialogue-transcript-list"></div>
+                </div>
+              </div>
+
+              <section class="play-section resolve-section" id="puzzleZone">
+                <div class="play-section-head">
+                  <div><span class="section-step">STEP 3</span><strong>Resolve what blocks you</strong></div>
+                  <div class="section-head-actions"><small id="resolveStatus">No active obstacle</small><button id="puzzleFocusAssistBtn" class="text-action puzzle-focus-only hidden" type="button">ASSIST</button><button id="puzzleFocusBtn" class="text-action puzzle-focus-btn hidden" type="button" aria-pressed="false">FOCUS</button><button id="reviewResolveBtn" class="text-action section-review-btn hidden" type="button">REVIEW</button></div>
+                </div>
+                <div id="puzzlePinnedEvidence" class="puzzle-pinned-evidence hidden" aria-label="Pinned evidence in puzzle focus"></div>
+
+                <div id="radioPuzzle" class="puzzle puzzle-workbench radio-workbench hidden">
+                  <div class="puzzle-console-head"><div><p class="puzzle-label">TUNE THE FREQUENCY</p><strong>ANALOG SIGNAL RECEIVER</strong></div><span id="radioSignalState" class="console-status">STATIC</span></div>
+                  <div class="radio-console">
+                    <div class="radio-readout"><span class="frequency"><span id="freqDisplay">87.0</span> FM</span><small>DEAD BAND RECEIVER</small></div>
+                    <div class="radio-signal-meter" aria-label="Signal strength"><i id="radioSignalMeter"></i></div>
+                    <pre id="radioSpectrum" class="ascii-spectrum" aria-label="ASCII radio spectrum"></pre>
+                    <div class="radio-band-scale" aria-hidden="true"><span>82.0</span><span>86.6</span><span>92.0</span></div>
+                    <input id="freqSlider" type="range" min="820" max="920" value="870" aria-label="Radio frequency">
+                  </div>
+                  <button id="tuneBtn" class="secondary xl">LOCK SIGNAL</button>
+                  <small class="puzzle-clue">The transmission repeats the digits <strong>8 · 6 · 6</strong>.</small>
+                </div>
+
+                <div id="codePuzzle" class="puzzle hidden">
+                  <p class="puzzle-label">CASSETTE CODE</p>
+                  <div class="code-row">
+                    <input id="codeInput" inputmode="numeric" maxlength="4" placeholder="____" aria-label="Four digit code">
+                    <button id="codeBtn" class="secondary">DECODE</button>
+                  </div>
+                  <small>Look at the years you have already encountered.</small>
+                </div>
+
+                <div id="lockPuzzle" class="puzzle hidden">
+                  <p class="puzzle-label">MECHANICAL LOCK</p>
+                  <div class="lock-grid" id="lockGrid"></div>
+                  <button id="lockBtn" class="secondary">TRY COMBINATION</button>
+                  <small>The lock uses three symbols found across earlier scenes.</small>
+                </div>
+
+                <div id="fusePuzzle" class="puzzle hidden">
+                  <p class="puzzle-label">BASEMENT POWER</p>
+                  <div class="fuse-grid" id="fuseGrid"></div>
+                  <button id="fuseBtn" class="secondary">RESTORE POWER</button>
+                  <small>Bring the three circuits into balance.</small>
+                </div>
+
+                <div id="lockerPuzzle" class="puzzle puzzle-workbench locker-workbench hidden">
+                  <div class="puzzle-console-head"><div><p class="puzzle-label">TUNNEL SERVICE LOCKER</p><strong>3-DIGIT MECHANICAL CODE</strong></div><span class="console-status">LOCKED</span></div>
+                  <div id="lockerDigits" class="mechanical-code-readout" aria-hidden="true"><span>_</span><span>_</span><span>_</span></div>
+                  <div class="code-row">
+                    <input id="lockerInput" inputmode="numeric" maxlength="3" placeholder="___" aria-label="Three digit locker code">
+                    <button id="lockerBtn" class="secondary">UNLOCK</button>
+                  </div>
+                  <small class="puzzle-clue">The code is hidden in Daniel's disappearance timeline.</small>
+                </div>
+
+                <div id="arcadePuzzle" class="puzzle hidden">
+                  <p class="puzzle-label">ARCADE CIRCUIT ROUTING</p>
+                  <div class="arcade-grid" id="arcadeGrid"></div>
+                  <button id="arcadeBtn" class="secondary">ROUTE SIGNAL</button>
+                  <small>Connect the left input to the right output.</small>
+                </div>
+                <div id="familyWallPuzzle" class="puzzle hidden">
+                  <p class="puzzle-label">FAMILY WALL RECONSTRUCTION</p>
+                  <div class="family-wall-grid" id="familyWallGrid"></div>
+                  <button id="familyWallBtn" class="secondary">VERIFY LINKS</button>
+                  <small>Select the links in chronological evidence order. Numbers show your sequence.</small>
+                </div>
+
+                <div id="doorTimePuzzle" class="puzzle hidden">
+                  <p class="puzzle-label">02:12 TEMPORAL DOOR</p>
+                  <div class="time-sequence" id="doorTimeSequence"></div>
+                  <button id="doorTimeBtn" class="secondary">STABILISE DOOR</button>
+                  <small>Select the three years in the order the door must stabilise.</small>
+                </div>
+
+                <div id="photoComparePuzzle" class="puzzle puzzle-workbench photo-workbench hidden">
+                  <div class="puzzle-console-head"><div><p class="puzzle-label">PHOTOGRAPH COMPARISON</p><strong>ARCHIVE IDENTITY MATCH</strong></div><span class="console-status">COMPARE</span></div>
+                  <div class="photo-archive-pair" aria-label="Archive photographs from 1953 and 1986">
+                    <figure><div class="archive-photo archive-photo-1953"><span>POWER SITE</span><b>1953</b></div><figcaption>ARCHIVE FRAME A · 1953</figcaption></figure>
+                    <div class="photo-link-mark" aria-hidden="true">⇄</div>
+                    <figure><div class="archive-photo archive-photo-1986"><span>BLACKWOOD FILE</span><b>1986</b></div><figcaption>ARCHIVE FRAME B · 1986</figcaption></figure>
+                  </div>
+                  <span class="puzzle-prompt">SELECT THE IDENTITY THAT APPEARS IN BOTH RECORDS</span>
+                  <div class="photo-compare-grid" id="photoCompareGrid"></div>
+                  <button id="photoCompareBtn" class="secondary">CONFIRM MATCH</button>
+                  <small class="puzzle-clue">Compare identity and facial structure rather than clothing or apparent age.</small>
+                </div>
+
+                <div id="nullRoomPuzzle" class="puzzle hidden">
+                  <p class="puzzle-label">NULL ROOM SEQUENCE</p>
+                  <div class="null-sequence-grid" id="nullSequenceGrid"></div>
+                  <button id="nullRoomBtn" class="secondary">LOCK SEQUENCE</button>
+                  <small>Select Daniel's memories in the order they occurred for him.</small>
+                </div>
+
+                <div id="coilPuzzle" class="puzzle hidden">
+                  <p class="puzzle-label">FIRST COIL CALIBRATION</p>
+                  <div class="coil-grid" id="coilGrid"></div>
+                  <button id="coilBtn" class="secondary">CALIBRATE COIL</button>
+                  <small>Balance resonance without overloading Emil's prototype.</small>
+                </div>
+
+                <div id="voicePuzzle" class="puzzle hidden">
+                  <p class="puzzle-label">FIRST VOICE DECODER</p>
+                  <div class="voice-lines" id="voiceLines"></div>
+                  <button id="voiceBtn" class="secondary">ASSEMBLE MESSAGE</button>
+                  <small>Assemble the voice fragments into a coherent transmission.</small>
+                </div>
+
+                <div id="subjectPuzzle" class="puzzle hidden">
+                  <p class="puzzle-label">SUBJECT 33 RECORD MATCH</p>
+                  <div class="subject-grid" id="subjectGrid"></div>
+                  <button id="subjectBtn" class="secondary">VERIFY SUBJECT</button>
+                  <small>Select only the four facts that together prove the Subject 33 contradiction.</small>
+                </div>
+
+                <div id="operatorPuzzle" class="puzzle hidden">
+                  <p class="puzzle-label">OPERATOR HANDSHAKE</p>
+                  <div class="operator-grid" id="operatorGrid"></div>
+                  <button id="operatorBtn" class="secondary">CONFIRM OPERATOR</button>
+                  <small>Identify the version responsible for the instructions.</small>
+                </div>
+
+                <div id="originPuzzle" class="puzzle hidden">
+                  <p class="puzzle-label">ORIGIN SYNCHRONISATION</p>
+                  <div class="origin-grid" id="originGrid"></div>
+                  <button id="originBtn" class="secondary">SYNCHRONISE YEARS</button>
+                  <small>Synchronise the years in recurrence order, then confirm the theory that explains the overlap.</small>
+                </div>
+
+                <div id="cassettePlayer" class="cassette-player hidden">
+                  <div class="cassette-top">
+                    <div>
+                      <p class="puzzle-label">PORTABLE CASSETTE PLAYER</p>
+                      <strong id="cassetteTitle">No cassette loaded</strong>
+                    </div>
+                    <button class="secondary" id="closeCassetteBtn">CLOSE</button>
+                  </div>
+                  <div class="cassette-deck" id="cassetteDeck">
+                    <div class="cassette-transport-head">
+                      <span id="cassetteTransportState">STOPPED</span>
+                      <strong id="cassetteTime">00:00 / 00:00</strong>
+                    </div>
+                    <div class="cassette-waveform" id="cassetteWaveform" aria-label="Cassette signal waveform"></div>
+                    <div class="cassette-progress" aria-hidden="true"><i id="cassetteProgressBar"></i></div>
+                    <div class="cassette-reels" aria-hidden="true"><span></span><i></i><span></span></div>
+                  </div>
+                  <div class="tape-controls">
+                    <button class="secondary" id="playCassetteBtn">PLAY</button>
+                    <button class="secondary" id="rewindCassetteBtn">REWIND</button>
+                  </div>
+                  <p id="cassetteTranscript">Find a cassette to unlock playback.</p>
+                </div>
+              </section>
+
+              <section class="decision-zone" id="decisionZone">
+                <div class="play-section-head">
+                  <div><span class="section-step">STEP 4</span><strong>Make the episode decision</strong></div>
+                  <small id="decisionStatus">Investigate before deciding</small>
+                </div>
+                <div id="decisionLock" class="decision-lock">
+                  <strong>Not ready yet.</strong>
+                  <span id="decisionLockText">Complete more of the episode first.</span>
+                  <button id="decisionGuideBtn" class="secondary decision-guide hidden" type="button">SHOW NEXT STEP</button>
+                </div>
+                <div id="decisionCinematicHeader" class="decision-cinematic-header hidden">
+                  <span>THE SIGNAL IS WAITING.</span>
+                  <strong id="decisionCinematicTitle">Choose what survives the loop.</strong>
+                  <p id="decisionCinematicContext">Only consequences supported by what you have learned are shown.</p>
+                </div>
+                <div id="endingRiskPreview" class="ending-risk-preview hidden">
+                  <span>WHAT YOU UNDERSTAND IS AT RISK</span>
+                  <p id="endingRiskText"></p>
+                </div>
+                <div id="decisionKnownFacts" class="decision-known-facts hidden"></div>
+                <div id="choices" class="choices"></div>
+              </section>
+            </div>            </div>
+          </div>
+
+          <section id="episodeOutcome" class="episode-outcome hidden" aria-live="polite">
+            <div class="outcome-topline">
+              <span class="outcome-status-dot"></span>
+              <span>DECISION LOCKED IN</span>
+              <span id="outcomeEpisodeRef">S1 · E1</span>
+            </div>
+            <div class="outcome-head">
+              <div>
+                <p class="kicker">CHOICE RECORDED</p>
+                <h3 id="outcomeTitle">What changed?</h3>
+              </div>
+              <span class="autosave-chip">AUTOSAVED</span>
+            </div>
+            <p id="outcomeResult" class="outcome-result"></p>
+            <div id="outcomeChanges" class="outcome-changes"></div>
+            <div id="episodeHook" class="episode-hook hidden">
+              <span>NEXT TRANSMISSION</span>
+              <strong id="episodeHookTitle"></strong>
+              <p id="episodeHookText"></p>
+            </div>
+            <div class="outcome-impact">
+              <div><span>ROUTE</span><strong id="outcomeRoute">OBSERVER</strong></div>
+              <div><span>CASE</span><strong id="outcomeCase">0%</strong></div>
+              <div><span>NEXT</span><strong id="outcomeNext">Episode 2</strong></div>
+            </div>
+            <div class="outcome-actions">
+              <button class="primary xl" id="continueEpisodeBtn">CONTINUE</button>
+              <button class="secondary xl" id="outcomeCaseBtn">REVIEW CASE FILE</button>
+            </div>
+          </section>
+
+          <div class="episode-progress">
+            <span id="progressText">Season 1 · Episode 1 of 5</span>
+            <div><b id="progressBar"></b></div>
+          </div>
+        </div>
+
+        <div id="mapPanel" class="content-panel">
+          <div class="panel-head map-head">
+            <div>
+              <p class="kicker">TEMPORAL NAVIGATION</p>
+              <h2>The town changes when the year changes.</h2>
+            </div>
+            <div class="map-year-switcher" aria-label="Map year">
+              <button class="map-year-btn" data-map-year="1920">1920</button>
+              <button class="map-year-btn" data-map-year="1953">1953</button>
+              <button class="map-year-btn active" data-map-year="1986">1986</button>
+              <button class="map-year-btn" data-map-year="2019">2019</button>
+            </div>
+          </div>
+
+          <div class="map-layout">
+            <section class="map-canvas-wrap">
+              <div class="map-toolbar">
+                <div class="map-legend">
+                  <span><i class="legend-dot current"></i>Current</span>
+                  <span><i class="legend-dot unresolved"></i>Evidence remains</span>
+                  <span><i class="legend-dot cleared"></i>Investigation complete</span>
+                  <span><i class="legend-dot anomaly"></i>Temporal activity</span>
+                  <span><i class="legend-dot locked"></i>Unknown</span>
+                </div>
+                <div class="map-status">
+                  <span>ACTIVE YEAR</span>
+                  <strong id="activeMapYear">1986</strong>
+                  <small id="mapCurrentContext">YOU ARE HERE · RIVER ROAD</small>
+                </div>
+              </div>
+              <div id="mapInvestigationSummary" class="map-investigation-summary" aria-live="polite"></div>
+              <div id="townMap" class="town-map" aria-label="Interactive temporal town map">
+                <svg id="routeLayer" class="route-layer" aria-hidden="true"></svg>
+                <div class="map-terrain"></div>
+                <div id="mapNodes" class="map-nodes"></div>
+              </div>
+
+              <div id="mapAlerts" class="map-alerts"></div>
+            </section>
+
+            <aside class="map-detail" id="mapDetail">
+              <div class="map-detail-empty">
+                <p class="kicker">LOCATION FILE</p>
+                <h3>Select a location.</h3>
+                <p>Discovered locations show evidence, unresolved puzzles, available routes and temporal variants.</p>
+              </div>
+            </aside>
+          </div>
+
+          <div class="mobile-map-list">
+            <p class="kicker">LOCATIONS</p>
+            <div id="mobileMapList" class="map-list"></div>
+          </div>
+        </div>
+
+        <div id="inventoryPanel" class="content-panel">
+          <div class="panel-head info-page-head">
+            <div>
+              <p class="kicker">INVENTORY</p>
+              <h2>Carry only what can change the investigation.</h2>
+              <p>See what is useful now, what is evidence, and what can unlock a later route.</p>
+            </div>
+            <div class="info-summary">
+              <span>RECOVERED</span>
+              <strong id="inventorySummaryCount">0 / 8</strong>
+            </div>
+          </div>
+
+          <div id="relevantInventory" class="relevant-inventory hidden"></div>
+
+          <div class="inventory-controls-v11">
+            <div class="info-tabs" role="tablist" aria-label="Inventory filters">
+              <button class="info-tab active" data-inventory-filter="all">ALL</button>
+              <button class="info-tab" data-inventory-filter="relevant">RELEVANT NOW</button>
+              <button class="info-tab" data-inventory-filter="tools">TOOLS</button>
+              <button class="info-tab" data-inventory-filter="evidence">EVIDENCE</button>
+              <button class="info-tab" data-inventory-filter="access">ACCESS</button>
+            </div>
+            <button class="secondary" id="inspectAllBtn">REVIEW KEY ITEMS</button>
+          </div>
+
+          <div class="inventory-layout-v11">
+            <div id="inventoryGrid" class="inventory-grid inventory-grid-v11"></div>
+            <aside id="inventoryDetail" class="inventory-detail-v11">
+              <p class="kicker">ITEM DETAIL</p>
+              <h3>Select an item.</h3>
+              <p>Its purpose, relevance and known temporal connections will appear here.</p>
+            </aside>
+          </div>
+        </div>
+
+        <div id="timelinePanel" class="content-panel">
+          <div class="panel-head info-page-head">
+            <div>
+              <p class="kicker">TIMELINE</p>
+              <h2>What happened, when—and what still does not fit.</h2>
+              <p>Track confirmed events across the four active years without losing sight of unresolved temporal contradictions.</p>
+            </div>
+            <div class="info-summary">
+              <span>CURRENT YEAR</span>
+              <strong id="timelineCurrentYear">1986</strong>
+            </div>
+          </div>
+
+          <div class="info-tabs timeline-filters" role="tablist" aria-label="Timeline filters">
+            <button class="info-tab active" data-timeline-filter="all">ALL</button>
+            <button class="info-tab" data-timeline-filter="confirmed">CONFIRMED</button>
+            <button class="info-tab" data-timeline-filter="unresolved">UNRESOLVED</button>
+          </div>
+          <div class="timeline-intelligence-controls">
+            <div class="timeline-year-filter" aria-label="Filter by year">
+              <button class="timeline-year-chip active" data-timeline-year="all">ALL YEARS</button>
+              <button class="timeline-year-chip" data-timeline-year="1920">1920</button>
+              <button class="timeline-year-chip" data-timeline-year="1953">1953</button>
+              <button class="timeline-year-chip" data-timeline-year="1986">1986</button>
+              <button class="timeline-year-chip" data-timeline-year="2019">2019</button>
+            </div>
+            <label class="timeline-person-filter"><span>PERSON</span><select id="timelinePersonFilter"><option value="all">Everyone</option></select></label>
+          </div>
+
+          <div class="timeline-layout-v11">
+            <section class="timeline-rail-wrap">
+              <div id="timelineV11" class="timeline-v11"></div>
+            </section>
+            <aside class="timeline-side">
+              <section class="info-card">
+                <p class="kicker">TEMPORAL PATTERN</p>
+                <strong>33-year recurrence</strong>
+                <p id="timelinePatternText">The years are connected, but the full pattern is not yet proven.</p>
+              </section>
+              <section class="info-card timeline-detail-card" id="timelineDetailCard">
+                <p class="kicker">EVENT DETAIL</p>
+                <div id="timelineEventDetail"><strong>Select an unlocked event.</strong><p>Evidence, people and temporal implications will appear here.</p></div>
+              </section>
+              <section class="info-card">
+                <p class="kicker">TEMPORAL CONFLICTS</p>
+                <div id="timelineConflicts"></div>
+              </section>
+              <section class="info-card">
+                <p class="kicker">UNRESOLVED</p>
+                <div id="timelineUnresolved"></div>
+              </section>
+            </aside>
+          </div>
+        </div>
+<div id="caseFilePanel" class="content-panel">
+          <div class="panel-head case-file-head">
+            <div>
+              <p class="kicker">CASE FILE</p>
+              <h2>Build the truth from what you actually found.</h2>
+            </div>
+            <div class="case-progress-box">
+              <span>CASE RESOLUTION</span>
+              <strong id="caseProgressText">0%</strong>
+            </div>
+          </div>
+
+          <div class="case-progress-track"><b id="caseProgressBar"></b></div>
+
+          <div class="case-file-tabs" role="tablist" aria-label="Case File sections">
+            <button class="case-file-tab active" data-case-view="board" role="tab" aria-selected="true">KNOWN</button>
+            <button class="case-file-tab" id="caseTheoryTab" data-case-view="theories" role="tab" aria-selected="false">THEORIES</button>
+            <button class="case-file-tab" id="caseContradictionTab" data-case-view="contradictions" role="tab" aria-selected="false">CONTRADICTIONS <b id="contradictionTabCount">0</b></button>
+            <button class="case-file-tab" data-case-view="archive" role="tab" aria-selected="false">ARCHIVE</button>
+          </div>
+
+          <section id="caseViewBoard" class="case-view active">
+            <div class="deduction-summary" aria-label="Deduction status">
+              <div><span>KNOWN EVIDENCE</span><strong id="knownEvidenceCount">0</strong></div>
+              <div><span>SUPPORTED LINKS</span><strong id="supportedLinkCount">0</strong></div>
+              <div class="contradiction-summary"><span>OPEN CONTRADICTIONS</span><strong id="openContradictionCount">0</strong></div>
+            </div>
+            <div class="case-layout">
+              <div class="case-board-shell">
+                <div id="caseBoard" class="case-board visual-board" aria-label="Evidence board">
+                  <svg id="caseThreadLayer" class="thread-layer" aria-hidden="true"></svg>
+                </div>
+              </div>
+
+              <aside class="case-sidebar">
+                <section class="connection-tray">
+                  <p class="kicker">CONNECT EVIDENCE</p>
+                  <div class="selected-evidence">
+                    <div><span>FIRST</span><strong id="caseFirst">Select evidence</strong></div>
+                    <div class="connector-symbol">↕</div>
+                    <div><span>SECOND</span><strong id="caseSecond">Select evidence</strong></div>
+                  </div>
+                  <button class="primary full" id="connectEvidenceBtn" disabled>CONNECT</button>
+                  <button class="secondary full" id="pinSelectedEvidenceBtn" disabled>PIN SELECTED</button>
+                  <button class="secondary full" id="clearEvidenceBtn">CLEAR</button>
+                  <p id="connectionFeedback" class="connection-feedback">Choose two evidence nodes.</p>
+                </section>
+
+                <section class="open-questions">
+                  <p class="kicker">OPEN QUESTIONS</p>
+                  <div id="questionList"></div>
+                </section>
+              </aside>
+            </div>
+
+            <div id="caseConclusions" class="case-conclusions"></div>
+          </section>
+
+          <section id="caseViewTheories" class="case-view">
+            <div class="panel-head compact-head">
+              <div><p class="kicker">THEORIES</p><h3>What the evidence now supports.</h3></div>
+              <span id="theoryCountLabel" class="case-count-pill">0 / 0 resolved</span>
+            </div>
+            <div id="theoryGrid" class="theory-grid"></div>
+          </section>
+
+          <section id="caseViewContradictions" class="case-view">
+            <div class="panel-head compact-head">
+              <div><p class="kicker">TEMPORAL CONTRADICTIONS</p><h3>Facts that cannot coexist under ordinary time.</h3><p>Contradictions are not failed deductions. They are pressure points in the timeline. Resolve related evidence and theories to explain them.</p></div>
+              <span id="contradictionCountLabel" class="case-count-pill">0 open</span>
+            </div>
+            <div id="contradictionGrid" class="contradiction-grid"></div>
+          </section>
+
+          <section id="caseViewArchive" class="case-view">
+            <div class="panel-head compact-head">
+              <div><p class="kicker">ARCHIVE</p><h3>Every recovered item, image and recording.</h3></div>
+            </div>
+            <div id="caseArchiveGrid" class="archive-grid"></div>
+          </section>
+        </div>
+
+        <div id="relationsPanel" class="content-panel">
+          <div class="panel-head info-page-head">
+            <div>
+              <p class="kicker">PEOPLE</p>
+              <h2>Who matters to the loop—and what they know about you.</h2>
+              <p>Relationships affect dialogue, routes and endings. Some people exist in more than one year.</p>
+            </div>
+            <div class="info-summary">
+              <span>CLOSEST LINK</span>
+              <strong id="closestRelation">—</strong>
+            </div>
+          </div>
+
+          <div class="people-layout-v11">
+            <div id="relationsGrid" class="people-grid-v11"></div>
+            <aside id="personDetail" class="person-detail-v11">
+              <p class="kicker">PERSON FILE</p>
+              <h3>Select a person.</h3>
+              <p>Known years, relationship status and narrative significance will appear here.</p>
+            </aside>
+          </div>
+        </div>
+
+        <div id="achievementsPanel" class="content-panel">
+          <div class="panel-head"><p class="kicker">ACHIEVEMENTS</p><h2>What this timeline remembers.</h2></div>
+          <div id="achievementGrid" class="achievement-grid"></div>
+        </div>
+
+        <div id="endingsPanel" class="content-panel">
+          <div class="panel-head"><p class="kicker">ENDING ARCHIVE</p><h2>Every way the signal can end.</h2></div>
+          <div id="endingGrid" class="ending-grid"></div>
+        </div>
+
+        <div id="journalPanel" class="content-panel">
+          <div class="panel-head">
+            <div>
+              <p class="kicker">INVESTIGATION JOURNAL</p>
+              <h2>What matters right now.</h2>
+              <p class="panel-intro">A concise field journal of current leads, unresolved questions and consequences. Use Case File when you want to make deductions.</p>
+            </div>
+            <div class="journal-count"><strong id="journalLeadCount">0</strong><span>ACTIVE LEADS</span></div>
+          </div>
+          <div class="journal-layout">
+            <section>
+              <div class="journal-section-head"><span>CURRENT LEADS</span><small>What the investigation supports</small></div>
+              <div id="journalLeads" class="journal-list"></div>
+            </section>
+            <aside>
+              <div class="journal-section-head"><span>OPEN QUESTIONS</span><small>What still does not fit</small></div>
+              <div id="journalQuestions" class="journal-list compact"></div>
+              <div class="journal-section-head consequence-head"><span>CONSEQUENCES</span><small>What your choices changed</small></div>
+              <div id="journalConsequences" class="journal-list compact"></div>
+            </aside>
+          </div>
+        </div>
+
+        <div id="puzzleNotebookPanel" class="content-panel">
+          <div class="panel-head notebook-head">
+            <div><p class="kicker">PUZZLE NOTEBOOK</p><h2>Keep the pattern without keeping the answer.</h2><p class="panel-intro">The notebook records only puzzles you have actually encountered. It remembers discovered clues, recent attempts and assistance already used.</p></div>
+            <div class="notebook-summary"><div><span>ACTIVE</span><strong id="notebookActiveSummary">0</strong></div><div><span>SOLVED</span><strong id="notebookSolvedSummary">0</strong></div><div><span>ATTEMPTS</span><strong id="notebookAttemptSummary">0</strong></div></div>
+          </div>
+          <div class="info-tabs notebook-filters" role="tablist" aria-label="Puzzle notebook filters">
+            <button class="info-tab active" data-notebook-filter="all">ENCOUNTERED</button>
+            <button class="info-tab" data-notebook-filter="active">ACTIVE</button>
+            <button class="info-tab" data-notebook-filter="solved">SOLVED</button>
+          </div>
+          <div class="notebook-layout">
+            <div id="puzzleNotebookList" class="puzzle-notebook-list"></div>
+            <aside id="puzzleNotebookDetail" class="puzzle-notebook-detail"><p class="kicker">PUZZLE RECORD</p><h3>Select an encountered puzzle.</h3><p>Known clues and your own attempts will appear here without revealing an unused solution.</p></aside>
+          </div>
+        </div>
+
+        <div id="sideMissionsPanel" class="content-panel">
+          <div class="panel-head side-mission-head">
+            <div>
+              <p class="kicker">OPTIONAL INVESTIGATIONS</p>
+              <h2>Threads the main timeline can survive without.</h2>
+              <p class="panel-intro">Side missions are optional. They reveal deeper causal links, character history and alternative ways to understand the loop. They never block the main story.</p>
+            </div>
+            <div class="mission-summary"><strong id="sideMissionCompleteCount">0 / 4</strong><span>THREADS RESOLVED</span></div>
+          </div>
+          <div class="side-mission-layout">
+            <div id="sideMissionGrid" class="side-mission-grid"></div>
+            <aside id="sideMissionDetail" class="side-mission-detail">
+              <p class="kicker">OPTIONAL CASE</p>
+              <h3>Select an unlocked thread.</h3>
+              <p>Each side mission uses a different investigation mechanic and permanently records what you learn.</p>
+            </aside>
+          </div>
+        </div>
+
+        <div id="seasonPanel" class="content-panel">
+          <div class="panel-head seasons-head">
+            <div>
+              <p class="kicker">SERIES PROGRESS</p>
+              <h2>Three seasons. One fracture.</h2>
+              <p class="season-intro">Review episode progress, route identity, unresolved mysteries and what each season changed.</p>
+            </div>
+            <div class="season-overview">
+              <span>COMPLETION</span>
+              <strong id="seriesCompletion">0%</strong>
+            </div>
+          </div>
+
+          <div class="series-progress-track"><b id="seriesProgressBar"></b></div>
+          <div id="seasonCards" class="season-cards"></div>
+
+          <section class="season-detail-block">
+            <div class="panel-head compact-head">
+              <div><p class="kicker">CURRENT SEASON</p><h3 id="currentSeasonTitle">Season 1</h3></div>
+              <span id="currentSeasonRoute" class="case-count-pill">OBSERVER route</span>
+            </div>
+            <div id="seasonEpisodeGrid" class="season-episode-grid"></div>
+          </section>
+        </div>
+      </section>
+    </section>
+
+
+    <section id="arcadeScreen" class="screen">
+      <div class="arcade-shell arcade-shell-v2">
+        <header class="arcade-commandbar">
+          <div class="arcade-command-identity">
+            <span class="arcade-command-mark">ORBIT</span>
+            <div><strong>ARCADE</strong><small>BREAK MODE · STORY STATE SAFE</small></div>
+          </div>
+          <div class="arcade-command-actions">
+            <span id="arcadeStoryChip" class="arcade-story-chip">RETURN POINT · S1 E1</span>
+            <button class="secondary" id="arcadeReturnBtn">RETURN TO INVESTIGATION</button>
+          </div>
+        </header>
+
+        <section id="arcadeLobby" class="arcade-lobby arcade-lobby-v2">
+          <div class="arcade-lobby-intro">
+            <div>
+              <p class="kicker">FREE PLAY · ORBIT ARCADE</p>
+              <h1>Choose the kind of break you want.</h1>
+              <p>Quick reflex games, slower signal hunting, ASCII cabinets—or enter Blackwood for the full flagship run.</p>
+            </div>
+            <div class="arcade-total-score"><span>ARCADE TOTAL</span><strong id="arcadeBestTotal">000000</strong></div>
+          </div>
+
+          <section class="arcade-flagship flagship-v2" aria-labelledby="blackwoodFlagshipTitle">
+            <div class="flagship-copy">
+              <div class="flagship-label">FLAGSHIP EXPERIENCE · BLACKWOOD PROTOCOL</div>
+              <h2 id="blackwoodFlagshipTitle">BLACKWOOD MAZE</h2>
+              <p>A seven-stage temporal run built around navigation, memory and uncertainty. The forest changes rules as you go—fog, false compass readings, sound pulses, impossible corridors and a final pursuit.</p>
+              <div class="flagship-tags"><span>10–15 MIN</span><span>7 STAGES</span><span>PROCEDURAL</span><span>ADAPTIVE</span></div>
+              <div class="flagship-actions">
+                <button class="primary xl" data-arcade-game="maze">ENTER BLACKWOOD</button>
+                <span>Best <strong id="mazeBest">000000</strong></span>
+              </div>
+            </div>
+            <div class="flagship-preview" aria-hidden="true">
+              <pre>BLACKWOOD // 1986
+
+████████████████
+█ P    ░░   ? █
+█ ████ ██ ███ █
+█    33      █ █
+██ ████████ ██ █
+█      ·       █
+████████████████
+
+SIGNAL  72%
+ECHO    ACTIVE</pre>
+            </div>
+          </section>
+
+          <section id="arcadeResumeStrip" class="arcade-resume-strip hidden">
+            <div><span>CONTINUE YOUR BREAK</span><strong id="arcadeResumeTitle">LAST CABINET</strong><small id="arcadeResumeMeta">Best 000000</small></div>
+            <button class="secondary" id="arcadeResumeBtn">PLAY AGAIN</button>
+          </section>
+
+          <div class="arcade-library-head">
+            <div><span>ARCADE FLOOR</span><strong>Seven more cabinets</strong></div>
+            <div id="arcadeFilters" class="arcade-filterbar" role="group" aria-label="Filter arcade games">
+              <button class="arcade-filter active" data-arcade-filter="all" aria-pressed="true">ALL</button>
+              <button class="arcade-filter" data-arcade-filter="quick" aria-pressed="false">QUICK</button>
+              <button class="arcade-filter" data-arcade-filter="relax" aria-pressed="false">RELAX</button>
+              <button class="arcade-filter" data-arcade-filter="challenge" aria-pressed="false">CHALLENGE</button>
+              <button class="arcade-filter" data-arcade-filter="ascii" aria-pressed="false">ASCII</button>
+            </div>
+          </div>
+
+          <div class="arcade-cabinet-grid arcade-cabinet-grid-v2">
+            <button class="arcade-cabinet" data-arcade-game="runner" data-arcade-tags="quick normal">
+              <span class="cabinet-number">01</span><strong>SIGNAL RUNNER</strong><em class="arcade-difficulty normal">NORMAL</em>
+              <small>Jump temporal fractures and collect signal fragments.</small><span class="cabinet-meta">2–4 MIN · ONE BUTTON</span><b id="runnerBest">BEST 000000</b>
+            </button>
+            <button class="arcade-cabinet" data-arcade-game="breakout" data-arcade-tags="quick normal">
+              <span class="cabinet-number">02</span><strong>BLACKWOOD BREAKOUT</strong><em class="arcade-difficulty normal">NORMAL</em>
+              <small>Break through 1920, 1953, 1986 and 2019.</small><span class="cabinet-meta">3–5 MIN · REFLEX</span><b id="breakoutBest">BEST 000000</b>
+            </button>
+            <button class="arcade-cabinet" data-arcade-game="pong" data-arcade-tags="challenge hard quick">
+              <span class="cabinet-number">03</span><strong>PARADOX PONG</strong><em class="arcade-difficulty hard">HARD</em>
+              <small>Play against an Older Self that adapts to your rhythm.</small><span class="cabinet-meta">3–6 MIN · DUEL</span><b id="pongBest">BEST 000000</b>
+            </button>
+            <button class="arcade-cabinet" data-arcade-game="snake" data-arcade-tags="quick normal">
+              <span class="cabinet-number">04</span><strong>TEMPORAL SNAKE</strong><em class="arcade-difficulty normal">NORMAL</em>
+              <small>Collect recurrence dates without crossing your own trail.</small><span class="cabinet-meta">3–6 MIN · CLASSIC</span><b id="snakeBest">BEST 000000</b>
+            </button>
+            <button class="arcade-cabinet" data-arcade-game="fisher" data-arcade-tags="relax">
+              <span class="cabinet-number">05</span><strong>SIGNAL FISHER</strong><em class="arcade-difficulty relax">RELAX</em>
+              <small>Tune through static and hold quiet broadcasts.</small><span class="cabinet-meta">3–8 MIN · LOW PRESSURE</span><b id="fisherBest">BEST 000000</b>
+            </button>
+            <button class="arcade-cabinet ascii-cabinet" data-arcade-game="defender" data-arcade-tags="challenge hard ascii quick">
+              <span class="cabinet-number">07</span><strong>FREQUENCY DEFENDER</strong><em class="arcade-difficulty hard">HARD</em>
+              <small>ASCII shooter · defend 86.6 from static and paradox bursts.</small><span class="cabinet-meta">3–6 MIN · ASCII</span><b id="defenderBest">BEST 000000</b>
+            </button>
+            <button class="arcade-cabinet ascii-cabinet" data-arcade-game="nullascii" data-arcade-tags="challenge hard ascii">
+              <span class="cabinet-number">08</span><strong>NULL ROOM</strong><em class="arcade-difficulty hard">HARD</em>
+              <small>ASCII memory test · repeat unstable sequences before they rewrite.</small><span class="cabinet-meta">4–8 MIN · MEMORY</span><b id="nullasciiBest">BEST 000000</b>
+            </button>
+          </div>
+
+          <details class="arcade-progress-drawer">
+            <summary>HIGH SCORES & BADGES <span>OPTIONAL</span></summary>
+            <div class="arcade-lower-grid">
+              <section class="arcade-board">
+                <div class="arcade-section-head"><span>LOCAL HIGH SCORES</span><small>PLAYER 2 MAY ALREADY BE HERE</small></div>
+                <div id="arcadeLeaderboard" class="arcade-leaderboard"></div>
+              </section>
+              <section class="arcade-board">
+                <div class="arcade-section-head"><span>ARCADE BADGES</span><small>COSMETIC ONLY</small></div>
+                <div id="arcadeBadges" class="arcade-badges"></div>
+              </section>
+            </div>
+          </details>
+        </section>
+
+        <section id="arcadeCabinetView" class="arcade-play-view hidden arcade-play-view-v2">
+          <div class="arcade-playbar">
+            <button class="text-action" id="arcadeBackLobbyTopBtn">← CABINETS</button>
+            <div class="arcade-playbar-title"><span id="arcadeGameCode">CABINET 01</span><strong id="arcadeGameTitle">SIGNAL RUNNER</strong></div>
+            <div class="arcade-playbar-score"><span>SCORE</span><strong id="arcadeLiveScore">000000</strong></div>
+            <div class="arcade-playbar-actions"><button class="secondary" id="arcadePauseBtn">PAUSE</button><button class="secondary" id="arcadeReturnGameBtn">RETURN TO STORY</button></div>
+          </div>
+
+          <div class="arcade-stage-layout arcade-stage-layout-v2">
+            <div class="arcade-stage-main">
+              <div class="arcade-canvas-wrap">
+                <canvas id="arcadeCanvas" width="960" height="540" aria-label="Orbit Arcade game canvas"></canvas>
+                <div id="arcadeGameOverlay" class="arcade-game-overlay">
+                  <strong id="arcadeOverlayTitle">READY?</strong><p id="arcadeOverlayText">Use keyboard or the controls below.</p><button class="primary" id="arcadeStartBtn">START</button>
+                </div>
+              </div>
+              <div class="arcade-mechanic-strip" aria-live="polite">
+                <div><span>BEST</span><strong id="arcadeCurrentBest">000000</strong></div>
+                <div><span>DIFFICULTY</span><strong id="arcadeDifficulty">NORMAL</strong></div>
+                <div><span>ROUND</span><strong id="arcadeRound">01</strong></div>
+                <div><span>COMBO</span><strong id="arcadeCombo">×1</strong></div>
+                <div><span>MODIFIER</span><strong id="arcadeModifier">NONE</strong></div>
+              </div>
+              <div class="arcade-controls" aria-label="Arcade controls">
+                <button type="button" data-arcade-key="left">←</button><button type="button" data-arcade-key="up">↑</button><button type="button" data-arcade-key="down">↓</button><button type="button" data-arcade-key="right">→</button><button type="button" data-arcade-key="action">ACTION</button>
+              </div>
+            </div>
+
+            <aside class="arcade-stage-side arcade-stage-side-v2">
+              <details class="arcade-side-card arcade-howto" open>
+                <summary>HOW TO PLAY</summary><strong id="arcadeMiniTitle">SIGNAL RUNNER</strong><p id="arcadeGameBlurb">Jump temporal fractures, stay alive, and collect signal fragments.</p>
+              </details>
+              <article class="arcade-side-card compact">
+                <p class="arcade-side-kicker">CONTROLS</p><ul class="arcade-control-list"><li><span>KEYBOARD</span><strong id="arcadeControlHint">ARROWS / WASD · SPACE</strong></li><li><span>TOUCH</span><strong>BUTTONS BELOW PLAYFIELD</strong></li></ul>
+              </article>
+              <article class="arcade-side-card compact arcade-return-card"><p class="arcade-side-kicker">STORY IS PAUSED SAFELY</p><span>Return point</span><strong id="arcadeReturnRef">S1 · E1</strong></article>
+            </aside>
+          </div>
+
+          <div class="arcade-game-footer arcade-game-footer-v2"><button class="secondary" id="arcadeRestartBtn">RESTART</button><button class="secondary" id="arcadeBackLobbyBtn">BACK TO CABINETS</button></div>
+        </section>
+      </div>
+    </section>
+
+    <section id="interlude" class="screen">
+      <div class="interlude-wrap">
+        <div id="interludeArt" class="interlude-art" aria-hidden="true"></div>
+        <p class="eyebrow" id="interludeEyebrow">SEASON ONE COMPLETE</p>
+        <h1 id="interludeTitle">THE SIGNAL WAS YOU.</h1>
+        <p id="interludeText"></p>
+        <div class="interlude-stats" id="interludeStats"></div>
+        <button class="primary xl" id="nextSeasonBtn">CONTINUE</button>
+      </div>
+    </section>
+
+    <section id="chapterSelect" class="screen">
+      <div class="panel chapter-panel">
+        <p class="kicker">CHAPTER SELECT</p>
+        <h2>Re-enter a resolved point in the timeline.</h2>
+        <p>Reached episodes use saved start-of-episode checkpoints. Replaying restores what you actually knew and carried at that point, then branches forward from there.</p>
+        <div id="chapterGrid" class="chapter-grid"></div>
+        <button class="secondary xl" id="chapterBackBtn">RETURN</button>
+      </div>
+    </section>
+
+    <section id="galleryScreen" class="screen">
+      <div class="panel chapter-panel">
+        <p class="kicker">ENDING GALLERY</p>
+        <h2>Known outcomes.</h2>
+        <p>Endings remain locked until you reach them in play.</p>
+        <div id="galleryGrid" class="ending-grid"></div>
+        <button class="secondary xl" id="galleryBackBtn">RETURN</button>
+      </div>
+    </section>
+
+    <section id="ending" class="screen">
+      <div class="ending-wrap ending-transmission" id="endingTransmission">
+        <div class="ending-art final-transmission-art" id="endingArt">
+          <img id="endingArtImg" src="assets/images/scene-null-room.webp" loading="lazy" decoding="async" alt="The final temporal transmission">
+          <div class="ending-art-overlay" aria-hidden="true"></div>
+          <div class="ending-carrier" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></div>
+          <div class="ending-signal-readout">
+            <span class="ending-channel">86.6 FM · FINAL CARRIER</span>
+            <strong id="endingSignalState">TRANSMISSION ENDING</strong>
+            <small id="endingSignalTime">02:12 · ORIGIN CHANNEL</small>
+          </div>
+        </div>
+        <div class="ending-copy-shell">
+          <div class="ending-kicker-row"><p class="eyebrow">FINAL TRANSMISSION</p><span id="endingOutcomeTag" class="ending-outcome-tag">TIMELINE RESOLVED</span></div>
+          <h1 id="endingTitle"></h1>
+          <p id="endingText" class="ending-lead"></p>
+          <div id="endingSummary" class="ending-summary"></div>
+          <div class="ending-actions">
+            <button class="primary xl" id="restartBtn">BEGIN ANOTHER TIMELINE</button>
+            <button class="secondary xl" id="returnBtn">RETURN TO TITLE</button>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+
+  <div id="puzzleFocusBackdrop" class="puzzle-focus-backdrop hidden" aria-hidden="true"></div>
+
+  <div id="pauseOverlay" class="pause-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="pauseTitle">
+    <section class="pause-window">
+      <header class="pause-head">
+        <div>
+          <p class="kicker">GAME PAUSED</p>
+          <h2 id="pauseTitle">Signal suspended.</h2>
+        </div>
+        <button class="icon-btn" id="closePauseBtn" aria-label="Resume game">×</button>
+      </header>
+
+      <section class="pause-current">
+        <div>
+          <span>CURRENT EPISODE</span>
+          <strong id="pauseEpisode">S1 E1 · The Dead Frequency</strong>
+          <small id="pauseLocation">River Road</small>
+        </div>
+        <div class="pause-current-stats">
+          <div><b id="pauseRoute">OBSERVER</b><span>ROUTE</span></div>
+          <div><b id="pauseCase">0%</b><span>CASE</span></div>
+        </div>
+      </section>
+
+      <div class="pause-tabs" role="tablist">
+        <button class="pause-tab active" data-pause-view="main">MENU</button>
+        <button class="pause-tab" data-pause-view="saves">SAVE / LOAD</button>
+        <button class="pause-tab" data-pause-view="settings">SETTINGS</button>
+      </div>
+
+      <div id="pauseMainView" class="pause-view active">
+        <div class="pause-main-actions">
+          <button class="primary xl" id="resumeGameBtn">RESUME</button>
+          <button class="secondary" id="pauseSaveQuickBtn">QUICK SAVE</button>
+          <button class="secondary" id="pauseArcadeBtn">ORBIT ARCADE</button>
+          <button class="secondary" id="pauseChapterBtn">CHAPTER SELECT</button>
+          <button class="secondary" id="pauseTitleBtn">RETURN TO TITLE</button>
+        </div>
+        <div class="pause-autosave">
+          <span>AUTOSAVE</span>
+          <strong id="pauseAutosaveText">Current progress saved.</strong>
+        </div>
+      </div>
+
+      <div id="pauseSavesView" class="pause-view">
+        <div class="save-architecture-note">
+          <strong>Manual saves</strong>
+          <span>Three independent slots. Loading a slot restores that exact investigation state.</span>
+        </div>
+        <div id="saveSlotGrid" class="save-slot-grid"></div>
+      </div>
+
+      <div id="pauseSettingsView" class="pause-view">
+        <div class="pause-setting-row"><span>High Visibility</span><button class="secondary" id="pauseVisibilityBtn">TOGGLE</button></div>
+        <div class="pause-setting-row"><span>Reduced Motion</span><button class="secondary" id="pauseMotionBtn">TOGGLE</button></div>
+        <div class="pause-setting-row"><span><strong>Game Audio</strong><small>Enable generated ambience, signal tones and feedback</small></span><button class="secondary" id="pauseSoundBtn" aria-pressed="false">OFF</button></div>
+        <div class="pause-setting-row"><span><strong>Audio Captions</strong><small>Visual text for important non-speech audio events</small></span><button class="secondary" id="audioCaptionsBtn" aria-pressed="true">ON</button></div>
+        <div class="pause-setting-row">
+          <span><strong>Text Size</strong><small>Story and interface copy</small></span>
+          <select id="textSizeSelect" class="settings-select"><option value="compact">Compact</option><option value="standard">Standard</option><option value="large">Large</option><option value="xlarge">Extra Large</option></select>
+        </div>
+        <div class="pause-setting-row">
+          <span><strong>Glitch Effects</strong><small>Disable Paradox distortion</small></span>
+          <button class="secondary" id="glitchToggleBtn">TOGGLE</button>
+        </div>
+        <div class="pause-setting-row">
+          <span><strong>Puzzle Contrast</strong><small>Stronger borders and selected states</small></span>
+          <button class="secondary" id="puzzleContrastBtn">TOGGLE</button>
+        </div>
+        <div class="pause-setting-row">
+          <span><strong>Hint Detail</strong><small>Allow progressive puzzle guidance</small></span>
+          <select id="hintDetailSelect" class="settings-select"><option value="standard">Standard</option><option value="guided">Guided</option></select>
+        </div>
+        <div class="pause-setting-row audio-mix-row">
+          <span><strong>Master</strong><small>Overall game audio level</small></span>
+          <input id="masterVolume" type="range" min="0" max="100" value="80" aria-label="Master volume">
+        </div>
+        <div class="pause-setting-row audio-mix-row">
+          <span><strong>Ambience</strong><small>Environmental room tone and temporal atmosphere</small></span>
+          <input id="ambienceVolume" type="range" min="0" max="100" value="35" aria-label="Ambience volume">
+        </div>
+        <div class="pause-setting-row audio-mix-row">
+          <span><strong>Signals &amp; Cassette</strong><small>Radio static, transmissions, tape hiss and SignalOS</small></span>
+          <input id="signalVolume" type="range" min="0" max="100" value="70" aria-label="Signals and cassette volume">
+        </div>
+        <div class="pause-setting-row audio-mix-row">
+          <span><strong>UI &amp; Puzzles</strong><small>Interface, discovery and puzzle feedback</small></span>
+          <input id="sfxVolume" type="range" min="0" max="100" value="55" aria-label="UI and puzzle volume">
+        </div>
+        <details class="pause-danger-zone">
+          <summary><span><strong>Data &amp; Progress</strong><small>Reset options are kept away from normal gameplay controls.</small></span><b>MANAGE</b></summary>
+          <div class="pause-danger-content">
+            <p>Resetting clears the story, checkpoints, manual saves and Orbit Arcade scores. Accessibility preferences are preserved.</p>
+            <button class="secondary danger" id="pauseResetBtn" type="button">RESET TIMELINE</button>
+          </div>
+        </details>
+      </div>
+    </section>
+  </div>
+
+  <div id="audioCaption" class="audio-caption hidden" role="status" aria-live="polite" aria-atomic="true"><span>♪</span><strong id="audioCaptionText"></strong></div>
+
+  <div id="toast" class="toast feedback-toast" role="status" aria-live="polite">
+    <span id="toastType" class="feedback-type">UPDATE</span>
+    <strong id="toastTitle"></strong>
+    <span id="toastBody"></span>
+  </div>
+
+    <div id="signalOsOverlay" class="signalos-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="signalOsTitle">
+      <section class="signalos-window">
+        <header class="signalos-head">
+          <div>
+            <span id="signalOsStationLabel">SIGNAL_OS // LOCAL TERMINAL</span>
+            <strong id="signalOsTitle">TEMPORAL SERVICE TERMINAL</strong>
+          </div>
+          <button id="closeSignalOsBtn" class="terminal-close" aria-label="Close terminal">[ X ]</button>
+        </header>
+        <div class="signalos-context">
+          <span id="signalOsLocation">LOCATION: UNKNOWN</span>
+          <span id="signalOsYear">YEAR: ----</span>
+          <span id="signalOsAccess">ACCESS: LIMITED</span>
+        </div>
+        <div id="signalOsQuickCommands" class="signalos-quick"></div>
+        <pre id="signalOsOutput" class="signalos-output" aria-live="polite"></pre>
+        <form id="signalOsForm" class="signalos-command">
+          <span>&gt;</span>
+          <input id="signalOsInput" autocomplete="off" spellcheck="false" aria-label="SignalOS command" placeholder="type a command or use the options above">
+        </form>
+        <footer class="signalos-footer">
+          <span id="signalOsHint">Context commands change by terminal.</span>
+          <span>` toggles terminal</span>
+        </footer>
+      </section>
+    </div>
+
+    <div id="temporalBoot" class="temporal-boot hidden" aria-live="assertive">
+      <pre id="temporalBootText"></pre>
+    </div>
+
+  <noscript><p style="padding:2rem;color:#f2f5f7">DARK Series needs JavaScript enabled to run.</p></noscript>
+</body>
+</html>

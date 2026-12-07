@@ -1,0 +1,397 @@
+import { EPISODES } from '../data/episodes';
+import {
+  EVIDENCE_LINKS,
+  EVIDENCE_NODES,
+  PEOPLE,
+  THEORIES,
+} from '../data/world';
+import type {
+  AccessibilitySettings,
+  GameCheckpoint,
+  GameState,
+  RouteId,
+  SaveSlot,
+} from '../types/game';
+import { mirrorSlotsToVault, mirrorStateToVault } from './durableStorage';
+
+export const STORAGE_KEY_STATE = 'signal1986_state_v1';
+export const STORAGE_KEY_SETTINGS = 'signal1986_settings_v1';
+export const STORAGE_KEY_SLOTS = 'signal1986_slots_v1';
+
+export const DEFAULT_SETTINGS: AccessibilitySettings = {
+  highVisibility: false,
+  reducedMotion: false,
+  textSize: 'standard',
+  layoutMode: 'cockpit',
+  audioEnabled: false,
+  audioCaptions: true,
+  glitchEffects: true,
+  puzzleContrast: false,
+  hintDetail: 'standard',
+  puzzleDifficulty: 'standard',
+  dyslexiaFont: false,
+  voiceBroadcasts: false,
+  masterVolume: 80,
+  ambienceVolume: 35,
+  signalVolume: 70,
+  sfxVolume: 55,
+};
+
+export function createInitialGameState(playerName = ''): GameState {
+  const relations: Record<string, number> = {};
+  PEOPLE.forEach((p) => {
+    relations[p.id] = p.baseAffinity;
+  });
+
+  return {
+    playerName,
+    started: false,
+    currentEpisodeIndex: 0,
+    highestEpisodeIndex: 0,
+    completedEpisodes: [],
+    stats: {
+      trust: 50,
+      fear: 20,
+      evidence: 0,
+      paradox: 0,
+    },
+    routeScores: {
+      OBSERVER: 1,
+      TRUTHSEEKER: 0,
+      PROTECTOR: 0,
+      PARADOXIST: 0,
+      ARCHITECT: 0,
+    },
+    inspectedHotspots: {},
+    currentRoomByEpisode: {},
+    dialogueDone: {},
+    dialogueIndexByEpisode: {},
+    dialogueTranscripts: {},
+    puzzleState: {
+      puz_radio: {
+        encountered: true,
+        solved: false,
+        skipped: false,
+        attempts: [],
+        assistTierUsed: 0,
+        discoveredClues: [],
+      },
+    },
+    episodeDecisions: {},
+    pendingOutcomeEpisodeId: null,
+    discoveredEvidence: [],
+    pinnedEvidence: [],
+    discoveredLinks: [],
+    confirmedTheories: [],
+    boardLayout: {},
+    inventory: ['item_flashlight'],
+    unlockedTimeline: ['tl_1986_signal'],
+    unlockedLocations: ['river_road', 'daniels_house', 'orbit_arcade'],
+    unlockedPeople: ['daniel', 'voss', 'maren'],
+    relations,
+    discoveries: [],
+    consequences: [],
+    playedCassettes: [],
+    completedMissions: [],
+    missionStepIndex: {},
+    arcadeUnlocked: false,
+    terminalUnlocked: false,
+    onboardingStep: 0,
+    onboardingDismissed: false,
+    unlockedSystems: [],
+    unlockedAchievements: [],
+    unlockedEndings: [],
+    lastEndingId: null,
+    terminalHistory: [
+      'SIGNAL_OS v1.9 // LOCAL TEMPORAL RELAY TERMINAL',
+      'Type "help" for context commands, or press a quick action above.',
+    ],
+    lastSavedAt: null,
+    playerNotes: '',
+    itemInteractionsFound: [],
+    unlockedArcadeSecrets: [],
+    visitedChoiceIds: [],
+    tunedFrequencies: [],
+    reversedTapes: [],
+    activeFalseTrailId: null,
+    revisedFalseTrails: [],
+    resolvedConfrontations: [],
+    claimedCausalEchoes: [],
+    paradoxWhispersUsed: [],
+    scannedMapAnomalies: [],
+    inspectedItems: [],
+    personTags: {},
+    evidenceTags: {},
+    deredactedDocs: [],
+    checkpoints: {},
+    arcade: {
+      scores: {
+        maze: 0,
+        runner: 0,
+        breakout: 0,
+        pong: 0,
+        snake: 0,
+        fisher: 0,
+        defender: 0,
+        nullascii: 0,
+      },
+      lastGame: null,
+      gamesPlayed: 0,
+      badges: [],
+      mazeMaxStage: 1,
+    },
+  };
+}
+
+export function clampStat(n: number): number {
+  return Math.max(0, Math.min(100, Math.round(n)));
+}
+
+export function computeRoute(state: GameState): { id: RouteId; hint: string } {
+  const entries = Object.entries(state.routeScores) as [RouteId, number][];
+  entries.sort((a, b) => b[1] - a[1]);
+  const top = entries[0]?.[0] ?? 'OBSERVER';
+  const hints: Record<RouteId, string> = {
+    OBSERVER: 'Measured and cautious — watching patterns before touching the wire.',
+    TRUTHSEEKER: 'Evidence first — chasing primary records across every seam.',
+    PROTECTOR: 'People over paradox — anchoring allies and keeping Daniel in view.',
+    PARADOXIST: 'Leaning into resonance — testing how far the fracture bends.',
+    ARCHITECT: 'Managing causality — willing to seal or steer the loop yourself.',
+  };
+  return { id: top, hint: hints[top] };
+}
+
+export function computeCaseResolution(state: GameState): number {
+  const total = EVIDENCE_NODES.length + EVIDENCE_LINKS.length + THEORIES.length;
+  const done =
+    state.discoveredEvidence.length +
+    state.discoveredLinks.length +
+    state.confirmedTheories.length;
+  return Math.min(100, Math.round((done / total) * 100));
+}
+
+export function computeSeriesCompletion(state: GameState): number {
+  return Math.min(100, Math.round((state.completedEpisodes.length / EPISODES.length) * 100));
+}
+
+export function makeCheckpoint(state: GameState, episodeIndex: number): GameCheckpoint {
+  const { checkpoints, arcade, unlockedEndings, unlockedAchievements, ...rest } = state;
+  void checkpoints;
+  void arcade;
+  void unlockedEndings;
+  void unlockedAchievements;
+  return {
+    episodeIndex,
+    savedAt: new Date().toLocaleString(),
+    snapshot: JSON.parse(JSON.stringify(rest)),
+  };
+}
+
+export function normalizeGameState(candidate: Partial<GameState>, forceStarted = false): GameState {
+  const name = typeof candidate.playerName === 'string' ? candidate.playerName : '';
+  const base = createInitialGameState(name);
+  const rawIdx = typeof candidate.currentEpisodeIndex === 'number' && Number.isFinite(candidate.currentEpisodeIndex)
+    ? candidate.currentEpisodeIndex
+    : 0;
+  const safeIdx = Math.max(0, Math.min(EPISODES.length - 1, Math.floor(rawIdx)));
+  const rawHighest = typeof candidate.highestEpisodeIndex === 'number' && Number.isFinite(candidate.highestEpisodeIndex)
+    ? candidate.highestEpisodeIndex
+    : safeIdx;
+  const safeHighest = Math.max(safeIdx, Math.min(EPISODES.length - 1, Math.floor(rawHighest)));
+
+  return {
+    ...base,
+    ...candidate,
+    playerName: name,
+    started: forceStarted ? true : Boolean(candidate.started),
+    currentEpisodeIndex: safeIdx,
+    highestEpisodeIndex: safeHighest,
+    completedEpisodes: Array.isArray(candidate.completedEpisodes) ? candidate.completedEpisodes : base.completedEpisodes,
+    discoveredEvidence: Array.isArray(candidate.discoveredEvidence) ? candidate.discoveredEvidence : base.discoveredEvidence,
+    pinnedEvidence: Array.isArray(candidate.pinnedEvidence) ? candidate.pinnedEvidence : base.pinnedEvidence,
+    discoveredLinks: Array.isArray(candidate.discoveredLinks) ? candidate.discoveredLinks : base.discoveredLinks,
+    confirmedTheories: Array.isArray(candidate.confirmedTheories) ? candidate.confirmedTheories : base.confirmedTheories,
+    inventory: Array.isArray(candidate.inventory) ? candidate.inventory : base.inventory,
+    unlockedTimeline: Array.isArray(candidate.unlockedTimeline) ? candidate.unlockedTimeline : base.unlockedTimeline,
+    unlockedLocations: Array.isArray(candidate.unlockedLocations) ? candidate.unlockedLocations : base.unlockedLocations,
+    unlockedPeople: Array.isArray(candidate.unlockedPeople) ? candidate.unlockedPeople : base.unlockedPeople,
+    discoveries: Array.isArray(candidate.discoveries) ? candidate.discoveries : base.discoveries,
+    consequences: Array.isArray(candidate.consequences) ? candidate.consequences : base.consequences,
+    playedCassettes: Array.isArray(candidate.playedCassettes) ? candidate.playedCassettes : base.playedCassettes,
+    completedMissions: Array.isArray(candidate.completedMissions) ? candidate.completedMissions : base.completedMissions,
+    unlockedAchievements: Array.isArray(candidate.unlockedAchievements) ? candidate.unlockedAchievements : base.unlockedAchievements,
+    unlockedEndings: Array.isArray(candidate.unlockedEndings) ? candidate.unlockedEndings : base.unlockedEndings,
+    terminalHistory: Array.isArray(candidate.terminalHistory) ? candidate.terminalHistory : base.terminalHistory,
+    playerNotes: typeof candidate.playerNotes === 'string' ? candidate.playerNotes : '',
+    itemInteractionsFound: Array.isArray(candidate.itemInteractionsFound) ? candidate.itemInteractionsFound : [],
+    unlockedArcadeSecrets: Array.isArray(candidate.unlockedArcadeSecrets) ? candidate.unlockedArcadeSecrets : [],
+    visitedChoiceIds: Array.isArray(candidate.visitedChoiceIds)
+      ? candidate.visitedChoiceIds
+      : Object.values(candidate.episodeDecisions ?? {}).filter((v): v is string => typeof v === 'string'),
+    tunedFrequencies: Array.isArray(candidate.tunedFrequencies) ? candidate.tunedFrequencies : [],
+    reversedTapes: Array.isArray(candidate.reversedTapes) ? candidate.reversedTapes : [],
+    activeFalseTrailId: typeof candidate.activeFalseTrailId === 'string' ? candidate.activeFalseTrailId : null,
+    revisedFalseTrails: Array.isArray(candidate.revisedFalseTrails) ? candidate.revisedFalseTrails : [],
+    resolvedConfrontations: Array.isArray(candidate.resolvedConfrontations) ? candidate.resolvedConfrontations : [],
+    claimedCausalEchoes: Array.isArray(candidate.claimedCausalEchoes) ? candidate.claimedCausalEchoes : [],
+    paradoxWhispersUsed: Array.isArray(candidate.paradoxWhispersUsed) ? candidate.paradoxWhispersUsed : [],
+    scannedMapAnomalies: Array.isArray(candidate.scannedMapAnomalies) ? candidate.scannedMapAnomalies : [],
+    inspectedItems: Array.isArray(candidate.inspectedItems) ? candidate.inspectedItems : [],
+    personTags:
+      candidate.personTags && typeof candidate.personTags === 'object' && !Array.isArray(candidate.personTags)
+        ? candidate.personTags
+        : {},
+    evidenceTags:
+      candidate.evidenceTags && typeof candidate.evidenceTags === 'object' && !Array.isArray(candidate.evidenceTags)
+        ? candidate.evidenceTags
+        : {},
+    deredactedDocs: Array.isArray(candidate.deredactedDocs) ? candidate.deredactedDocs : [],
+    boardLayout: candidate.boardLayout && typeof candidate.boardLayout === 'object' ? candidate.boardLayout : {},
+    stats: {
+      trust: clampStat(candidate.stats?.trust ?? base.stats.trust),
+      fear: clampStat(candidate.stats?.fear ?? base.stats.fear),
+      evidence: clampStat(candidate.stats?.evidence ?? base.stats.evidence),
+      paradox: clampStat(candidate.stats?.paradox ?? base.stats.paradox),
+    },
+    routeScores: { ...base.routeScores, ...(candidate.routeScores ?? {}) },
+    relations: { ...base.relations, ...(candidate.relations ?? {}) },
+    arcade: {
+      ...base.arcade,
+      ...(candidate.arcade ?? {}),
+      badges: Array.isArray(candidate.arcade?.badges) ? candidate.arcade.badges : base.arcade.badges,
+      scores: { ...base.arcade.scores, ...(candidate.arcade?.scores ?? {}) },
+    },
+  };
+}
+
+export function loadSavedState(): GameState | null {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY_STATE);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<GameState>;
+    return normalizeGameState(parsed);
+  } catch {
+    return null;
+  }
+}
+
+export function persistState(state: GameState) {
+  try {
+    localStorage.setItem(STORAGE_KEY_STATE, JSON.stringify(state));
+  } catch {
+    // ignore storage quota errors
+  }
+  void mirrorStateToVault(state);
+}
+
+export function loadSettings(): AccessibilitySettings {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY_SETTINGS);
+    if (!raw) return DEFAULT_SETTINGS;
+    const parsed = JSON.parse(raw) as Partial<AccessibilitySettings>;
+    const validDiff =
+      parsed.puzzleDifficulty === 'story' ||
+      parsed.puzzleDifficulty === 'standard' ||
+      parsed.puzzleDifficulty === 'archivist'
+        ? parsed.puzzleDifficulty
+        : 'standard';
+    return { ...DEFAULT_SETTINGS, ...parsed, puzzleDifficulty: validDiff };
+  } catch {
+    return DEFAULT_SETTINGS;
+  }
+}
+
+export function persistSettings(settings: AccessibilitySettings) {
+  try {
+    localStorage.setItem(STORAGE_KEY_SETTINGS, JSON.stringify(settings));
+  } catch {
+    // ignore
+  }
+}
+
+export function loadSaveSlots(): (SaveSlot | null)[] {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY_SLOTS);
+    if (!raw) return [null, null, null];
+    const parsed = JSON.parse(raw) as (SaveSlot | null)[];
+    const sanitizeSlot = (slot: SaveSlot | null | undefined): SaveSlot | null => {
+      if (!slot || !slot.state || typeof slot.state !== 'object') return null;
+      return { ...slot, state: normalizeGameState(slot.state, true) };
+    };
+    return [sanitizeSlot(parsed[0]), sanitizeSlot(parsed[1]), sanitizeSlot(parsed[2])];
+  } catch {
+    return [null, null, null];
+  }
+}
+
+export function persistSaveSlots(slots: (SaveSlot | null)[]) {
+  try {
+    localStorage.setItem(STORAGE_KEY_SLOTS, JSON.stringify(slots));
+  } catch {
+    // ignore
+  }
+  void mirrorSlotsToVault(slots);
+}
+
+export function applySettingsToDocument(settings: AccessibilitySettings) {
+  const root = document.documentElement;
+  root.setAttribute('data-high-visibility', String(settings.highVisibility));
+  root.setAttribute('data-reduced-motion', String(settings.reducedMotion));
+  root.setAttribute('data-text-size', settings.textSize);
+  root.setAttribute('data-glitch', String(settings.glitchEffects));
+  root.setAttribute('data-puzzle-contrast', String(settings.puzzleContrast));
+  root.setAttribute('data-dyslexia-font', String(settings.dyslexiaFont));
+}
+
+export function formatScore(n: number): string {
+  return String(Math.max(0, Math.floor(n))).padStart(6, '0');
+}
+
+export function formatTimeMMSS(sec: number): string {
+  const m = Math.floor(sec / 60);
+  const s = Math.floor(sec % 60);
+  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+}
+
+export function exportSaveCode(state: GameState): string {
+  const payload = {
+    app: 'signal1986',
+    version: 1,
+    exportedAt: new Date().toISOString(),
+    state,
+  };
+  return JSON.stringify(payload, null, 2);
+}
+
+function decodeBase64Utf8(b64: string): string {
+  const bin = atob(b64);
+  const bytes = Uint8Array.from(bin, (c) => c.charCodeAt(0));
+  return new TextDecoder().decode(bytes);
+}
+
+export function parseImportedSave(raw: string): { ok: true; state: GameState } | { ok: false; error: string } {
+  const trimmed = raw.trim();
+  if (!trimmed) return { ok: false, error: 'Paste a save JSON export first.' };
+  try {
+    const decoded = trimmed.startsWith('{') ? trimmed : decodeBase64Utf8(trimmed);
+    const parsed = JSON.parse(decoded) as { app?: string; state?: Partial<GameState> } & Partial<GameState>;
+    const candidate: Partial<GameState> | undefined =
+      parsed && typeof parsed === 'object' && parsed.state && typeof parsed.state === 'object'
+        ? parsed.state
+        : parsed;
+    if (!candidate || typeof candidate.currentEpisodeIndex !== 'number') {
+      return { ok: false, error: 'Unrecognized save format. Please paste a valid Signal 1986 export.' };
+    }
+    const merged = normalizeGameState(
+      {
+        ...candidate,
+        playerName: typeof candidate.playerName === 'string' && candidate.playerName.trim() ? candidate.playerName : 'Investigator',
+      },
+      true
+    );
+    merged.lastSavedAt = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    return { ok: true, state: merged };
+  } catch {
+    return { ok: false, error: 'Could not read save data. Check that the full text was copied.' };
+  }
+}

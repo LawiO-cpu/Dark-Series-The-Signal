@@ -1,0 +1,791 @@
+import { useState } from 'react';
+import { EPISODES } from '../../data/episodes';
+import { ENDINGS, SEASON_META } from '../../data/world';
+import { DIFFICULTY_META } from '../../data/puzzleLore';
+import {
+  buildCaseDossierReport,
+  computeCharacterEpilogues,
+} from '../../data/benchmarkEnrichments';
+import { computeEndingBreakdown } from '../../data/immersiveSystems';
+import type { GameState, PuzzleDifficulty } from '../../types/game';
+import { computeCaseResolution, computeRoute } from '../../state/gameReducer';
+import { CoverArt, EndingArt } from '../visuals/SceneArt';
+import { CharacterPortrait } from '../visuals/CharacterPortraits';
+import { OscilloscopeCanvas } from '../visuals/SignalVisualizers';
+import { PWAInstallButton } from '../pwa/PWAControls';
+import { BranchingFlowchart } from './BranchingFlowchart';
+import { ArrowRight, Download, GitBranch, SlidersHorizontal, Lock, RotateCcw, Printer } from 'lucide-react';
+
+/* ========================= LANDING SCREEN ========================= */
+export function LandingScreen({
+  state,
+  hasSave,
+  onContinue,
+  onNewGame,
+  onOpenChapters,
+  onOpenGallery,
+  onOpenSettings,
+}: {
+  state: GameState;
+  hasSave: boolean;
+  onContinue: () => void;
+  onNewGame: () => void;
+  onOpenChapters: () => void;
+  onOpenGallery: () => void;
+  onOpenSettings: () => void;
+}) {
+  const ep = EPISODES[state.currentEpisodeIndex];
+  const route = computeRoute(state);
+  const casePct = computeCaseResolution(state);
+  const s2Unlocked = state.highestEpisodeIndex >= 5;
+  const s3Unlocked = state.highestEpisodeIndex >= 10;
+
+  return (
+    <section className="mx-auto flex min-h-[calc(100dvh-56px)] max-w-[1360px] flex-col justify-between gap-2.5 px-3 py-2.5 sm:gap-3.5 sm:px-6 sm:py-3.5 lg:h-[calc(100dvh-56px)] lg:gap-4 lg:overflow-hidden lg:px-8 lg:py-4">
+      {/* Compact utility & feature meta row */}
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[#1a222d] pb-2 sm:gap-3 sm:pb-2.5">
+        <div className="flex min-w-0 flex-wrap items-center gap-2 font-mono text-[10px] tracking-[0.14em] text-[#939fae] sm:gap-3 sm:text-xs sm:tracking-[0.18em]">
+          <span className="truncate">
+            DARK SERIES <span className="text-[#d99b43]">·</span> SIGNAL 1986
+          </span>
+          <span className="hidden text-[10px] tracking-[0.14em] text-[#667282] xl:inline">
+            // 15 EPISODES · 15 PUZZLES · 8 ARCADE · 6 ENDINGS
+          </span>
+        </div>
+        <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+          <PWAInstallButton compact />
+          <button
+            type="button"
+            onClick={onOpenSettings}
+            className="inline-flex items-center gap-1.5 border border-[#253040] bg-[#0c1118] px-2.5 py-1 font-mono text-[10px] text-[#cbd5e1] transition-colors hover:border-[#d99b43] hover:text-[#f0f4f8] sm:px-3 sm:py-1.5 sm:text-[11px]"
+          >
+            <SlidersHorizontal className="h-3.5 w-3.5 text-[#d99b43]" />
+            Settings
+          </button>
+        </div>
+      </div>
+
+      {/* Main 2-column viewport-scaled hero */}
+      <div className="grid min-h-0 flex-1 items-stretch gap-3 sm:gap-5 lg:grid-cols-[1.12fr_1fr] lg:gap-10">
+        <div className="relative aspect-[16/9] w-full overflow-hidden border border-[#1f2733] lg:aspect-auto lg:h-full lg:min-h-0">
+          <CoverArt />
+          <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-[#06080c]/95 via-[#06080c]/55 to-transparent px-3 pt-4 pb-2 sm:px-4 sm:pt-6 sm:pb-2.5">
+            <div className="mb-1 flex items-center justify-between gap-2 font-mono text-[10px] tracking-[0.12em] text-[#939fae] sm:tracking-[0.18em]">
+              <span className="truncate text-[#eab867]">86.6 FM · CARRIER TRACE</span>
+              <span className="shrink-0">BLACKWOOD · 02:12</span>
+            </div>
+            <OscilloscopeCanvas
+              heightClass="h-6 sm:h-8"
+              grid={false}
+              color="#d99b43"
+              secondaryColor="#5ba4a4"
+              frequency={2.6}
+              amplitude={0.52}
+              noise={0.14}
+              speed={1.35}
+            />
+          </div>
+        </div>
+
+        <div className="flex min-h-0 flex-col justify-center space-y-2.5 py-0.5 sm:space-y-3.5 sm:py-1 lg:space-y-4">
+          <p className="font-mono text-[10px] tracking-[0.2em] text-[#d99b43] sm:text-[11px] sm:tracking-[0.22em]">
+            ORIGINAL TEMPORAL MYSTERY
+          </p>
+
+          <h1
+            className="font-display text-[clamp(1.95rem,7.8vw,3.1rem)] font-semibold leading-[1.02] tracking-tight text-[#f0f4f8] lg:text-[clamp(2.4rem,4.5vw,4.1rem)]"
+            style={{ textWrap: 'balance' }}
+          >
+            Every signal
+            <br />
+            <em className="font-normal italic text-[#e8c68c]">has already happened.</em>
+          </h1>
+
+          <p className="max-w-lg text-sm leading-relaxed text-[#a9b4c2] sm:text-base">
+            Follow an impossible 86.6 FM broadcast across four years. Find Daniel. Decide whether the loop deserves to survive.
+          </p>
+
+          {hasSave && (
+            <div className="flex flex-wrap items-center justify-between gap-2.5 border border-[#2b3647] bg-[#0c1118] px-3 py-2 sm:gap-3 sm:px-3.5 sm:py-2.5">
+              <div className="min-w-0 flex-1">
+                <span className="font-mono text-[10px] tracking-widest text-[#d99b43]">WELCOME BACK</span>
+                <strong className="block truncate text-sm text-[#f0f4f8]">{state.playerName || 'Investigator'}</strong>
+                <p className="truncate text-[11px] text-[#939fae]">
+                  S{ep.season} E{ep.episodeNum} · {ep.title}
+                </p>
+              </div>
+              <div className="flex shrink-0 gap-3.5 font-mono text-right tabular-nums sm:gap-4">
+                <div>
+                  <strong className="block text-xs text-[#eab867]">{route.id}</strong>
+                  <small className="text-[10px] text-[#667282]">ROUTE</small>
+                </div>
+                <div>
+                  <strong className="block text-xs text-[#f0f4f8]">{casePct}%</strong>
+                  <small className="text-[10px] text-[#667282]">CASE</small>
+                </div>
+              </div>
+            </div>
+          )}
+
+          <div className="flex flex-col gap-2 pt-0.5 sm:flex-row sm:gap-2.5">
+            {hasSave ? (
+              <>
+                <button
+                  type="button"
+                  onClick={onContinue}
+                  className="inline-flex items-center justify-center gap-2 whitespace-nowrap bg-[#d99b43] px-4 py-2.5 text-xs font-semibold tracking-[0.14em] text-[#07090d] transition-colors hover:bg-[#eab867] sm:px-6 sm:py-3 sm:tracking-[0.16em]"
+                >
+                  CONTINUE INVESTIGATION
+                  <ArrowRight className="h-4 w-4 shrink-0" />
+                </button>
+                <button
+                  type="button"
+                  onClick={onNewGame}
+                  className="whitespace-nowrap border border-[#2c3849] bg-[#0e141d] px-4 py-2.5 text-xs font-semibold tracking-[0.14em] text-[#e6eaef] transition-colors hover:border-[#d99b43] sm:px-5 sm:py-3 sm:tracking-[0.16em]"
+                >
+                  NEW GAME
+                </button>
+              </>
+            ) : (
+              <button
+                type="button"
+                onClick={onNewGame}
+                className="inline-flex items-center justify-center gap-2 whitespace-nowrap bg-[#d99b43] px-5 py-2.5 text-xs font-semibold tracking-[0.14em] text-[#07090d] transition-colors hover:bg-[#eab867] sm:px-7 sm:py-3 sm:tracking-[0.16em]"
+              >
+                BEGIN INVESTIGATION
+                <ArrowRight className="h-4 w-4 shrink-0" />
+              </button>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[#939fae] sm:gap-x-4">
+            <button type="button" onClick={onOpenChapters} className="underline-offset-4 hover:text-[#eab867] hover:underline">
+              Chapter Select
+            </button>
+            <span aria-hidden="true">·</span>
+            <button type="button" onClick={onOpenGallery} className="underline-offset-4 hover:text-[#eab867] hover:underline">
+              Ending Gallery
+            </button>
+            <span className="hidden text-[#4e5968] sm:inline" aria-hidden="true">|</span>
+            <span className="font-mono text-[10px] text-[#7c8a9b]">
+              {hasSave
+                ? `Saved · ${state.lastSavedAt ?? 'Active'}`
+                : 'Offline local autosave'}
+            </span>
+          </div>
+        </div>
+      </div>
+
+      {/* Compact 3-Season Progression Strip + Inline Meta */}
+      <div className="shrink-0 space-y-1.5 sm:space-y-2">
+        <section className="grid gap-px border border-[#1f2733] bg-[#1f2733] sm:grid-cols-3" aria-label="Season progression">
+          <div className="flex items-center justify-between gap-2 bg-[#0c1118] px-3 py-2 sm:px-4 sm:py-2.5">
+            <div className="min-w-0">
+              <span className="block truncate font-mono text-[10px] tracking-widest text-[#d99b43]">S1 · 1986</span>
+              <strong className="block truncate font-display text-base leading-tight text-[#f0f4f8] sm:text-lg">THE SIGNAL</strong>
+            </div>
+            <span className="shrink-0 font-mono text-[10px] text-[#eab867]">AVAILABLE</span>
+          </div>
+          <div className="flex items-center justify-between gap-2 bg-[#0a0e14] px-3 py-2 sm:px-4 sm:py-2.5">
+            <div className="min-w-0">
+              <span className="block truncate font-mono text-[10px] tracking-widest text-[#667282]">S2 · 1953 / 1986 / 2019</span>
+              <strong className={`block truncate font-display text-base leading-tight sm:text-lg ${s2Unlocked ? 'text-[#f0f4f8]' : 'text-[#667282]'}`}>
+                THE LOOP
+              </strong>
+            </div>
+            <span className={`shrink-0 font-mono text-[10px] ${s2Unlocked ? 'text-[#5ba4a4]' : 'text-[#4e5968]'}`}>
+              {s2Unlocked ? 'UNLOCKED' : 'LOCKED'}
+            </span>
+          </div>
+          <div className="flex items-center justify-between gap-2 bg-[#0a0e14] px-3 py-2 sm:px-4 sm:py-2.5">
+            <div className="min-w-0">
+              <span className="block truncate font-mono text-[10px] tracking-widest text-[#667282]">S3 · 1920 — 2019</span>
+              <strong className={`block truncate font-display text-base leading-tight sm:text-lg ${s3Unlocked ? 'text-[#f0f4f8]' : 'text-[#667282]'}`}>
+                {s3Unlocked ? 'THE ORIGIN' : '[REDACTED]'}
+              </strong>
+            </div>
+            <span className={`shrink-0 font-mono text-[10px] ${s3Unlocked ? 'text-[#eab867]' : 'text-[#4e5968]'}`}>
+              {s3Unlocked ? 'UNLOCKED' : 'LOCKED'}
+            </span>
+          </div>
+        </section>
+
+        <footer className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 font-mono text-[10px] tracking-wider text-[#667282] xl:hidden">
+          <span>15 EPISODES · 15 PUZZLES · 8 ARCADE · 6 ENDINGS</span>
+          <span>OFFLINE LOCAL SAVE</span>
+        </footer>
+      </div>
+    </section>
+  );
+}
+
+/* ========================= SETUP SCREEN ========================= */
+export function SetupScreen({
+  initialName,
+  initialDifficulty,
+  onStart,
+  onBack,
+}: {
+  initialName: string;
+  initialDifficulty: PuzzleDifficulty;
+  onStart: (name: string, difficulty: PuzzleDifficulty) => void;
+  onBack: () => void;
+}) {
+  const [name, setName] = useState(initialName);
+  const [difficulty, setDifficulty] = useState<PuzzleDifficulty>(initialDifficulty);
+
+  return (
+    <section className="mx-auto flex min-h-[calc(100dvh-56px)] max-w-xl flex-col justify-center px-3 py-3 sm:px-6 sm:py-6">
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          onStart(name.trim() || 'Alex', difficulty);
+        }}
+        className="space-y-3 border border-[#232d3b] bg-[#0c1118] p-4 sm:space-y-4 sm:p-6"
+      >
+        <div className="space-y-1">
+          <p className="font-mono text-[10px] tracking-[0.2em] text-[#d99b43] sm:text-[11px]">WHO ANSWERS THE RADIO?</p>
+          <h2 className="font-display text-3xl font-semibold leading-tight text-[#f0f4f8] sm:text-4xl">Enter a name.</h2>
+          <p className="text-xs text-[#939fae]">
+            The game learns who you become from the choices you make.
+          </p>
+        </div>
+
+        <label className="block space-y-1.5 sm:space-y-2">
+          <span className="block font-mono text-[11px] tracking-widest text-[#939fae]">NAME</span>
+          <input
+            type="text"
+            autoFocus
+            maxLength={24}
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            placeholder="Your name"
+            className="w-full border border-[#2c3849] bg-[#070a0f] px-3.5 py-2.5 text-base text-[#f0f4f8] outline-none placeholder:text-[#4b5868] focus:border-[#d99b43] sm:px-4 sm:py-3"
+          />
+        </label>
+
+        <fieldset className="space-y-2 sm:space-y-2.5">
+          <legend className="font-mono text-[10px] tracking-widest text-[#939fae] sm:text-[11px]">
+            WARDEN PROTOCOL · PUZZLE DIFFICULTY
+          </legend>
+          <div className="grid gap-2 sm:gap-2.5">
+            {(['story', 'standard', 'archivist'] as const).map((id) => {
+              const meta = DIFFICULTY_META[id];
+              const active = difficulty === id;
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => setDifficulty(id)}
+                  aria-pressed={active}
+                  className={`border p-3 text-left transition-colors sm:p-3.5 ${
+                    active
+                      ? 'border-[#d99b43] bg-[#14120c]'
+                      : 'border-[#222c3a] bg-[#080c12] hover:border-[#37465b]'
+                  }`}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <strong className="text-sm font-semibold text-[#f0f4f8]">{meta.label}</strong>
+                    <span
+                      className="font-mono text-[10px] tracking-widest"
+                      style={{ color: meta.accent }}
+                    >
+                      {meta.code}
+                    </span>
+                  </div>
+                  <p className="mt-1 text-xs text-[#cbd5e1]">{meta.tagline}</p>
+                  <span className="mt-1.5 block font-mono text-[10px] text-[#7c8a9b]">
+                    {meta.stageRule}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+          <p className="text-[11px] text-[#667282]">
+            Adjustable anytime from Pause → Settings or directly beside any puzzle.
+          </p>
+        </fieldset>
+
+        <button
+          type="submit"
+          className="w-full bg-[#d99b43] py-3 text-xs font-semibold tracking-[0.18em] text-[#07090d] transition-colors hover:bg-[#eab867]"
+        >
+          ENTER 1986
+        </button>
+
+        <button
+          type="button"
+          onClick={onBack}
+          className="block w-full text-center text-xs text-[#939fae] hover:text-[#e6eaef]"
+        >
+          Return to title
+        </button>
+      </form>
+    </section>
+  );
+}
+
+/* ========================= SEASON INTERLUDE ========================= */
+export function InterludeScreen({
+  completedSeason,
+  state,
+  onContinue,
+}: {
+  completedSeason: 1 | 2;
+  state: GameState;
+  onContinue: () => void;
+}) {
+  const route = computeRoute(state);
+  const casePct = computeCaseResolution(state);
+  const isS1 = completedSeason === 1;
+
+  return (
+    <section className="mx-auto flex min-h-[calc(100dvh-56px)] max-w-2xl flex-col items-center justify-center space-y-3.5 px-4 py-6 text-center sm:space-y-4 sm:px-6 sm:py-8">
+      <div className="flex h-16 w-16 items-center justify-center rounded-full border border-[#d99b43]/50 bg-[#17120a] font-mono text-sm tracking-widest text-[#eab867] sm:h-20 sm:w-20 sm:text-base">
+        {isS1 ? '86.6' : '02:12'}
+      </div>
+      <div className="w-full max-w-sm border-y border-[#1f2733] py-1.5">
+        <OscilloscopeCanvas
+          heightClass="h-9 sm:h-10"
+          grid={false}
+          color={isS1 ? '#d99b43' : '#5ba4a4'}
+          secondaryColor={isS1 ? '#5ba4a4' : '#d99b43'}
+          frequency={isS1 ? 2.8 : 3.6}
+          amplitude={0.58}
+          noise={0.12}
+          speed={1.8}
+        />
+      </div>
+      <p className="font-mono text-[11px] tracking-[0.22em] text-[#d99b43] sm:text-xs sm:tracking-[0.24em]">
+        {isS1 ? 'SEASON ONE COMPLETE' : 'SEASON TWO COMPLETE'}
+      </p>
+      <h1 className="font-display text-3xl font-semibold leading-tight text-[#f0f4f8] sm:text-5xl lg:text-6xl">
+        {isS1 ? 'The signal was you.' : 'Every year is still running.'}
+      </h1>
+      <p className="reading-copy max-w-lg text-[#a9b4c2]">
+        {isS1
+          ? 'The Service Tunnel does not cross beneath Blackwood. It folds across thirty-three-year seams — linking 1953, 1986, and 2019 along a single iron vein.'
+          : 'Daniel crossed into November 1953 so Cassette A could exist. Now the Null Room drops downward to the night in 1920 when Emil Vance wound the first copper coil.'}
+      </p>
+      <div className="grid w-full max-w-md grid-cols-3 gap-2 border-y border-[#1f2733] py-3 font-mono tabular-nums sm:gap-4 sm:py-4">
+        <div><span className="block text-[10px] text-[#667282]">ROUTE</span><strong className="text-xs text-[#eab867] sm:text-sm">{route.id}</strong></div>
+        <div><span className="block text-[10px] text-[#667282]">CASE</span><strong className="text-xs text-[#f0f4f8] sm:text-sm">{casePct}%</strong></div>
+        <div><span className="block text-[10px] text-[#667282]">PARADOX</span><strong className="text-xs text-[#c75a4a] sm:text-sm">{state.stats.paradox}</strong></div>
+      </div>
+      <button
+        type="button"
+        onClick={onContinue}
+        className="inline-flex w-full items-center justify-center gap-2 bg-[#d99b43] px-5 py-3 text-xs font-semibold tracking-[0.14em] text-[#07090d] hover:bg-[#eab867] sm:w-auto sm:px-8 sm:py-3.5 sm:tracking-[0.18em]"
+      >
+        BEGIN SEASON {completedSeason + 1} · {SEASON_META[(completedSeason + 1) as 2 | 3].title}
+        <ArrowRight className="h-4 w-4 shrink-0" />
+      </button>
+    </section>
+  );
+}
+
+/* ========================= CHAPTER SELECT ========================= */
+export function ChapterSelectScreen({
+  state,
+  onEnterEpisode,
+  onBack,
+}: {
+  state: GameState;
+  onEnterEpisode: (episodeIndex: number, useCheckpoint: boolean) => void;
+  onBack: () => void;
+}) {
+  const [view, setView] = useState<'list' | 'flowchart'>('flowchart');
+
+  return (
+    <section className="mx-auto flex min-h-[calc(100dvh-56px)] max-w-[1280px] flex-col gap-4 px-3 py-4 sm:px-6 lg:h-[calc(100dvh-56px)] lg:overflow-hidden lg:py-5">
+      <header className="flex shrink-0 flex-wrap items-end justify-between gap-3 border-b border-[#1f2733] pb-3.5">
+        <div className="min-w-0">
+          <p className="font-mono text-[11px] tracking-[0.2em] text-[#d99b43]">
+            CHAPTER SELECT &amp; TIMELINE FORKS
+          </p>
+          <h2 className="mt-0.5 font-display text-2xl font-semibold text-[#f0f4f8] sm:text-3xl">
+            Re-enter a resolved point in the timeline.
+          </h2>
+          <p className="mt-0.5 max-w-2xl text-xs text-[#939fae] sm:text-sm">
+            Reached episodes restore saved start-of-episode checkpoints so you can branch forward honestly.
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="flex border border-[#2c3849] bg-[#0a0f16]">
+            <button
+              type="button"
+              onClick={() => setView('flowchart')}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 font-mono text-xs ${
+                view === 'flowchart' ? 'bg-[#1a140c] text-[#eab867]' : 'text-[#939fae] hover:text-[#f0f4f8]'
+              }`}
+            >
+              <GitBranch className="h-3.5 w-3.5" />
+              Flowchart
+            </button>
+            <button
+              type="button"
+              onClick={() => setView('list')}
+              className={`border-l border-[#2c3849] px-3 py-1.5 font-mono text-xs ${
+                view === 'list' ? 'bg-[#1a140c] text-[#eab867]' : 'text-[#939fae] hover:text-[#f0f4f8]'
+              }`}
+            >
+              Cards
+            </button>
+          </div>
+          <button
+            type="button"
+            onClick={onBack}
+            className="border border-[#2c3849] bg-[#131922] px-4 py-1.5 text-xs font-medium text-[#e6eaef] hover:border-[#d99b43]"
+          >
+            Return
+          </button>
+        </div>
+      </header>
+
+      <div className="min-h-0 flex-1 space-y-4 lg:overflow-y-auto cockpit-scroll lg:pr-1">
+        {view === 'flowchart' ? (
+          <BranchingFlowchart state={state} onEnterEpisode={onEnterEpisode} />
+        ) : (
+          ([1, 2, 3] as const).map((season) => (
+            <div key={season} className="space-y-2">
+              <div className="flex items-baseline justify-between gap-2">
+                <h3 className="font-display text-xl font-semibold text-[#f0f4f8]">
+                  Season 0{season} · {SEASON_META[season].title}
+                </h3>
+                <span className="font-mono text-[11px] text-[#667282]">
+                  {SEASON_META[season].years}
+                </span>
+              </div>
+              <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-5">
+                {EPISODES.filter((e) => e.season === season).map((ep) => {
+                  const reached = state.started && ep.index <= state.highestEpisodeIndex;
+                  const hasCp = !!state.checkpoints[ep.index];
+                  const done = state.completedEpisodes.includes(ep.id);
+                  return (
+                    <article
+                      key={ep.id}
+                      className={`flex flex-col justify-between gap-2.5 border p-3 ${
+                        reached
+                          ? 'border-[#283446] bg-[#0c1118]'
+                          : 'border-[#161c26] bg-[#090c11] opacity-60'
+                      }`}
+                    >
+                      <div>
+                        <div className="flex items-center justify-between font-mono text-[10px] text-[#939fae]">
+                          <span>
+                            {ep.code} · {ep.year}
+                          </span>
+                          {done ? (
+                            <span className="text-[#77c294]">DONE</span>
+                          ) : (
+                            !reached && <Lock className="h-3 w-3" />
+                          )}
+                        </div>
+                        <strong className="mt-1 block text-sm text-[#f0f4f8]">{ep.title}</strong>
+                        <small className="mt-0.5 block truncate text-[11px] text-[#667282]">
+                          {ep.locationLabel}
+                        </small>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={!reached}
+                        onClick={() => onEnterEpisode(ep.index, hasCp)}
+                        className="w-full border border-[#2c3849] bg-[#131922] py-1.5 font-mono text-[10px] text-[#e6eaef] hover:border-[#d99b43] disabled:opacity-35"
+                      >
+                        {hasCp ? 'Load Checkpoint' : reached ? 'Jump Here' : 'Locked'}
+                      </button>
+                    </article>
+                  );
+                })}
+              </div>
+            </div>
+          ))
+        )}
+      </div>
+    </section>
+  );
+}
+
+/* ========================= ENDING GALLERY ========================= */
+export function EndingGalleryScreen({
+  state,
+  onBack,
+}: {
+  state: GameState;
+  onBack: () => void;
+}) {
+  return (
+    <section className="mx-auto flex min-h-[calc(100dvh-56px)] max-w-[1260px] flex-col justify-between gap-4 px-3 py-4 sm:px-6 lg:h-[calc(100dvh-56px)] lg:overflow-hidden lg:py-5">
+      <header className="flex shrink-0 flex-wrap items-end justify-between gap-3 border-b border-[#1f2733] pb-3.5">
+        <div>
+          <p className="font-mono text-[11px] tracking-[0.2em] text-[#d99b43]">ENDING GALLERY</p>
+          <h2 className="mt-0.5 font-display text-2xl font-semibold text-[#f0f4f8] sm:text-3xl">
+            Known outcomes.
+          </h2>
+          <p className="mt-0.5 text-xs text-[#939fae] sm:text-sm">
+            {state.unlockedEndings.length} of {ENDINGS.length} final transmissions unlocked.
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={onBack}
+          className="border border-[#2c3849] bg-[#131922] px-4 py-2 text-xs font-medium text-[#e6eaef] hover:border-[#d99b43]"
+        >
+          Return
+        </button>
+      </header>
+
+      <div className="grid min-h-0 flex-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 lg:overflow-y-auto cockpit-scroll">
+        {ENDINGS.map((end) => {
+          const open = state.unlockedEndings.includes(end.id);
+          return (
+            <article
+              key={end.id}
+              className={`flex flex-col justify-between gap-2.5 border p-4 sm:p-5 ${
+                open ? 'border-[#d99b43]/55 bg-[#12100c]' : 'border-[#1f2733] bg-[#0b0f15]'
+              }`}
+            >
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-2 font-mono text-[10px]">
+                  <span className="text-[#d99b43]">{end.code}</span>
+                  <span className="text-[#939fae]">{open ? end.tag : 'LOCKED'}</span>
+                </div>
+                <h3 className="font-display text-2xl font-semibold text-[#f0f4f8]">
+                  {open ? end.title : '[Undiscovered Transmission]'}
+                </h3>
+                <p className="text-xs leading-relaxed text-[#a9b4c2] sm:text-sm">
+                  {open ? end.epilogue : `Hint: ${end.hint}`}
+                </p>
+              </div>
+              {open && (
+                <span className="border-t border-[#2b2419] pt-2 font-mono text-[10px] text-[#eab867]">
+                  {end.signalState}
+                </span>
+              )}
+            </article>
+          );
+        })}
+      </div>
+    </section>
+  );
+}
+
+/* ========================= FINAL TRANSMISSION ENDING SCREEN ========================= */
+export function EndingScreen({
+  endingId,
+  state,
+  onRestart,
+  onReturnTitle,
+}: {
+  endingId: string;
+  state: GameState;
+  onRestart: () => void;
+  onReturnTitle: () => void;
+}) {
+  const end = ENDINGS.find((e) => e.id === endingId) ?? ENDINGS[0];
+  const route = computeRoute(state);
+  const casePct = computeCaseResolution(state);
+  const archivistSolves = Object.values(state.puzzleState).filter(
+    (p) => p.solved && !p.skipped && (p.bestSolvedDifficulty ?? p.solvedDifficulty) === 'archivist'
+  ).length;
+  const cleanSweeps = Object.values(state.puzzleState).filter(
+    (p) => p.solved && !p.skipped && p.assistTierUsed === 0 && p.attempts.every((a) => a.includes('✓'))
+  ).length;
+  const epilogues = computeCharacterEpilogues(state, end.id);
+  const breakdown = computeEndingBreakdown(state, end.id);
+
+  const handleDownloadDossier = () => {
+    const text = buildCaseDossierReport(state, end.id);
+    const blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `signal-1986-dossier-${(state.playerName || 'investigator').toLowerCase().replace(/[^a-z0-9]+/g, '-')}.txt`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1500);
+  };
+
+  return (
+    <section className="print-dossier mx-auto max-w-4xl space-y-6 px-3 py-6 sm:space-y-8 sm:px-6 sm:py-10">
+      <div className="relative h-52 overflow-hidden border border-[#2a3545] sm:h-72 lg:h-80">
+        <EndingArt endingId={end.id} />
+        <div className="absolute inset-0 bg-gradient-to-t from-[#07090d] via-transparent to-[#07090d]/40" />
+        <div className="absolute inset-x-3.5 bottom-3 flex flex-wrap items-end justify-between gap-2.5 sm:inset-x-6 sm:bottom-5 sm:gap-4">
+          <div className="min-w-0 font-mono">
+            <span className="block text-[10px] tracking-[0.2em] text-[#d99b43]">86.6 FM · FINAL CARRIER</span>
+            <strong className="block truncate text-xs text-[#f0f4f8] sm:text-sm">{end.signalState}</strong>
+            <small className="block text-[10px] text-[#939fae] sm:text-[11px]">02:12 · ORIGIN CHANNEL</small>
+          </div>
+          <div className="w-28 shrink-0 sm:w-56">
+            <OscilloscopeCanvas
+              heightClass="h-8 sm:h-10"
+              grid={false}
+              color="#eab867"
+              secondaryColor="#5ba4a4"
+              frequency={end.id === 'end_quiet_band' ? 0.6 : 2.9}
+              amplitude={end.id === 'end_quiet_band' ? 0.14 : 0.6}
+              noise={end.id === 'end_open_fracture' ? 0.42 : 0.08}
+              speed={end.id === 'end_quiet_band' ? 0.5 : 1.9}
+            />
+          </div>
+        </div>
+      </div>
+
+      <div className="space-y-5 sm:space-y-6">
+        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 font-mono text-[11px] sm:gap-3 sm:text-xs">
+          <span className="text-[#d99b43]">FINAL TRANSMISSION</span>
+          <span className="text-[#667282]">·</span>
+          <span className="text-[#939fae]">{end.code}</span>
+          <span className="text-[#667282]">·</span>
+          <span className="text-[#eab867]">{end.tag}</span>
+        </div>
+
+        <h1 className="font-display text-3xl font-semibold leading-tight text-[#f0f4f8] sm:text-5xl lg:text-6xl">{end.title}</h1>
+        <p className="reading-copy text-base text-[#e6eaef] sm:text-lg">{end.summary}</p>
+        <p className="reading-copy text-[#a9b4c2]">{end.epilogue}</p>
+
+        <div className="grid grid-cols-2 gap-3 border-y border-[#1f2733] py-4 font-mono tabular-nums sm:grid-cols-5 sm:gap-4 sm:py-5">
+          <div className="min-w-0"><span className="block text-[10px] text-[#667282]">INVESTIGATOR</span><strong className="block truncate text-sm text-[#f0f4f8]">{state.playerName}</strong></div>
+          <div><span className="block text-[10px] text-[#667282]">ROUTE</span><strong className="text-sm text-[#eab867]">{route.id}</strong></div>
+          <div><span className="block text-[10px] text-[#667282]">CASE RESOLVED</span><strong className="text-sm text-[#f0f4f8]">{casePct}%</strong></div>
+          <div><span className="block text-[10px] text-[#667282]">CLEAN SWEEPS</span><strong className="text-sm text-[#77c294]">{cleanSweeps} / {EPISODES.length}</strong></div>
+          <div><span className="block text-[10px] text-[#667282]">ENDINGS FOUND</span><strong className="text-sm text-[#5ba4a4]">{state.unlockedEndings.length} / {ENDINGS.length}</strong></div>
+        </div>
+
+        {archivistSolves > 0 && (
+          <p className="font-mono text-xs text-[#e07b6b]">
+            ARCHIVIST CLEARANCE · {archivistSolves} / {EPISODES.length} Warden Protocol locks unsealed under full cipher rules.
+          </p>
+        )}
+
+        {/* Reactive Character Epilogue Cards */}
+        <section className="space-y-3 pt-2">
+          <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-[#1f2733] pb-2">
+            <h2 className="font-mono text-xs tracking-[0.18em] text-[#d99b43]">
+              WHAT BECAME OF BLACKWOOD · REACTIVE EPILOGUES
+            </h2>
+            <span className="font-mono text-[10px] text-[#667282]">SHAPED BY TRUST &amp; TIMELINE CHOICES</span>
+          </div>
+          <div className="grid gap-3 sm:grid-cols-2">
+            {epilogues.map((card) => (
+              <article key={card.personId} className="border border-[#1f2733] bg-[#0b1017] p-4 space-y-2.5">
+                <div className="flex items-center gap-3">
+                  <CharacterPortrait personId={card.personId} size="sm" affinity={card.affinity} />
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <strong className="truncate text-sm text-[#f0f4f8]">{card.name}</strong>
+                      <span className="shrink-0 font-mono text-[10px] text-[#eab867]">{card.statusTag}</span>
+                    </div>
+                    <small className="block font-mono text-[10px] text-[#667282]">
+                      {card.role} · Trust {card.affinity}%
+                    </small>
+                  </div>
+                </div>
+                <p className="text-xs leading-relaxed text-[#b7c2d0]">{card.outcome}</p>
+              </article>
+            ))}
+          </div>
+        </section>
+
+        {/* Why This Ending? Pivotal Decision Breakdown */}
+        {breakdown.pivots.length > 0 && (
+          <section className="space-y-3 pt-2">
+            <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-[#1f2733] pb-2">
+              <h2 className="font-mono text-xs tracking-[0.18em] text-[#5ba4a4]">
+                WHY THIS ENDING? · PIVOTAL TIMELINE FACTORS
+              </h2>
+              <span className="font-mono text-[10px] text-[#667282]">DECISION AUDIT</span>
+            </div>
+            <div className="grid gap-3 sm:grid-cols-2">
+              {breakdown.pivots.map((pv) => (
+                <article
+                  key={pv.label}
+                  className="border border-[#1f2937] bg-[#0a1017] p-3.5 space-y-1"
+                >
+                  <span className="block font-mono text-[10px] tracking-widest text-[#eab867]">
+                    {pv.label}
+                  </span>
+                  <p className="text-xs leading-relaxed text-[#cbd5e1]">{pv.detail}</p>
+                </article>
+              ))}
+            </div>
+          </section>
+        )}
+
+        {/* Spoiler-Safe Fork Hints for Remaining Locked Endings */}
+        {breakdown.lockedHints.length > 0 && (
+          <section className="no-print space-y-3 pt-1">
+            <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-[#1f2733] pb-2">
+              <h2 className="font-mono text-xs tracking-[0.18em] text-[#939fae]">
+                OTHER TRANSMISSIONS · SPOILER-SAFE FORK HINTS
+              </h2>
+              <span className="font-mono text-[10px] text-[#667282]">
+                {ENDINGS.length - state.unlockedEndings.length} STILL UNDISCOVERED
+              </span>
+            </div>
+            <div className="grid gap-3 sm:grid-cols-3">
+              {breakdown.lockedHints.map((lh) => (
+                <article
+                  key={lh.code}
+                  className="border border-dashed border-[#273242] bg-[#090d13] p-3.5 space-y-1.5"
+                >
+                  <div className="flex items-center justify-between font-mono text-[10px]">
+                    <span className="text-[#d99b43]">{lh.code}</span>
+                    <span className="text-[#7c8a9b]">{lh.titleHint}</span>
+                  </div>
+                  <p className="text-xs leading-relaxed text-[#a9b4c2]">{lh.nudge}</p>
+                </article>
+              ))}
+            </div>
+          </section>
+        )}
+
+        {/* New Game+ Second Cycle Ghost Notes Banner */}
+        <aside className="no-print border-l-2 border-[#d99b43] bg-[#14100a] px-4 py-3 text-xs">
+          <span className="block font-mono text-[10px] tracking-[0.18em] text-[#eab867]">
+            SECOND CYCLE UNLOCKED · NEW GAME+ ACTIVE
+          </span>
+          <p className="mt-1 leading-relaxed text-[#e6d7b9]">
+            Begin another timeline or jump to any episode checkpoint to see faint amber margin notes left behind by your previous self — pointing toward hidden back-masked tapes, causal echoes, and alternate endings.
+          </p>
+        </aside>
+
+        <div className="no-print grid grid-cols-1 gap-2.5 pt-2 sm:flex sm:flex-wrap sm:gap-3">
+          <button
+            type="button"
+            onClick={onRestart}
+            className="inline-flex items-center justify-center gap-2 bg-[#d99b43] px-6 py-3 text-xs font-semibold tracking-widest text-[#07090d] hover:bg-[#eab867] sm:px-7 sm:py-3.5"
+          >
+            <RotateCcw className="h-4 w-4 shrink-0" />
+            BEGIN ANOTHER TIMELINE
+          </button>
+          <button
+            type="button"
+            onClick={handleDownloadDossier}
+            className="inline-flex items-center justify-center gap-2 border border-[#5ba4a4]/70 bg-[#0c1a1d] px-5 py-3 font-mono text-xs text-[#9ee0d8] hover:bg-[#5ba4a4] hover:text-[#07090d] sm:py-3.5"
+          >
+            <Download className="h-4 w-4 shrink-0" />
+            Export Case Dossier
+          </button>
+          <button
+            type="button"
+            onClick={() => window.print()}
+            className="inline-flex items-center justify-center gap-2 border border-[#2c3849] bg-[#131922] px-5 py-3 font-mono text-xs text-[#e6eaef] hover:border-[#eab867] sm:py-3.5"
+          >
+            <Printer className="h-4 w-4 shrink-0" />
+            Print / PDF
+          </button>
+          <button
+            type="button"
+            onClick={onReturnTitle}
+            className="border border-[#2c3849] bg-[#131922] px-6 py-3 text-center text-xs font-medium tracking-wider text-[#e6eaef] hover:border-[#d99b43] sm:py-3.5"
+          >
+            Return to Title
+          </button>
+        </div>
+      </div>
+    </section>
+  );
+}

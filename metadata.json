@@ -1,0 +1,6 @@
+{
+  "name": "DARK Series — Signal 1986",
+  "description": "A three-season interactive temporal mystery game about radio signals, 33-year time fractures, evidence deduction, and impossible choices.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

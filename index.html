@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#07090d" />
+    <meta name="color-scheme" content="dark" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="Signal 1986" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+    <title>DARK Series — Signal 1986</title>
+    <meta name="description" content="A three-season interactive temporal mystery game about radio signals, 33-year time fractures, evidence deduction, and impossible choices." />
+    <meta property="og:site_name" content="DARK Series — Signal 1986" />
+    <meta property="og:title" content="DARK Series — Signal 1986" />
+    <meta property="og:description" content="A three-season interactive temporal mystery game about radio signals, 33-year time fractures, evidence deduction, and impossible choices." />
+    <meta property="og:type" content="website" />
+    <meta property="og:image" content="/og-card.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="DARK Series — Signal 1986 low-poly temporal mystery cover artwork with 86.6 FM radio signal" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="DARK Series — Signal 1986" />
+    <meta name="twitter:description" content="A three-season interactive temporal mystery game about radio signals, 33-year time fractures, evidence deduction, and impossible choices." />
+    <meta name="twitter:image" content="/og-card.png" />
+    <meta name="twitter:image:alt" content="DARK Series — Signal 1986 low-poly temporal mystery cover artwork with 86.6 FM radio signal" />
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": ["VideoGame", "WebApplication"],
+        "name": "DARK Series — Signal 1986",
+        "description": "A three-season interactive temporal mystery game about radio signals, 33-year time fractures, evidence deduction, and impossible choices.",
+        "genre": ["Mystery", "Interactive Fiction", "Puzzle", "Sci-Fi Thriller"],
+        "applicationCategory": "GameApplication",
+        "operatingSystem": "All",
+        "playMode": "SinglePlayer",
+        "numberOfPlayers": {
+          "@type": "QuantitativeValue",
+          "minValue": 1,
+          "maxValue": 1
+        },
+        "image": "/og-card.png",
+        "offers": {
+          "@type": "Offer",
+          "price": "0",
+          "priceCurrency": "USD"
+        }
+      }
+    </script>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:ital,wght@0,400;0,700;1,400&family=Cormorant+Garamond:ital,wght@0,500;0,600;0,700;1,400;1,600&family=DM+Sans:ital,opsz,wght@0,9..40,400;0,9..40,500;0,9..40,600;0,9..40,700;1,9..40,400&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+  </head>
+  <body class="bg-[#07090d] text-[#e6eaef] antialiased selection:bg-[#d99b43]/30 selection:text-[#f8f3e8]">
+    <div id="root">
+      <div
+        id="boot-splash"
+        role="status"
+        aria-label="Tuning Signal 1986"
+        style="min-height:100dvh;display:flex;align-items:center;justify-content:center;padding:20px;background:radial-gradient(circle at 50% 42%,rgba(232,172,78,0.12),transparent 58%),#07090d;color:#f1f5f9;font-family:'IBM Plex Mono',ui-monospace,SFMono-Regular,monospace;"
+      >
+        <style>
+          @keyframes s86SpinCW{from{transform:rotate(0deg)}to{transform:rotate(360deg)}}
+          @keyframes s86SpinCCW{from{transform:rotate(360deg)}to{transform:rotate(0deg)}}
+          @keyframes s86Needle{0%,100%{left:12%}48%{left:78%}72%{left:58%}}
+          @keyframes s86Pulse{0%,100%{opacity:.45}50%{opacity:1}}
+          #boot-splash .s86-cw{transform-origin:60px 60px;animation:s86SpinCW 11s linear infinite}
+          #boot-splash .s86-ccw{transform-origin:60px 60px;animation:s86SpinCCW 7.5s linear infinite}
+          #boot-splash .s86-needle{animation:s86Needle 2.4s ease-in-out infinite}
+          #boot-splash .s86-pulse{animation:s86Pulse 1.4s ease-in-out infinite}
+          @media (prefers-reduced-motion:reduce){#boot-splash *{animation:none!important}#boot-splash .s86-needle{left:60%}}
+        </style>
+        <div style="width:100%;max-width:340px;border:1px solid #263345;background:#0a0f17;padding:28px 22px;text-align:center;position:relative;box-shadow:0 24px 70px rgba(0,0,0,0.8);">
+          <span style="position:absolute;top:-1px;left:-1px;width:12px;height:12px;border-top:2px solid #e8ac4e;border-left:2px solid #e8ac4e;"></span>
+          <span style="position:absolute;top:-1px;right:-1px;width:12px;height:12px;border-top:2px solid #e8ac4e;border-right:2px solid #e8ac4e;"></span>
+          <span style="position:absolute;bottom:-1px;left:-1px;width:12px;height:12px;border-bottom:2px solid #70c7c4;border-left:2px solid #70c7c4;"></span>
+          <span style="position:absolute;bottom:-1px;right:-1px;width:12px;height:12px;border-bottom:2px solid #70c7c4;border-right:2px solid #70c7c4;"></span>
+          <svg viewBox="0 0 120 120" width="68" height="68" style="margin:0 auto 14px;display:block;overflow:visible;" aria-hidden="true">
+            <g class="s86-cw">
+              <polygon points="60,12 94,26 108,60 94,94 60,108 26,94 12,60 26,26" fill="none" stroke="#e8ac4e" stroke-opacity="0.6" stroke-width="1.4"/>
+              <polygon points="60,12 94,26 60,22" fill="#e8ac4e" fill-opacity="0.25"/>
+              <circle cx="60" cy="12" r="2.2" fill="#e8ac4e"/>
+            </g>
+            <g class="s86-ccw">
+              <polygon points="60,25 90,78 30,78" fill="#e8ac4e" fill-opacity="0.06" stroke="#70c7c4" stroke-opacity="0.72" stroke-width="1.25"/>
+              <polygon points="60,95 30,42 90,42" fill="none" stroke="#e8ac4e" stroke-opacity="0.45" stroke-width="1" stroke-dasharray="3 3"/>
+            </g>
+            <polygon points="60,44 74,60 60,60" fill="#e8ac4e" fill-opacity="0.8"/>
+            <polygon points="60,44 46,60 60,60" fill="#e8ac4e" fill-opacity="0.4"/>
+            <polygon points="60,76 74,60 60,60" fill="#70c7c4" fill-opacity="0.55"/>
+            <circle cx="60" cy="60" r="2.6" fill="#fff5dd" class="s86-pulse"/>
+          </svg>
+          <div style="font-size:10px;letter-spacing:0.24em;color:#e8ac4e;margin-bottom:4px;">DARK SERIES · SIGNAL 1986</div>
+          <div style="font-size:12px;letter-spacing:0.18em;color:#f1f5f9;margin-bottom:16px;">LOCKING 86.6 FM CARRIER...</div>
+          <div style="position:relative;height:20px;border:1px solid #1f2c3d;background:#05080d;overflow:hidden;margin-bottom:6px;">
+            <span class="s86-needle" style="position:absolute;top:0;bottom:0;left:60%;width:2px;background:#e8ac4e;box-shadow:0 0 10px #e8ac4e;"></span>
+          </div>
+          <div style="display:flex;justify-content:space-between;font-size:10px;color:#7b8a9b;letter-spacing:0.08em;">
+            <span>1920</span><span>1953</span><span style="color:#e8ac4e;">1986</span><span>2019</span>
+          </div>
+        </div>
+      </div>
+    </div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

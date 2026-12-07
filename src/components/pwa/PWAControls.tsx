@@ -1,0 +1,255 @@
+import { useEffect, useState } from 'react';
+import { Download, WifiOff, X } from 'lucide-react';
+
+interface BeforeInstallPromptEvent extends Event {
+  prompt: () => Promise<void>;
+  userChoice: Promise<{ outcome: 'accepted' | 'dismissed'; platform: string }>;
+}
+
+export function usePWAInstall() {
+  const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(null);
+  const [isInstalled, setIsInstalled] = useState(false);
+  const [isIOS, setIsIOS] = useState(false);
+
+  useEffect(() => {
+    const isStandalone =
+      window.matchMedia('(display-mode: standalone)').matches ||
+      (window.navigator as unknown as { standalone?: boolean }).standalone === true;
+    setIsInstalled(isStandalone);
+
+    const ua = window.navigator.userAgent.toLowerCase();
+    setIsIOS(/iphone|ipad|ipod/.test(ua));
+
+    const onBeforeInstall = (e: Event) => {
+      e.preventDefault();
+      setDeferredPrompt(e as BeforeInstallPromptEvent);
+    };
+    const onInstalled = () => {
+      setIsInstalled(true);
+      setDeferredPrompt(null);
+    };
+
+    window.addEventListener('beforeinstallprompt', onBeforeInstall);
+    window.addEventListener('appinstalled', onInstalled);
+    return () => {
+      window.removeEventListener('beforeinstallprompt', onBeforeInstall);
+      window.removeEventListener('appinstalled', onInstalled);
+    };
+  }, []);
+
+  const install = async () => {
+    if (!deferredPrompt) return false;
+    await deferredPrompt.prompt();
+    const { outcome } = await deferredPrompt.userChoice;
+    if (outcome === 'accepted') {
+      setIsInstalled(true);
+      setDeferredPrompt(null);
+      return true;
+    }
+    return false;
+  };
+
+  return {
+    isInstallable: !!deferredPrompt,
+    isInstalled,
+    isIOS,
+    install,
+  };
+}
+
+export function useOnlineStatus() {
+  const [isOnline, setIsOnline] = useState(
+    typeof navigator !== 'undefined' ? navigator.onLine : true
+  );
+
+  useEffect(() => {
+    const goOnline = () => setIsOnline(true);
+    const goOffline = () => setIsOnline(false);
+    window.addEventListener('online', goOnline);
+    window.addEventListener('offline', goOffline);
+    return () => {
+      window.removeEventListener('online', goOnline);
+      window.removeEventListener('offline', goOffline);
+    };
+  }, []);
+
+  return isOnline;
+}
+
+export function PWAInstallButton({ compact = false }: { compact?: boolean }) {
+  const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
+  const [showGuide, setShowGuide] = useState(false);
+
+  if (isInstalled) return null;
+
+  if (isInstallable) {
+    return (
+      <button
+        type="button"
+        onClick={() => void install()}
+        className={
+          compact
+            ? 'inline-flex items-center gap-1.5 border border-[#d99b43]/60 bg-[#14110b] px-2.5 py-1 font-mono text-[11px] text-[#eab867] transition-colors hover:bg-[#d99b43] hover:text-[#07090d]'
+            : 'inline-flex items-center gap-2 border border-[#d99b43]/70 bg-[#14110b] px-3.5 py-1.5 font-mono text-xs text-[#eab867] transition-colors hover:bg-[#d99b43] hover:text-[#07090d]'
+        }
+      >
+        <Download className="h-3.5 w-3.5" />
+        Install Offline
+      </button>
+    );
+  }
+
+  if (isIOS) {
+    return (
+      <>
+        <button
+          type="button"
+          onClick={() => setShowGuide(true)}
+          className={
+            compact
+              ? 'inline-flex items-center gap-1.5 border border-[#253040] bg-[#0c1118] px-2.5 py-1 font-mono text-[11px] text-[#cbd5e1] hover:border-[#d99b43]'
+              : 'inline-flex items-center gap-2 border border-[#253040] bg-[#0c1118] px-3.5 py-1.5 font-mono text-xs text-[#cbd5e1] hover:border-[#d99b43]'
+          }
+        >
+          <Download className="h-3.5 w-3.5 text-[#d99b43]" />
+          Install on iOS
+        </button>
+        {showGuide && (
+          <div
+            className="modal-safe-pad fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-[#04060a]/85 backdrop-blur-xs"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="iosInstallTitle"
+            onClick={(e) => {
+              if (e.target === e.currentTarget) setShowGuide(false);
+            }}
+          >
+            <div className="my-auto max-h-[calc(100dvh-1.25rem)] w-full max-w-sm space-y-4 overflow-y-auto cockpit-scroll border border-[#2c3849] bg-[#0c1118] p-4 shadow-2xl sm:p-6">
+              <div className="flex items-start justify-between gap-3 border-b border-[#1f2733] pb-3">
+                <div>
+                  <span className="font-mono text-[10px] tracking-widest text-[#d99b43]">OFFLINE APP</span>
+                  <h3 id="iosInstallTitle" className="font-display text-2xl font-semibold text-[#f0f4f8]">
+                    Install Signal 1986
+                  </h3>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowGuide(false)}
+                  aria-label="Close install instructions"
+                  className="p-1 text-[#939fae] hover:text-[#f0f4f8]"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+              <ol className="list-decimal space-y-2 pl-5 text-sm text-[#cbd5e1]">
+                <li>Tap the <strong className="text-[#f0f4f8]">Share</strong> icon in Safari’s toolbar.</li>
+                <li>Scroll down and tap <strong className="text-[#f0f4f8]">Add to Home Screen</strong>.</li>
+                <li>Launch anytime with full offline save and audio support.</li>
+              </ol>
+              <button
+                type="button"
+                onClick={() => setShowGuide(false)}
+                className="w-full border border-[#d99b43] py-2 font-mono text-xs text-[#eab867] hover:bg-[#d99b43] hover:text-[#07090d]"
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        )}
+      </>
+    );
+  }
+
+  return null;
+}
+
+export function OfflineIndicator() {
+  const isOnline = useOnlineStatus();
+  if (isOnline) return null;
+
+  return (
+    <div
+      role="status"
+      style={{ bottom: 'calc(4rem + env(safe-area-inset-bottom, 0px))' }}
+      className="fixed inset-x-3 z-50 flex max-w-[calc(100vw-1.5rem)] items-center gap-2 border border-[#d99b43]/70 bg-[#141008]/95 px-3 py-1.5 font-mono text-[11px] text-[#eab867] shadow-lg sm:inset-x-auto sm:left-4 lg:bottom-4!"
+    >
+      <WifiOff className="h-3.5 w-3.5 shrink-0" />
+      <span className="truncate">OFFLINE MODE · Local save &amp; cache active</span>
+    </div>
+  );
+}
+
+export function PWAUpdateToast() {
+  const [waitingWorker, setWaitingWorker] = useState<ServiceWorker | null>(null);
+  const [dismissed, setDismissed] = useState(false);
+
+  useEffect(() => {
+    if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return;
+    let active = true;
+    let regRef: ServiceWorkerRegistration | null = null;
+
+    const handleUpdateFound = () => {
+      const installing = regRef?.installing;
+      if (!installing) return;
+      installing.addEventListener('statechange', () => {
+        if (
+          active &&
+          installing.state === 'installed' &&
+          navigator.serviceWorker.controller
+        ) {
+          setWaitingWorker(installing);
+        }
+      });
+    };
+
+    void navigator.serviceWorker
+      .getRegistration()
+      .then((reg) => {
+        if (!active || !reg) return;
+        regRef = reg;
+        if (reg.waiting && navigator.serviceWorker.controller) {
+          setWaitingWorker(reg.waiting);
+        }
+        reg.addEventListener('updatefound', handleUpdateFound);
+      })
+      .catch(() => {
+        // ignore in unsupported/sandboxed iframes
+      });
+
+    return () => {
+      active = false;
+      regRef?.removeEventListener('updatefound', handleUpdateFound);
+    };
+  }, []);
+
+  if (!waitingWorker || dismissed) return null;
+
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      style={{ bottom: 'calc(4.25rem + env(safe-area-inset-bottom, 0px))' }}
+      className="fixed inset-x-3 z-[61] flex max-w-[calc(100vw-1.5rem)] flex-wrap items-center gap-2 border border-[#70c7c4]/80 bg-[#081519]/98 px-3 py-2 font-mono text-[11px] text-[#d8f3f1] shadow-xl sm:inset-x-auto sm:left-4 sm:gap-2.5 sm:px-3.5 lg:bottom-6!"
+    >
+      <span>NEW SIGNAL BUILD READY</span>
+      <button
+        type="button"
+        onClick={() => {
+          waitingWorker.postMessage({ type: 'SKIP_WAITING' });
+          window.setTimeout(() => window.location.reload(), 180);
+        }}
+        className="border border-[#70c7c4] bg-[#70c7c4]/20 px-2.5 py-0.5 text-[10px] font-semibold text-[#ffffff] hover:bg-[#70c7c4] hover:text-[#07090d]"
+      >
+        Refresh
+      </button>
+      <button
+        type="button"
+        onClick={() => setDismissed(true)}
+        aria-label="Dismiss update notice"
+        className="p-0.5 text-[#9fb0c2] hover:text-[#ffffff]"
+      >
+        <X className="h-3.5 w-3.5" />
+      </button>
+    </div>
+  );
+}

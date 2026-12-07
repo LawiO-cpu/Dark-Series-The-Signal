@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+  <rect width="512" height="512" fill="#07090d"/>
+  <radialGradient id="bg" cx="50%" cy="46%" r="52%">
+    <stop offset="0%" stop-color="#1e170c"/>
+    <stop offset="65%" stop-color="#0b1017"/>
+    <stop offset="100%" stop-color="#07090d"/>
+  </radialGradient>
+  <rect width="512" height="512" fill="url(#bg)"/>
+  <rect x="28" y="28" width="456" height="456" stroke="#253040" stroke-width="3"/>
+  <circle cx="256" cy="256" r="168" stroke="#d99b43" stroke-opacity="0.32" stroke-width="2.5"/>
+  <circle cx="256" cy="256" r="126" stroke="#5ba4a4" stroke-opacity="0.38" stroke-width="2" stroke-dasharray="8 8"/>
+  <circle cx="256" cy="256" r="84" stroke="#d99b43" stroke-width="3.5"/>
+  <line x1="256" y1="68" x2="256" y2="444" stroke="#2a3545" stroke-width="1.5"/>
+  <line x1="68" y1="256" x2="444" y2="256" stroke="#2a3545" stroke-width="1.5"/>
+  <!-- Tri-mark triangle / iron vein node -->
+  <polygon points="256,144 352,312 160,312" stroke="#eab867" stroke-opacity="0.55" stroke-width="2.5" fill="none"/>
+  <!-- 86.6 FM standing-wave trace -->
+  <path d="M84 256 C112 256, 122 232, 142 232 C164 232, 174 282, 196 282 C218 282, 232 184, 256 184 C280 184, 294 328, 316 328 C338 328, 348 232, 370 232 C390 232, 400 256, 428 256" stroke="#eab867" stroke-width="10" stroke-linecap="round" fill="none"/>
+  <path d="M98 256 C132 256, 152 218, 186 218 C220 218, 234 294, 256 294 C278 294, 292 218, 326 218 C360 218, 380 256, 414 256" stroke="#5ba4a4" stroke-opacity="0.7" stroke-width="3.5" stroke-linecap="round" fill="none"/>
+  <circle cx="256" cy="256" r="10" fill="#eab867"/>
+  <text x="256" y="410" text-anchor="middle" fill="#eab867" font-family="ui-monospace, monospace" font-size="34" font-weight="600" letter-spacing="8">86.6</text>
+</svg>

@@ -1,0 +1,1865 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ARCADE_BADGES, ARCADE_CABINET_META } from '../../data/world';
+import { ARCADE_MYSTERY_SECRETS } from '../../data/benchmarkEnrichments';
+import type { ArcadeGameId, ArcadeStats } from '../../types/game';
+import { formatScore } from '../../state/gameReducer';
+import {
+  createArcadeEngine,
+  type ArcadeAnomalyEvent,
+  type ArcadeEngineInstance,
+  type ArcadeHudSnapshot,
+  type ArcadeInputState,
+} from './arcadeEngines';
+import { soundEngine } from '../../audio/soundEngine';
+import {
+  ArrowLeft,
+  Award,
+  Gamepad2,
+  Lock,
+  Music,
+  Pause,
+  Play,
+  Radio,
+  RotateCcw,
+  Trophy,
+  Tv,
+} from 'lucide-react';
+
+interface ArcadeScreenProps {
+  arcade: ArcadeStats;
+  unlockedSecrets?: string[];
+  playerName: string;
+  returnLabel: string;
+  onRecordScore: (gameId: ArcadeGameId, score: number, mazeStage?: number) => void;
+  onReturnToStory: () => void;
+}
+
+type LobbyTab = 'cabinets' | 'scores' | 'transmissions';
+type MedalTier = 'BRONZE' | 'SILVER' | 'GOLD';
+
+interface CabinetRivalConfig {
+  bronze: number;
+  silver: number;
+  gold: number;
+  rivalName: string;
+  rivalScore: number;
+  touchTip: string;
+}
+
+const CABINET_RIVALS: Record<ArcadeGameId, CabinetRivalConfig> = {
+  maze: {
+    bronze: 250,
+    silver: 680,
+    gold: 1350,
+    rivalName: 'P2 · 2019',
+    rivalScore: 980,
+    touchTip: 'Swipe canvas to move · Tap for Sonar Pulse',
+  },
+  runner: {
+    bronze: 180,
+    silver: 460,
+    gold: 866,
+    rivalName: 'DANIEL.L',
+    rivalScore: 620,
+    touchTip: 'Tap / swipe up to jump · Swipe down to duck or slam',
+  },
+  breakout: {
+    bronze: 200,
+    silver: 480,
+    gold: 900,
+    rivalName: 'HANNAH.M',
+    rivalScore: 410,
+    touchTip: 'Drag anywhere on screen to slide · Tap to launch ball',
+  },
+  pong: {
+    bronze: 160,
+    silver: 420,
+    gold: 780,
+    rivalName: 'EMIL.V',
+    rivalScore: 360,
+    touchTip: 'Drag up or down anywhere on screen to move paddle',
+  },
+  snake: {
+    bronze: 175,
+    silver: 420,
+    gold: 800,
+    rivalName: 'TOBIAS.R',
+    rivalScore: 350,
+    touchTip: 'Swipe in any direction to steer (rapid turns queued)',
+  },
+  fisher: {
+    bronze: 195,
+    silver: 450,
+    gold: 866,
+    rivalName: 'MAREN.K',
+    rivalScore: 530,
+    touchTip: 'Drag left/right gently to hold the warm carrier core',
+  },
+  defender: {
+    bronze: 220,
+    silver: 560,
+    gold: 1100,
+    rivalName: 'CLARA.H',
+    rivalScore: 480,
+    touchTip: 'Drag anywhere to aim & auto-fire laser turret',
+  },
+  nullascii: {
+    bronze: 160,
+    silver: 390,
+    gold: 760,
+    rivalName: 'OPERATOR',
+    rivalScore: 330,
+    touchTip: 'Tap the 4 era panels directly to echo the pattern',
+  },
+};
+
+const MEDAL_STYLE: Record<MedalTier, string> = {
+  GOLD: 'border-[#f4cf8b]/70 bg-[#251b09] text-[#f7dfad]',
+  SILVER: 'border-[#9fb0c2]/60 bg-[#121a24] text-[#dbe5f0]',
+  BRONZE: 'border-[#b97745]/60 bg-[#1d120b] text-[#e0a679]',
+};
+
+function getCabinetMedal(id: ArcadeGameId, score: number): MedalTier | null {
+  const cfg = CABINET_RIVALS[id];
+  if (score >= cfg.gold) return 'GOLD';
+  if (score >= cfg.silver) return 'SILVER';
+  if (score >= cfg.bronze) return 'BRONZE';
+  return null;
+}
+
+function getNextTarget(
+  id: ArcadeGameId,
+  score: number
+): { label: string; target: number; isRival: boolean; clearedAll: boolean } {
+  const cfg = CABINET_RIVALS[id];
+  const steps = [
+    { label: 'BRONZE', target: cfg.bronze, isRival: false },
+    { label: cfg.rivalName, target: cfg.rivalScore, isRival: true },
+    { label: 'SILVER', target: cfg.silver, isRival: false },
+    { label: 'GOLD', target: cfg.gold, isRival: false },
+  ].sort((a, b) => a.target - b.target);
+
+  for (const st of steps) {
+    if (score < st.target) {
+      return { ...st, clearedAll: false };
+    }
+  }
+  return { label: 'GOLD MASTERED', target: cfg.gold, isRival: false, clearedAll: true };
+}
+
+const CABINET_LIST: { id: ArcadeGameId; num: string }[] = [
+  { id: 'runner', num: '01' },
+  { id: 'breakout', num: '02' },
+  { id: 'pong', num: '03' },
+  { id: 'snake', num: '04' },
+  { id: 'fisher', num: '05' },
+  { id: 'defender', num: '07' },
+  { id: 'nullascii', num: '08' },
+];
+
+const ALL_SWITCHABLE_CABINETS: { id: ArcadeGameId; num: string }[] = [
+  { id: 'maze', num: '00' },
+  ...CABINET_LIST,
+];
+
+const DRAG_CABINETS = new Set<ArcadeGameId>(['breakout', 'pong', 'defender', 'fisher']);
+const SWIPE_CABINETS = new Set<ArcadeGameId>(['maze', 'snake', 'runner']);
+
+const ARCADE_LORE_LOGS: {
+  id: string;
+  code: string;
+  title: string;
+  requirement: string;
+  check: (a: ArcadeStats, total: number) => boolean;
+  body: string;
+}[] = [
+  {
+    id: 'lore_coin',
+    code: 'ORB-01 · NOV 06, 1986 · 23:18',
+    title: 'Hannah’s Coin Counter Receipt',
+    requirement: 'Play any Orbit Arcade cabinet once',
+    check: (a) => a.gamesPlayed >= 1,
+    body: 'Daniel swapped a folded dollar bill for three brass tokens, then left the third sitting on the Blackwood cabinet bezel. He told Hannah: "If I don’t come back for it, leave it warm."',
+  },
+  {
+    id: 'lore_p2',
+    code: 'ORB-02 · CARRIER BLEED 86.6 FM',
+    title: 'The High Score That Predated Delivery',
+    requirement: 'Score 300+ on any single cabinet',
+    check: (a) => Object.values(a.scores).some((s) => s >= 300),
+    body: 'Technician notes taped inside the service hatch confirm the EPROM already held a top entry labeled "P2 · 2019" the morning the cabinet was uncrated in September 1985.',
+  },
+  {
+    id: 'lore_maze',
+    code: 'ORB-03 · IRON VEIN ECHO',
+    title: 'Blackwood Maze Map Overlay',
+    requirement: 'Reach Stage 2 in Blackwood Maze',
+    check: (a) => a.mazeMaxStage >= 2,
+    body: 'Laid over the 1953 county excavation survey, the branching corridors inside the Blackwood cabinet match the sealed concrete spur beneath Substation Vault B.',
+  },
+  {
+    id: 'lore_relay',
+    code: 'ORB-04 · 02:12 · UNSEALED',
+    title: 'Hidden Attract-Mode Broadcast',
+    requirement: 'Reach 1,000+ total Arcade score',
+    check: (_a, total) => total >= 1000,
+    body: 'Between 02:11 and 02:13 every November 7, all eight monitors sync to a single amber line reading: "GRIEF IS A STANDING WAVE. DO NOT CLOSE THE SWITCH."',
+  },
+];
+
+interface RunBanner {
+  id: number;
+  tone: 'amber' | 'teal';
+  label: string;
+  detail?: string;
+}
+
+export function ArcadeScreen({
+  arcade,
+  unlockedSecrets = [],
+  playerName,
+  returnLabel,
+  onRecordScore,
+  onReturnToStory,
+}: ArcadeScreenProps) {
+  const [lobbyTab, setLobbyTab] = useState<LobbyTab>('cabinets');
+  const [filter, setFilter] = useState<'all' | 'quick' | 'relax' | 'challenge' | 'ascii'>('all');
+  const [activeGame, setActiveGame] = useState<ArcadeGameId | null>(null);
+  const [running, setRunning] = useState(false);
+  const [paused, setPaused] = useState(false);
+  const [resumeCountdown, setResumeCountdown] = useState<number | null>(null);
+  const [crtOn, setCrtOn] = useState(true);
+  const [synthOn, setSynthOn] = useState(true);
+  const [showDesktopPad, setShowDesktopPad] = useState(false);
+  const [shakePx, setShakePx] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+  const [scoreFlash, setScoreFlash] = useState(false);
+  const [runBanner, setRunBanner] = useState<RunBanner | null>(null);
+  const [sessionAnomalies, setSessionAnomalies] = useState<ArcadeAnomalyEvent[]>([]);
+
+  const prevScoreRef = useRef(0);
+  const lastAnomalySeqRef = useRef(0);
+  const passedRivalRef = useRef(false);
+  const passedMedalRef = useRef<MedalTier | null>(null);
+  const bannerTimerRef = useRef<number | null>(null);
+  const countdownTimerRef = useRef<number | null>(null);
+  const scoreFlashTimerRef = useRef<number | null>(null);
+  const shakeTimerRef = useRef<number | null>(null);
+  const shakeTimer2Ref = useRef<number | null>(null);
+
+  const [hud, setHud] = useState<ArcadeHudSnapshot>({
+    score: 0,
+    round: 1,
+    combo: 1,
+    modifier: 'READY',
+  });
+
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const engineRef = useRef<ArcadeEngineInstance | null>(null);
+  const inputRef = useRef<ArcadeInputState>({
+    left: false,
+    right: false,
+    up: false,
+    down: false,
+    action: false,
+    mouseX: null,
+    mouseY: null,
+  });
+  const touchRef = useRef<{
+    active: boolean;
+    startX: number;
+    startY: number;
+    lastX: number;
+    lastY: number;
+    anchorX: number;
+    anchorY: number;
+    moved: boolean;
+    virtualX: number;
+    virtualY: number;
+    holdingDown: boolean;
+  }>({
+    active: false,
+    startX: 0,
+    startY: 0,
+    lastX: 0,
+    lastY: 0,
+    anchorX: 0,
+    anchorY: 0,
+    moved: false,
+    virtualX: 480,
+    virtualY: 270,
+    holdingDown: false,
+  });
+  const reportedRef = useRef(false);
+
+  const showBanner = useCallback((tone: 'amber' | 'teal', label: string, detail?: string) => {
+    if (bannerTimerRef.current !== null) {
+      window.clearTimeout(bannerTimerRef.current);
+      bannerTimerRef.current = null;
+    }
+    setRunBanner({ id: Date.now() + Math.random(), tone, label, detail });
+    bannerTimerRef.current = window.setTimeout(() => {
+      bannerTimerRef.current = null;
+      setRunBanner(null);
+    }, 2600);
+  }, []);
+
+  const clearEffectTimers = useCallback(() => {
+    for (const ref of [
+      scoreFlashTimerRef,
+      shakeTimerRef,
+      shakeTimer2Ref,
+      bannerTimerRef,
+      countdownTimerRef,
+    ]) {
+      if (ref.current !== null) {
+        window.clearTimeout(ref.current);
+        ref.current = null;
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      clearEffectTimers();
+      soundEngine.setArcadeSynth(false);
+    };
+  }, [clearEffectTimers]);
+
+  // Keep analog 1986 arcade synth synced with live cabinet state & combo tempo
+  useEffect(() => {
+    const playSynth = Boolean(
+      activeGame && running && !paused && resumeCountdown === null && synthOn
+    );
+    soundEngine.setArcadeSynth(playSynth, activeGame ?? undefined, hud.combo);
+  }, [activeGame, running, paused, resumeCountdown, synthOn, hud.combo]);
+
+  const resetHeldKeys = useCallback(() => {
+    inputRef.current.left = false;
+    inputRef.current.right = false;
+    inputRef.current.up = false;
+    inputRef.current.down = false;
+    inputRef.current.action = false;
+  }, []);
+
+  const totalScore = useMemo(
+    () => Object.values(arcade.scores).reduce((sum, v) => sum + v, 0),
+    [arcade.scores]
+  );
+
+  const unlockedLoreCount = useMemo(
+    () => ARCADE_LORE_LOGS.filter((l) => l.check(arcade, totalScore)).length,
+    [arcade, totalScore]
+  );
+
+  const recordMidRunIfNeeded = useCallback(() => {
+    if (!activeGame || reportedRef.current) return;
+    const mazeStage = activeGame === 'maze' ? Math.max(1, hud.round) : undefined;
+    if (hud.score > 0 || (mazeStage !== undefined && mazeStage > 1)) {
+      reportedRef.current = true;
+      onRecordScore(activeGame, hud.score, mazeStage);
+    }
+  }, [activeGame, hud.score, hud.round, onRecordScore]);
+
+  const requestResume = useCallback(() => {
+    if (!paused) return;
+    const reduced = document.documentElement.dataset.reducedMotion === 'true';
+    if (reduced) {
+      setPaused(false);
+      setResumeCountdown(null);
+      soundEngine.playArcadeCountdown(true);
+      return;
+    }
+    setPaused(false);
+    setResumeCountdown(3);
+    soundEngine.playArcadeCountdown(false);
+    if (countdownTimerRef.current !== null) window.clearTimeout(countdownTimerRef.current);
+
+    let step = 3;
+    const tick = () => {
+      step -= 1;
+      if (step > 0) {
+        setResumeCountdown(step);
+        soundEngine.playArcadeCountdown(false);
+        countdownTimerRef.current = window.setTimeout(tick, 480);
+      } else {
+        setResumeCountdown(null);
+        soundEngine.playArcadeCountdown(true);
+        countdownTimerRef.current = null;
+      }
+    };
+    countdownTimerRef.current = window.setTimeout(tick, 480);
+  }, [paused]);
+
+  const togglePause = useCallback(() => {
+    if (!running) return;
+    if (resumeCountdown !== null) {
+      if (countdownTimerRef.current !== null) {
+        window.clearTimeout(countdownTimerRef.current);
+        countdownTimerRef.current = null;
+      }
+      setResumeCountdown(null);
+      resetHeldKeys();
+      setPaused(true);
+      return;
+    }
+    if (paused) {
+      requestResume();
+    } else {
+      resetHeldKeys();
+      setPaused(true);
+    }
+  }, [running, paused, resumeCountdown, requestResume, resetHeldKeys]);
+
+  const openCabinet = useCallback(
+    (id: ArcadeGameId) => {
+      if (activeGame && activeGame !== id) {
+        recordMidRunIfNeeded();
+      }
+      soundEngine.playClick();
+      clearEffectTimers();
+      resetHeldKeys();
+      prevScoreRef.current = 0;
+      lastAnomalySeqRef.current = 0;
+      passedRivalRef.current = false;
+      passedMedalRef.current = null;
+      setRunBanner(null);
+      setResumeCountdown(null);
+      setScoreFlash(false);
+      setShakePx({ x: 0, y: 0 });
+      setActiveGame(id);
+      setRunning(false);
+      setPaused(false);
+      reportedRef.current = false;
+      const eng = createArcadeEngine(id);
+      engineRef.current = eng;
+      setHud(eng.getHud());
+    },
+    [activeGame, recordMidRunIfNeeded, clearEffectTimers, resetHeldKeys]
+  );
+
+  const startCabinet = useCallback(() => {
+    if (!activeGame) return;
+    soundEngine.playArcadeBlip(640, 0.08);
+    clearEffectTimers();
+    resetHeldKeys();
+    inputRef.current.mouseX = null;
+    inputRef.current.mouseY = null;
+    touchRef.current.virtualX = 480;
+    touchRef.current.virtualY = 270;
+    prevScoreRef.current = 0;
+    lastAnomalySeqRef.current = 0;
+    passedRivalRef.current = false;
+    passedMedalRef.current = null;
+    setRunBanner(null);
+    setResumeCountdown(null);
+    setScoreFlash(false);
+    setShakePx({ x: 0, y: 0 });
+    const eng = createArcadeEngine(activeGame);
+    engineRef.current = eng;
+    reportedRef.current = false;
+    setRunning(true);
+    setPaused(false);
+    setHud(eng.getHud());
+  }, [activeGame, clearEffectTimers, resetHeldKeys]);
+
+  // Sync canvas backing store to devicePixelRatio (capped at 2x)
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!activeGame || !canvas || !engineRef.current) return;
+    const syncBacking = () => {
+      const dpr = Math.min(2, Math.max(1, window.devicePixelRatio || 1));
+      const targetW = Math.round(960 * dpr);
+      const targetH = Math.round(540 * dpr);
+      if (canvas.width !== targetW || canvas.height !== targetH) {
+        canvas.width = targetW;
+        canvas.height = targetH;
+      }
+      const ctx = canvas.getContext('2d');
+      if (ctx && engineRef.current) {
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        if (!running && !hud.gameOver && engineRef.current.drawAttract) {
+          engineRef.current.drawAttract(ctx, 0.8);
+        } else {
+          engineRef.current.draw(ctx);
+        }
+      }
+    };
+    syncBacking();
+    window.addEventListener('resize', syncBacking);
+    return () => window.removeEventListener('resize', syncBacking);
+  }, [activeGame, running, hud.gameOver]);
+
+  // Live idle attract-mode preview before clicking START (static under reduced motion)
+  useEffect(() => {
+    if (!activeGame || running || hud.gameOver) return;
+    const eng = engineRef.current;
+    const canvas = canvasRef.current;
+    if (!eng || !canvas) return;
+    const reduced = document.documentElement.dataset.reducedMotion === 'true';
+    if (reduced || !eng.drawAttract) {
+      const ctx = canvas.getContext('2d');
+      if (ctx) {
+        const dpr = canvas.width / 960;
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        if (eng.drawAttract) eng.drawAttract(ctx, 0.8);
+        else eng.draw(ctx);
+      }
+      return;
+    }
+
+    let rafId = 0;
+    const start = performance.now();
+    const tick = (now: number) => {
+      const ctx = canvas.getContext('2d');
+      if (ctx && engineRef.current?.drawAttract) {
+        const dpr = canvas.width / 960;
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        engineRef.current.drawAttract(ctx, (now - start) / 1000);
+      }
+      rafId = requestAnimationFrame(tick);
+    };
+    rafId = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(rafId);
+  }, [activeGame, running, hud.gameOver]);
+
+  // Main active gameplay requestAnimationFrame loop
+  useEffect(() => {
+    if (!activeGame || !running || paused || resumeCountdown !== null) return;
+    let rafId = 0;
+    let last = performance.now();
+    let hudTick = 0;
+
+    const frame = (now: number) => {
+      const dt = Math.min(0.05, (now - last) / 1000);
+      last = now;
+      const eng = engineRef.current;
+      const canvas = canvasRef.current;
+      if (eng && canvas) {
+        eng.update(dt, inputRef.current);
+        const ctx = canvas.getContext('2d');
+        if (ctx) {
+          const dpr = canvas.width / 960;
+          ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+          eng.draw(ctx);
+        }
+        hudTick += dt;
+        const snap = eng.getHud();
+        if (hudTick > 0.08 || snap.gameOver) {
+          hudTick = 0;
+          const reduced = document.documentElement.dataset.reducedMotion === 'true';
+          if (snap.score > prevScoreRef.current && prevScoreRef.current >= 0) {
+            const delta = snap.score - prevScoreRef.current;
+            prevScoreRef.current = snap.score;
+
+            // Check Cabinet rival & medal tier celebrations mid-run
+            const cfg = CABINET_RIVALS[activeGame];
+            if (!passedRivalRef.current && snap.score >= cfg.rivalScore) {
+              passedRivalRef.current = true;
+              soundEngine.playArcadeChord([440, 554.37, 659.25, 880]);
+              showBanner('amber', `★ PASSED ${cfg.rivalName} (${formatScore(cfg.rivalScore)})`);
+            } else {
+              const medal = getCabinetMedal(activeGame, snap.score);
+              if (medal && medal !== passedMedalRef.current) {
+                passedMedalRef.current = medal;
+                showBanner('amber', `★ ${medal} MEDAL REACHED`);
+              }
+            }
+
+            if (!reduced) {
+              setScoreFlash(true);
+              if (scoreFlashTimerRef.current !== null)
+                window.clearTimeout(scoreFlashTimerRef.current);
+              scoreFlashTimerRef.current = window.setTimeout(() => {
+                scoreFlashTimerRef.current = null;
+                setScoreFlash(false);
+              }, 140);
+              if (delta >= 25) {
+                setShakePx({
+                  x: (Math.random() - 0.5) * 4,
+                  y: (Math.random() - 0.5) * 3,
+                });
+                if (shakeTimerRef.current !== null) window.clearTimeout(shakeTimerRef.current);
+                shakeTimerRef.current = window.setTimeout(() => {
+                  shakeTimerRef.current = null;
+                  setShakePx({ x: 0, y: 0 });
+                }, 110);
+              }
+            }
+          } else if (snap.score < prevScoreRef.current) {
+            prevScoreRef.current = snap.score;
+          }
+
+          // Surface Cabinet 06 86.6 FM anomaly milestones in HUD & session log
+          if (snap.anomalyEvent && snap.anomalyEvent.seq > lastAnomalySeqRef.current) {
+            lastAnomalySeqRef.current = snap.anomalyEvent.seq;
+            const ev = snap.anomalyEvent;
+            showBanner('teal', `${ev.code} · +33`, ev.text);
+            setSessionAnomalies((prev) =>
+              prev.some((a) => a.milestone === ev.milestone) ? prev : [...prev, ev]
+            );
+          }
+
+          setHud(snap);
+        }
+        if (snap.gameOver && !reportedRef.current) {
+          reportedRef.current = true;
+          if (document.documentElement.dataset.reducedMotion !== 'true') {
+            if (shakeTimerRef.current !== null) window.clearTimeout(shakeTimerRef.current);
+            if (shakeTimer2Ref.current !== null) window.clearTimeout(shakeTimer2Ref.current);
+            setShakePx({ x: 5, y: -4 });
+            shakeTimerRef.current = window.setTimeout(() => {
+              shakeTimerRef.current = null;
+              setShakePx({ x: -3, y: 3 });
+            }, 70);
+            shakeTimer2Ref.current = window.setTimeout(() => {
+              shakeTimer2Ref.current = null;
+              setShakePx({ x: 0, y: 0 });
+            }, 150);
+          }
+          setRunning(false);
+          onRecordScore(activeGame, snap.score, snap.gameOver.stageReached);
+          return;
+        }
+      }
+      rafId = requestAnimationFrame(frame);
+    };
+
+    rafId = requestAnimationFrame(frame);
+    return () => cancelAnimationFrame(rafId);
+  }, [activeGame, running, paused, resumeCountdown, onRecordScore, showBanner]);
+
+  // Auto-pause active cabinet when browser tab hides or window loses focus
+  useEffect(() => {
+    if (!activeGame) return;
+    const onVisibility = () => {
+      if (document.hidden && running && !paused) {
+        if (countdownTimerRef.current !== null) {
+          window.clearTimeout(countdownTimerRef.current);
+          countdownTimerRef.current = null;
+        }
+        setResumeCountdown(null);
+        resetHeldKeys();
+        setPaused(true);
+      }
+    };
+    const onBlur = () => {
+      resetHeldKeys();
+      if (running && !paused) {
+        if (countdownTimerRef.current !== null) {
+          window.clearTimeout(countdownTimerRef.current);
+          countdownTimerRef.current = null;
+        }
+        setResumeCountdown(null);
+        setPaused(true);
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('blur', onBlur);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('blur', onBlur);
+    };
+  }, [activeGame, running, paused, resetHeldKeys]);
+
+  const leaveCabinet = useCallback(() => {
+    recordMidRunIfNeeded();
+    clearEffectTimers();
+    resetHeldKeys();
+    soundEngine.setArcadeSynth(false);
+    setRunBanner(null);
+    setResumeCountdown(null);
+    setScoreFlash(false);
+    setShakePx({ x: 0, y: 0 });
+    setRunning(false);
+    setPaused(false);
+    setActiveGame(null);
+  }, [recordMidRunIfNeeded, clearEffectTimers, resetHeldKeys]);
+
+  // Keyboard bindings while inside a cabinet
+  useEffect(() => {
+    if (!activeGame) return;
+    const mapKey = (e: KeyboardEvent): 'left' | 'right' | 'up' | 'down' | 'action' | null => {
+      if (e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A') return 'left';
+      if (e.key === 'ArrowRight' || e.key === 'd' || e.key === 'D') return 'right';
+      if (e.key === 'ArrowUp' || e.key === 'w' || e.key === 'W') return 'up';
+      if (e.key === 'ArrowDown' || e.key === 's' || e.key === 'S') return 'down';
+      if (e.key === ' ' || e.key === 'Enter') return 'action';
+      return null;
+    };
+    const onDown = (e: KeyboardEvent) => {
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        if (running) {
+          togglePause();
+        } else {
+          leaveCabinet();
+        }
+        return;
+      }
+      if ((e.key === 'p' || e.key === 'P') && running) {
+        e.preventDefault();
+        togglePause();
+        return;
+      }
+      const mapped = mapKey(e);
+      if (!mapped) return;
+      if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', ' '].includes(e.key)) {
+        e.preventDefault();
+      }
+      if (!running && mapped === 'action') {
+        startCabinet();
+        return;
+      }
+      inputRef.current[mapped] = true;
+      if (running && !paused && resumeCountdown === null) {
+        engineRef.current?.onKeyPress(mapped);
+      }
+    };
+    const onUp = (e: KeyboardEvent) => {
+      const mapped = mapKey(e);
+      if (mapped) inputRef.current[mapped] = false;
+    };
+    window.addEventListener('keydown', onDown);
+    window.addEventListener('keyup', onUp);
+    return () => {
+      window.removeEventListener('keydown', onDown);
+      window.removeEventListener('keyup', onUp);
+    };
+  }, [activeGame, running, paused, resumeCountdown, startCabinet, leaveCabinet, togglePause]);
+
+  // Direct canvas touch swipe & relative drag gesture handlers
+  const handleCanvasTouchStart = useCallback(
+    (e: React.TouchEvent<HTMLCanvasElement>) => {
+      if (!activeGame || !running || paused || resumeCountdown !== null) return;
+      const t = e.touches[0];
+      if (!t) return;
+      e.preventDefault();
+      const tr = touchRef.current;
+      tr.active = true;
+      tr.startX = t.clientX;
+      tr.startY = t.clientY;
+      tr.lastX = t.clientX;
+      tr.lastY = t.clientY;
+      tr.anchorX = t.clientX;
+      tr.anchorY = t.clientY;
+      tr.moved = false;
+      tr.holdingDown = false;
+
+      if (DRAG_CABINETS.has(activeGame)) {
+        if (inputRef.current.mouseX !== null) tr.virtualX = inputRef.current.mouseX;
+        if (inputRef.current.mouseY !== null) tr.virtualY = inputRef.current.mouseY;
+        if (activeGame === 'defender') {
+          inputRef.current.action = true;
+        }
+      }
+    },
+    [activeGame, running, paused, resumeCountdown]
+  );
+
+  const handleCanvasTouchMove = useCallback(
+    (e: React.TouchEvent<HTMLCanvasElement>) => {
+      if (!activeGame || !running || paused || resumeCountdown !== null) return;
+      const tr = touchRef.current;
+      if (!tr.active) return;
+      const t = e.touches[0];
+      if (!t) return;
+      e.preventDefault();
+
+      const rect = e.currentTarget.getBoundingClientRect();
+      const scaleX = 960 / Math.max(1, rect.width);
+      const scaleY = 540 / Math.max(1, rect.height);
+
+      const totalDist = Math.hypot(t.clientX - tr.startX, t.clientY - tr.startY);
+      if (totalDist > 12) tr.moved = true;
+
+      if (DRAG_CABINETS.has(activeGame)) {
+        // Relative thumb-drag so player's finger never covers paddle/turret
+        const dx = (t.clientX - tr.lastX) * scaleX * 1.25;
+        const dy = (t.clientY - tr.lastY) * scaleY * 1.25;
+        tr.virtualX = Math.max(0, Math.min(960, tr.virtualX + dx));
+        tr.virtualY = Math.max(0, Math.min(540, tr.virtualY + dy));
+        inputRef.current.mouseX = tr.virtualX;
+        inputRef.current.mouseY = tr.virtualY;
+      } else if (SWIPE_CABINETS.has(activeGame)) {
+        const sdx = t.clientX - tr.anchorX;
+        const sdy = t.clientY - tr.anchorY;
+        const threshold = 24;
+        if (Math.abs(sdx) >= threshold || Math.abs(sdy) >= threshold) {
+          const dir: 'left' | 'right' | 'up' | 'down' =
+            Math.abs(sdx) > Math.abs(sdy)
+              ? sdx > 0
+                ? 'right'
+                : 'left'
+              : sdy > 0
+              ? 'down'
+              : 'up';
+          engineRef.current?.onKeyPress(dir);
+          if (activeGame === 'runner') {
+            if (dir === 'down') {
+              inputRef.current.down = true;
+              tr.holdingDown = true;
+            } else if (dir === 'up') {
+              inputRef.current.down = false;
+              tr.holdingDown = false;
+            }
+          }
+          // Re-anchor for continuous chained swipes without lifting thumb
+          tr.anchorX = t.clientX;
+          tr.anchorY = t.clientY;
+        }
+      }
+
+      tr.lastX = t.clientX;
+      tr.lastY = t.clientY;
+    },
+    [activeGame, running, paused, resumeCountdown]
+  );
+
+  const handleCanvasTouchEnd = useCallback(
+    (e: React.TouchEvent<HTMLCanvasElement>) => {
+      const tr = touchRef.current;
+      if (!tr.active) return;
+      tr.active = false;
+      if (tr.holdingDown) {
+        inputRef.current.down = false;
+        tr.holdingDown = false;
+      }
+      if (activeGame === 'defender') {
+        inputRef.current.action = false;
+      }
+      if (!activeGame || !running || paused || resumeCountdown !== null) return;
+
+      if (!tr.moved) {
+        const rect = e.currentTarget.getBoundingClientRect();
+        const cx = ((tr.lastX - rect.left) / Math.max(1, rect.width)) * 960;
+        const cy = ((tr.lastY - rect.top) / Math.max(1, rect.height)) * 540;
+        if (activeGame === 'runner') {
+          engineRef.current?.onKeyPress('up');
+        } else if (activeGame === 'maze') {
+          engineRef.current?.onKeyPress('action');
+        } else {
+          engineRef.current?.onCanvasClick(cx, cy);
+        }
+      }
+    },
+    [activeGame, running, paused, resumeCountdown]
+  );
+
+  const leaderboard = useMemo(() => {
+    const label = (playerName || 'YOU').toUpperCase().slice(0, 10);
+    return [
+      { rank: '01', name: 'P2 · 2019', game: 'BLACKWOOD', score: 2400 },
+      { rank: '02', name: 'DANIEL.L', game: 'RUNNER', score: 866 },
+      { rank: '03', name: label, game: 'TOTAL', score: totalScore },
+      { rank: '04', name: 'MAREN.K', game: 'FISHER', score: 530 },
+      { rank: '05', name: 'HANNAH.M', game: 'BREAKOUT', score: 410 },
+    ].sort((a, b) => b.score - a.score);
+  }, [playerName, totalScore]);
+
+  const visibleCabinets = CABINET_LIST.filter((c) => {
+    if (filter === 'all') return true;
+    return ARCADE_CABINET_META[c.id].tags.includes(filter);
+  });
+
+  const meta = activeGame ? ARCADE_CABINET_META[activeGame] : null;
+  const rivalCfg = activeGame ? CABINET_RIVALS[activeGame] : null;
+
+  const bindPad = (k: 'left' | 'right' | 'up' | 'down' | 'action') => ({
+    onMouseDown: () => {
+      inputRef.current[k] = true;
+      if (running && !paused && resumeCountdown === null) engineRef.current?.onKeyPress(k);
+    },
+    onMouseUp: () => {
+      inputRef.current[k] = false;
+    },
+    onMouseLeave: () => {
+      inputRef.current[k] = false;
+    },
+    onTouchStart: (e: React.TouchEvent) => {
+      e.preventDefault();
+      inputRef.current[k] = true;
+      if (running && !paused && resumeCountdown === null) engineRef.current?.onKeyPress(k);
+    },
+    onTouchEnd: () => {
+      inputRef.current[k] = false;
+    },
+    onTouchCancel: () => {
+      inputRef.current[k] = false;
+    },
+  });
+
+  /* ========================= ACTIVE CABINET VIEW (SINGLE-VIEWPORT) ========================= */
+  if (activeGame && meta && rivalCfg) {
+    const liveBest = Math.max(arcade.scores[activeGame], hud.score);
+    const activeMedal = getCabinetMedal(activeGame, liveBest);
+    const nextGoal = getNextTarget(activeGame, hud.score);
+    const goalPct = nextGoal.clearedAll
+      ? 100
+      : Math.max(0, Math.min(100, Math.round((hud.score / Math.max(1, nextGoal.target)) * 100)));
+
+    return (
+      <div className="mx-auto flex min-h-[calc(100dvh-56px)] max-w-[1440px] flex-col gap-2.5 px-2.5 py-2.5 sm:px-5 sm:py-3 lg:h-[calc(100dvh-56px)] lg:overflow-hidden">
+        {/* Merged Slim Cabinet Command Bar */}
+        <header className="flex shrink-0 flex-wrap items-center justify-between gap-2 border border-[#1f2733] bg-[#0a0f16] px-2.5 py-2 sm:px-4">
+          <div className="flex min-w-0 items-center gap-2 sm:gap-3">
+            <button
+              type="button"
+              onClick={leaveCabinet}
+              className="inline-flex shrink-0 items-center gap-1 border border-[#253040] bg-[#0e141d] px-2 py-1 font-mono text-[11px] text-[#cbd5e1] hover:border-[#d99b43] hover:text-[#f0f4f8] sm:px-2.5"
+            >
+              <ArrowLeft className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">Cabinets</span>
+            </button>
+            <div className="min-w-0">
+              <div className="flex items-center gap-2">
+                <span className="hidden shrink-0 font-mono text-[10px] tracking-widest text-[#d99b43] sm:inline">
+                  {meta.code}
+                </span>
+                <strong className="truncate text-sm font-semibold text-[#f0f4f8] sm:text-base">
+                  {meta.title}
+                </strong>
+                {activeMedal && (
+                  <span
+                    className={`hidden items-center gap-1 border px-1.5 py-0.5 font-mono text-[10px] leading-none sm:inline-flex ${MEDAL_STYLE[activeMedal]}`}
+                  >
+                    <Award className="h-2.5 w-2.5" />
+                    {activeMedal}
+                  </span>
+                )}
+              </div>
+              <span className="block truncate font-mono text-[10px] text-[#7c8a9b] sm:hidden">
+                {meta.code} · {meta.difficulty}
+                {activeMedal ? ` · ${activeMedal}` : ''}
+              </span>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-1.5 sm:gap-2">
+            <div className="border border-[#232d3b] bg-[#06090e] px-2 py-0.5 text-right font-mono tabular-nums sm:px-3">
+              <span className="block text-[10px] leading-none text-[#7b8a9b]">SCORE</span>
+              <strong
+                className={`text-sm font-semibold leading-tight transition-colors sm:text-base ${
+                  scoreFlash ? 'text-[#f7dfad]' : 'text-[#eab867]'
+                }`}
+              >
+                {formatScore(hud.score)}
+              </strong>
+            </div>
+
+            <button
+              type="button"
+              aria-pressed={synthOn}
+              onClick={() => setSynthOn((v) => !v)}
+              className={`inline-flex h-8 items-center gap-1 border px-2 font-mono text-[10px] transition-colors sm:px-2.5 sm:text-[11px] ${
+                synthOn
+                  ? 'border-[#d99b43]/60 bg-[#1a140c] text-[#f4cf8b]'
+                  : 'border-[#2c3849] bg-[#131922] text-[#939fae]'
+              }`}
+              title="Toggle 1986 analog arcade synth pulse"
+            >
+              <Music className="h-3.5 w-3.5" />
+              <span className="hidden min-[440px]:inline">Synth</span>
+            </button>
+
+            <button
+              type="button"
+              aria-pressed={crtOn}
+              onClick={() => setCrtOn((v) => !v)}
+              className={`inline-flex h-8 items-center gap-1 border px-2 font-mono text-[10px] transition-colors sm:px-2.5 sm:text-[11px] ${
+                crtOn
+                  ? 'border-[#5ba4a4]/60 bg-[#0d1c20] text-[#9ee0d8]'
+                  : 'border-[#2c3849] bg-[#131922] text-[#939fae]'
+              }`}
+              title="Toggle CRT phosphor glow and scanlines"
+            >
+              <Tv className="h-3.5 w-3.5" />
+              <span className="hidden min-[400px]:inline">CRT</span>
+            </button>
+
+            <button
+              type="button"
+              aria-pressed={showDesktopPad}
+              onClick={() => setShowDesktopPad((v) => !v)}
+              className={`hidden h-8 items-center gap-1 border px-2.5 font-mono text-[11px] transition-colors lg:inline-flex ${
+                showDesktopPad
+                  ? 'border-[#d99b43]/70 bg-[#1a140c] text-[#f7dfad]'
+                  : 'border-[#2c3849] bg-[#131922] text-[#939fae] hover:text-[#e6eaef]'
+              }`}
+              title="Toggle on-screen touch/mouse buttons"
+            >
+              <Gamepad2 className="h-3.5 w-3.5" />
+              Pad
+            </button>
+
+            <button
+              type="button"
+              disabled={!running}
+              onClick={togglePause}
+              aria-label={paused ? 'Resume cabinet' : 'Pause cabinet'}
+              className="inline-flex h-8 items-center gap-1 border border-[#2c3849] bg-[#131922] px-2 font-mono text-[11px] text-[#e6eaef] hover:border-[#d99b43] disabled:opacity-40 sm:px-2.5"
+            >
+              {paused ? <Play className="h-3.5 w-3.5" /> : <Pause className="h-3.5 w-3.5" />}
+              <span className="hidden sm:inline">{paused ? 'Resume' : 'Pause'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                recordMidRunIfNeeded();
+                soundEngine.setArcadeSynth(false);
+                onReturnToStory();
+              }}
+              className="hidden h-8 items-center border border-[#2c3849] bg-[#131922] px-3 font-mono text-[11px] text-[#cbd5e1] hover:border-[#d99b43] hover:text-[#f0f4f8] md:inline-flex"
+            >
+              Exit to Story
+            </button>
+          </div>
+        </header>
+
+        {/* Split Playfield + Compact Sidebar */}
+        <div className="grid min-h-0 flex-1 gap-2.5 lg:grid-cols-[minmax(0,1fr)_272px]">
+          <div className="flex min-h-0 flex-col gap-2">
+            {/* Height- and width-fitted 16:9 CRT bezel */}
+            <div className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden border border-[#1f2733] bg-[#04060a] p-1 sm:p-2 lg:[container-type:size]">
+              <div
+                className={`relative aspect-video w-full overflow-hidden border bg-[#07090d] transition-shadow duration-150 lg:w-[min(100cqw,calc(100cqh*16/9))] ${
+                  scoreFlash
+                    ? 'border-[#eab867] shadow-[0_0_24px_rgba(234,184,103,0.28)]'
+                    : crtOn
+                    ? 'border-[#2a3b45] shadow-[inset_0_0_40px_rgba(0,0,0,0.65)]'
+                    : 'border-[#2a3545]'
+                }`}
+                style={{
+                  transform: `translate3d(${shakePx.x}px, ${shakePx.y}px, 0)`,
+                }}
+              >
+                <canvas
+                  ref={canvasRef}
+                  width={960}
+                  height={540}
+                  onMouseMove={(e) => {
+                    const rect = e.currentTarget.getBoundingClientRect();
+                    inputRef.current.mouseX = ((e.clientX - rect.left) / rect.width) * 960;
+                    inputRef.current.mouseY = ((e.clientY - rect.top) / rect.height) * 540;
+                  }}
+                  onMouseLeave={() => {
+                    inputRef.current.mouseX = null;
+                    inputRef.current.mouseY = null;
+                  }}
+                  onClick={(e) => {
+                    if (!running || paused || resumeCountdown !== null) return;
+                    const rect = e.currentTarget.getBoundingClientRect();
+                    const x = ((e.clientX - rect.left) / rect.width) * 960;
+                    const y = ((e.clientY - rect.top) / rect.height) * 540;
+                    engineRef.current?.onCanvasClick(x, y);
+                  }}
+                  onTouchStart={handleCanvasTouchStart}
+                  onTouchMove={handleCanvasTouchMove}
+                  onTouchEnd={handleCanvasTouchEnd}
+                  onTouchCancel={handleCanvasTouchEnd}
+                  className={`block h-full w-full cursor-crosshair select-none ${
+                    running && !paused ? 'touch-none' : ''
+                  }`}
+                  aria-label={`${meta.title} arcade playfield`}
+                />
+                {crtOn && (
+                  <div
+                    className="pointer-events-none absolute inset-0"
+                    aria-hidden="true"
+                    style={{
+                      background:
+                        'repeating-linear-gradient(0deg, rgba(0,0,0,0.16) 0px, rgba(0,0,0,0.16) 1px, transparent 1px, transparent 3px), radial-gradient(ellipse at center, transparent 58%, rgba(2,4,8,0.58) 100%)',
+                    }}
+                  />
+                )}
+
+                {/* Non-blocking mid-run Rival / Medal / 86.6 FM Anomaly Toast */}
+                {runBanner && running && !paused && resumeCountdown === null && (
+                  <div
+                    key={runBanner.id}
+                    aria-live="polite"
+                    className={`pointer-events-none absolute bottom-3 left-1/2 z-10 max-w-[92%] -translate-x-1/2 border px-3 py-1.5 text-center font-mono shadow-lg backdrop-blur-[2px] ${
+                      runBanner.tone === 'teal'
+                        ? 'border-[#9ee0d8]/80 bg-[#061519]/92 text-[#9ee0d8]'
+                        : 'border-[#f4cf8b]/80 bg-[#1a1308]/92 text-[#f7dfad]'
+                    }`}
+                  >
+                    <span className="block text-[10px] font-semibold tracking-wider sm:text-[11px]">
+                      {runBanner.label}
+                    </span>
+                    {runBanner.detail && (
+                      <span className="hidden text-[10px] text-[#dbe5f0] sm:block">
+                        {runBanner.detail}
+                      </span>
+                    )}
+                  </div>
+                )}
+
+                {/* Brief 3 · 2 · 1 Resume Countdown Overlay */}
+                {running && !paused && resumeCountdown !== null && (
+                  <div className="pointer-events-none absolute inset-0 z-10 flex flex-col items-center justify-center bg-[#07090d]/42">
+                    <span className="font-mono text-[10px] tracking-[0.24em] text-[#9ee0d8] sm:text-xs">
+                      RESUMING CARRIER
+                    </span>
+                    <strong className="mt-1 font-mono text-6xl font-bold tabular-nums text-[#f7dfad] drop-shadow-[0_0_20px_rgba(244,207,139,0.5)] sm:text-7xl">
+                      {resumeCountdown}
+                    </strong>
+                  </div>
+                )}
+
+                {/* Start / Pause / Game Over Overlay (frosted so live attract-mode shines through) */}
+                {(!running || paused) && (
+                  <div
+                    className={`absolute inset-0 flex flex-col items-center justify-center gap-2 p-4 text-center backdrop-blur-[1.5px] sm:gap-3 sm:p-6 ${
+                      paused || hud.gameOver ? 'bg-[#07090d]/82' : 'bg-[#07090d]/62'
+                    }`}
+                  >
+                    <p className="font-mono text-[10px] tracking-widest text-[#d99b43] sm:text-xs">
+                      {paused
+                        ? 'PAUSED'
+                        : hud.gameOver
+                        ? hud.gameOver.won
+                          ? 'VICTORY'
+                          : 'SIGNAL LOST'
+                        : `${meta.code} · LIVE PREVIEW`}
+                    </p>
+                    <h3 className="font-display text-2xl font-semibold text-[#f0f4f8] sm:text-4xl">
+                      {paused
+                        ? 'Signal suspended'
+                        : hud.gameOver
+                        ? hud.gameOver.title
+                        : meta.title}
+                    </h3>
+                    <p className="max-w-md text-xs text-[#dbe5f0] sm:text-sm">
+                      {paused
+                        ? 'Resumes with a quick 3-2-1 beat so you never lose your footing.'
+                        : hud.gameOver
+                        ? hud.gameOver.subtitle
+                        : meta.blurb}
+                    </p>
+                    {!paused && !hud.gameOver && (
+                      <div className="flex flex-wrap items-center justify-center gap-3 font-mono text-[10px] text-[#cbd5e1]">
+                        <span>
+                          RIVAL: <strong className="text-[#f4cf8b]">{rivalCfg.rivalName}</strong>{' '}
+                          {formatScore(rivalCfg.rivalScore)}
+                        </span>
+                        <span className="text-[#4a596c]">·</span>
+                        <span>
+                          GOLD: <strong className="text-[#f7dfad]">{formatScore(rivalCfg.gold)}</strong>
+                        </span>
+                      </div>
+                    )}
+                    {hud.gameOver && (
+                      <div className="flex flex-wrap items-center justify-center gap-2 font-mono text-[11px]">
+                        <span className="border border-[#2a3545] bg-[#0a0f16]/90 px-2.5 py-1 text-[#f4cf8b]">
+                          RUN {formatScore(hud.score)}
+                        </span>
+                        {getCabinetMedal(activeGame, hud.score) && (
+                          <span
+                            className={`border px-2.5 py-1 ${
+                              MEDAL_STYLE[getCabinetMedal(activeGame, hud.score)!]
+                            }`}
+                          >
+                            {getCabinetMedal(activeGame, hud.score)} MEDAL
+                          </span>
+                        )}
+                      </div>
+                    )}
+                    <div className="flex flex-wrap justify-center gap-2.5 pt-1">
+                      {paused ? (
+                        <button
+                          type="button"
+                          onClick={requestResume}
+                          className="bg-[#d99b43] px-6 py-2 text-xs font-semibold tracking-widest text-[#07090d] hover:bg-[#eab867] sm:px-7 sm:py-2.5"
+                        >
+                          RESUME
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={startCabinet}
+                          className="bg-[#d99b43] px-6 py-2 text-xs font-semibold tracking-widest text-[#07090d] hover:bg-[#eab867] sm:px-7 sm:py-2.5"
+                        >
+                          {hud.gameOver ? 'PLAY AGAIN' : 'START'}
+                        </button>
+                      )}
+                      {hud.gameOver && (
+                        <button
+                          type="button"
+                          onClick={leaveCabinet}
+                          className="border border-[#2c3849] bg-[#131922] px-4 py-2 text-xs text-[#e6eaef] sm:px-5 sm:py-2.5"
+                        >
+                          Cabinets
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* Compact Live Metrics Strip + Rival Target Progress Hairline */}
+            <div className="shrink-0 border border-[#1f2733] bg-[#0c1118]">
+              <div className="grid grid-cols-5 gap-1 px-2 py-1.5 text-center font-mono text-[11px] tabular-nums sm:gap-2 sm:px-4 sm:py-2 sm:text-xs">
+                <div className="min-w-0 truncate">
+                  <span className="block text-[10px] text-[#667282]">BEST</span>
+                  <strong>{formatScore(liveBest)}</strong>
+                </div>
+                <div className="min-w-0 truncate">
+                  <span className="block text-[10px] text-[#667282]">NEXT</span>
+                  <strong className={nextGoal.isRival ? 'text-[#9ee0d8]' : 'text-[#f4cf8b]'}>
+                    {nextGoal.clearedAll ? 'GOLD ★' : formatScore(nextGoal.target)}
+                  </strong>
+                </div>
+                <div className="min-w-0 truncate">
+                  <span className="block text-[10px] text-[#667282]">ROUND</span>
+                  <strong>{String(hud.round).padStart(2, '0')}</strong>
+                </div>
+                <div className="min-w-0 truncate">
+                  <span className="block text-[10px] text-[#667282]">COMBO</span>
+                  <strong>×{hud.combo}</strong>
+                </div>
+                <div className="min-w-0 truncate">
+                  <span className="block text-[10px] text-[#667282]">MOD</span>
+                  <strong className="text-[#eab867]">{hud.modifier}</strong>
+                </div>
+              </div>
+              <div className="flex items-center gap-2 border-t border-[#161e29] bg-[#080c12] px-2.5 py-1 font-mono text-[10px] sm:px-4">
+                <span className="shrink-0 text-[#7c8a9b]">
+                  {nextGoal.clearedAll
+                    ? 'ALL TIERS CLEARED'
+                    : `TARGET · ${nextGoal.label}`}
+                </span>
+                <div className="h-1 flex-1 overflow-hidden bg-[#16202c]">
+                  <div
+                    className={`h-full transition-all duration-150 ${
+                      nextGoal.isRival ? 'bg-[#5ba4a4]' : 'bg-[#d99b43]'
+                    }`}
+                    style={{ width: `${goalPct}%` }}
+                  />
+                </div>
+                <span className="shrink-0 tabular-nums text-[#9fb0c2]">{goalPct}%</span>
+              </div>
+            </div>
+
+            {/* Ergonomic Mobile Touch Pad (complement to direct canvas swipe/drag) */}
+            <div
+              className={`shrink-0 ${showDesktopPad ? 'block' : 'lg:hidden'}`}
+              aria-label="Touch arcade controls"
+            >
+              <div className="space-y-1.5 border border-[#1f2733] bg-[#090d14] p-2 sm:p-2.5">
+                <p className="truncate text-center font-mono text-[10px] text-[#7c8a9b]">
+                  {rivalCfg.touchTip}
+                </p>
+                <div className="grid grid-cols-[1fr_auto] items-center gap-2">
+                  <div className="grid grid-cols-4 gap-1.5">
+                    {(
+                      [
+                        { k: 'left', label: '←', aria: 'Move left' },
+                        { k: 'up', label: '↑', aria: 'Move up' },
+                        { k: 'down', label: '↓', aria: 'Move down' },
+                        { k: 'right', label: '→', aria: 'Move right' },
+                      ] as const
+                    ).map((btn) => (
+                      <button
+                        key={btn.k}
+                        type="button"
+                        aria-label={btn.aria}
+                        {...bindPad(btn.k)}
+                        className="min-h-[46px] touch-manipulation select-none border border-[#2c3849] bg-[#111722] font-mono text-base font-semibold text-[#f0f4f8] active:border-[#d99b43] active:bg-[#d99b43]/25"
+                      >
+                        {btn.label}
+                      </button>
+                    ))}
+                  </div>
+                  <button
+                    type="button"
+                    {...bindPad('action')}
+                    className="min-h-[46px] min-w-[88px] touch-manipulation select-none border border-[#d99b43]/80 bg-[#1a140b] px-3.5 font-mono text-xs font-semibold tracking-wider text-[#f7dfad] active:bg-[#d99b43] active:text-[#07090d] sm:min-w-[116px]"
+                  >
+                    ACTION
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            {/* Compact Mobile Info & Restart Strip */}
+            <div className="flex flex-wrap items-center justify-between gap-2 lg:hidden">
+              <details className="min-w-0 flex-1 border border-[#1f2733] bg-[#0c1118] px-3 py-2 text-xs">
+                <summary className="cursor-pointer font-mono text-[10px] tracking-widest text-[#cbd5e1]">
+                  HOW TO PLAY &amp; MEDALS
+                </summary>
+                <div className="mt-2 space-y-1.5 border-t border-[#18202c] pt-2">
+                  <p className="text-xs text-[#9fb0c2]">{meta.blurb}</p>
+                  <p className="font-mono text-[11px] text-[#eab867]">{meta.controlHint}</p>
+                  <p className="font-mono text-[10px] text-[#9ee0d8]">
+                    Bronze {rivalCfg.bronze} · {rivalCfg.rivalName} {rivalCfg.rivalScore} · Silver{' '}
+                    {rivalCfg.silver} · Gold {rivalCfg.gold}
+                  </p>
+                </div>
+              </details>
+              <button
+                type="button"
+                onClick={startCabinet}
+                className="inline-flex items-center gap-1.5 border border-[#2c3849] bg-[#131922] px-3 py-2 font-mono text-[11px] text-[#e6eaef] hover:border-[#d99b43]"
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+                Restart
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  recordMidRunIfNeeded();
+                  soundEngine.setArcadeSynth(false);
+                  onReturnToStory();
+                }}
+                className="inline-flex items-center border border-[#2c3849] bg-[#131922] px-3 py-2 font-mono text-[11px] text-[#eab867] hover:border-[#d99b43] md:hidden"
+              >
+                Story
+              </button>
+            </div>
+          </div>
+
+          {/* Desktop Sidebar (fits inside 100dvh with independent scroll) */}
+          <aside className="hidden min-h-0 flex-col gap-2.5 overflow-y-auto cockpit-scroll lg:flex">
+            <div className="space-y-1.5 border border-[#1f2733] bg-[#0c1118] p-3">
+              <p className="font-mono text-[10px] tracking-widest text-[#d99b43]">HOW TO PLAY</p>
+              <strong className="block text-sm text-[#f0f4f8]">{meta.title}</strong>
+              <p className="text-xs leading-relaxed text-[#9fb0c2]">{meta.blurb}</p>
+            </div>
+
+            <div className="space-y-2 border border-[#1f2733] bg-[#0c1118] p-3">
+              <div className="flex items-center justify-between font-mono text-[10px]">
+                <span className="tracking-widest text-[#9ee0d8]">RIVAL &amp; MEDALS</span>
+                <span className="text-[#7c8a9b]">86.6 FM: 212 / 330</span>
+              </div>
+              <div className="grid grid-cols-3 gap-1 text-center font-mono text-[10px] tabular-nums">
+                {(
+                  [
+                    { tier: 'BRONZE', val: rivalCfg.bronze },
+                    { tier: 'SILVER', val: rivalCfg.silver },
+                    { tier: 'GOLD', val: rivalCfg.gold },
+                  ] as const
+                ).map((m) => {
+                  const hit = liveBest >= m.val;
+                  return (
+                    <div
+                      key={m.tier}
+                      className={`border px-1.5 py-1 ${
+                        hit
+                          ? MEDAL_STYLE[m.tier]
+                          : 'border-[#1d2633] bg-[#080c12] text-[#667282]'
+                      }`}
+                    >
+                      <span className="block text-[10px] leading-tight">{m.tier[0]}</span>
+                      <strong>{m.val}</strong>
+                    </div>
+                  );
+                })}
+              </div>
+              <div className="flex items-center justify-between border-t border-[#18202c] pt-1.5 font-mono text-[10px]">
+                <span className="text-[#9fb0c2]">Rival: {rivalCfg.rivalName}</span>
+                <strong
+                  className={
+                    liveBest >= rivalCfg.rivalScore ? 'text-[#6bc497]' : 'text-[#9ee0d8]'
+                  }
+                >
+                  {liveBest >= rivalCfg.rivalScore
+                    ? '✓ BEATEN'
+                    : formatScore(rivalCfg.rivalScore)}
+                </strong>
+              </div>
+            </div>
+
+            <div className="space-y-1.5 border border-[#1f2733] bg-[#0c1118] p-3">
+              <p className="font-mono text-[10px] tracking-widest text-[#939fae]">CONTROLS</p>
+              <p className="font-mono text-[11px] text-[#e6eaef]">{meta.controlHint}</p>
+              <p className="text-[11px] text-[#667282]">
+                P or Esc pauses (resumes with 3-2-1 beat). Toggle{' '}
+                <strong className="text-[#cbd5e1]">Synth</strong> or{' '}
+                <strong className="text-[#cbd5e1]">Pad</strong> above.
+              </p>
+            </div>
+
+            <button
+              type="button"
+              onClick={startCabinet}
+              className="flex w-full shrink-0 items-center justify-center gap-2 border border-[#2c3849] bg-[#131922] py-2 text-xs font-medium text-[#e6eaef] hover:border-[#d99b43]"
+            >
+              <RotateCcw className="h-3.5 w-3.5" /> Restart Cabinet
+            </button>
+
+            {/* Quick Switch Cabinet List with Medal Badges */}
+            <div className="flex-1 space-y-1.5 border border-[#1f2733] bg-[#090d14] p-3">
+              <span className="block font-mono text-[10px] tracking-widest text-[#7c8a9b]">
+                SWITCH CABINET
+              </span>
+              <div className="space-y-1">
+                {ALL_SWITCHABLE_CABINETS.map((c) => {
+                  const cm = ARCADE_CABINET_META[c.id];
+                  const isCur = c.id === activeGame;
+                  const medal = getCabinetMedal(c.id, arcade.scores[c.id]);
+                  return (
+                    <button
+                      key={c.id}
+                      type="button"
+                      onClick={() => !isCur && openCabinet(c.id)}
+                      className={`flex w-full items-center justify-between gap-2 border px-2 py-1.5 text-left font-mono text-[11px] transition-colors ${
+                        isCur
+                          ? 'border-[#d99b43] bg-[#19140b] text-[#f7dfad]'
+                          : 'border-transparent bg-[#0c1118] text-[#9fb0c2] hover:border-[#2c3849] hover:text-[#f0f4f8]'
+                      }`}
+                    >
+                      <span className="truncate">
+                        <span className="mr-1.5 text-[10px] text-[#667282]">{c.num}</span>
+                        {cm.title}
+                      </span>
+                      <span className="flex shrink-0 items-center gap-1.5 text-[10px] tabular-nums">
+                        {medal && (
+                          <span
+                            className={`border px-1 leading-tight ${MEDAL_STYLE[medal]}`}
+                            title={`${medal} medal`}
+                          >
+                            {medal[0]}
+                          </span>
+                        )}
+                        <span className="text-[#eab867]">
+                          {formatScore(arcade.scores[c.id])}
+                        </span>
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="shrink-0 border border-[#1f2733] bg-[#0c1118] px-3 py-2.5">
+              <p className="font-mono text-[10px] tracking-widest text-[#5ba4a4]">
+                STORY PAUSED SAFELY
+              </p>
+              <strong className="mt-0.5 block truncate text-xs text-[#f0f4f8]">
+                {returnLabel}
+              </strong>
+            </div>
+          </aside>
+        </div>
+      </div>
+    );
+  }
+
+  /* ========================= LOBBY VIEW (SINGLE-VIEWPORT TABBED FLOOR) ========================= */
+  const mazeMedal = getCabinetMedal('maze', arcade.scores.maze);
+
+  return (
+    <div className="mx-auto flex min-h-[calc(100dvh-56px)] max-w-[1360px] flex-col gap-3 px-3 py-3 sm:px-6 lg:h-[calc(100dvh-56px)] lg:overflow-hidden lg:py-3.5">
+      {/* Compact Atmospheric Hero Banner + Return CTA */}
+      <header className="relative shrink-0 overflow-hidden border border-[#2a3444] bg-[#0a0f17] px-4 py-3.5 sm:px-6 sm:py-4">
+        <img
+          src="/src/assets/images/scene_orbit_arcade_1796638484470.jpg"
+          alt="Stylized low-poly 3D interior of Orbit Arcade at night with glowing CRT cabinets"
+          referrerPolicy="no-referrer"
+          className="pointer-events-none absolute inset-0 h-full w-full object-cover object-[50%_55%] opacity-40"
+        />
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 bg-gradient-to-r from-[#070a10]/96 via-[#070a10]/78 to-[#070a10]/90"
+        />
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-x-0 top-0 h-[2px] bg-gradient-to-r from-[#e8ac4e] via-[#70c7c4] to-[#8ab4f8]"
+        />
+
+        <div className="relative flex flex-wrap items-center justify-between gap-3">
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2 font-mono text-[10px] tracking-[0.18em] text-[#e8ac4e]">
+              <span className="border border-[#d99b43]/70 bg-[#1a1308]/90 px-1.5 py-0.5 font-semibold">
+                ORBIT ARCADE
+              </span>
+              <span className="text-[#9fb0c2]">BREAK MODE · STORY STATE SAFE</span>
+            </div>
+            <h1 className="mt-1 font-display text-2xl font-semibold leading-tight text-[#f4f7fb] sm:text-3xl">
+              Choose the kind of break you want.
+            </h1>
+            <p className="hidden text-xs text-[#c2cddb] sm:block">
+              Return point: {returnLabel} · Cross scores 212 / 330 / 866 for 86.6 FM carrier bleed bonuses.
+            </p>
+          </div>
+
+          <div className="flex w-full flex-wrap items-center justify-between gap-2 sm:w-auto sm:justify-end">
+            <div className="border border-[#e8ac4e]/35 bg-[#070a10]/85 px-3 py-1.5 text-left backdrop-blur-[2px] sm:text-right">
+              <span className="block font-mono text-[10px] leading-none tracking-widest text-[#9fb0c2]">
+                ARCADE TOTAL
+              </span>
+              <strong className="font-mono text-lg font-semibold leading-tight tabular-nums text-[#f2c26f] sm:text-xl">
+                {formatScore(totalScore)}
+              </strong>
+            </div>
+
+            {arcade.lastGame && (
+              <button
+                type="button"
+                onClick={() => openCabinet(arcade.lastGame!)}
+                className="whitespace-nowrap border border-[#d99b43] bg-[#19140b]/90 px-3 py-2 font-mono text-[11px] font-semibold text-[#f7dfad] hover:bg-[#d99b43] hover:text-[#07090d]"
+              >
+                Resume {ARCADE_CABINET_META[arcade.lastGame].title}
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={onReturnToStory}
+              className="whitespace-nowrap border border-[#2c3849] bg-[#131922]/95 px-3.5 py-2 font-mono text-[11px] font-medium tracking-wider text-[#e6eaef] hover:border-[#d99b43]"
+            >
+              Return to Story
+            </button>
+          </div>
+        </div>
+      </header>
+
+      {/* Primary Arcade Floor Tabs + Inline Filter */}
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border border-[#1f2733] bg-[#0a0e15] px-2 py-1.5 sm:px-3">
+        <nav className="flex flex-wrap items-center gap-1" aria-label="Orbit Arcade sections">
+          {(
+            [
+              { id: 'cabinets', label: 'Cabinets (8)', icon: Gamepad2 },
+              { id: 'scores', label: 'Scores & Badges', icon: Trophy },
+              {
+                id: 'transmissions',
+                label: `Logs (${unlockedLoreCount}/${ARCADE_LORE_LOGS.length})`,
+                icon: Radio,
+              },
+            ] as const
+          ).map((t) => {
+            const Icon = t.icon;
+            const active = lobbyTab === t.id;
+            return (
+              <button
+                key={t.id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => {
+                  soundEngine.playClick();
+                  setLobbyTab(t.id);
+                }}
+                className={`inline-flex items-center gap-1.5 border px-2.5 py-1.5 font-mono text-[11px] transition-colors sm:px-3 ${
+                  active
+                    ? 'border-[#d99b43] bg-[#19140b] font-semibold text-[#f7dfad]'
+                    : 'border-transparent text-[#939fae] hover:border-[#242f3e] hover:text-[#f0f4f8]'
+                }`}
+              >
+                <Icon className="h-3.5 w-3.5" />
+                <span>{t.label}</span>
+              </button>
+            );
+          })}
+        </nav>
+
+        {lobbyTab === 'cabinets' && (
+          <div className="flex flex-wrap gap-1" role="group" aria-label="Filter arcade games">
+            {(['all', 'quick', 'relax', 'challenge', 'ascii'] as const).map((f) => (
+              <button
+                key={f}
+                type="button"
+                aria-pressed={filter === f}
+                onClick={() => setFilter(f)}
+                className={`px-2 py-1 font-mono text-[10px] uppercase transition-colors sm:px-2.5 ${
+                  filter === f
+                    ? 'border border-[#3a485d] bg-[#1a222f] text-[#eab867]'
+                    : 'border border-transparent text-[#939fae] hover:text-[#e6eaef]'
+                }`}
+              >
+                {f}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* Tab Body (fits neatly inside 100dvh on desktop with subtle internal scroll if needed) */}
+      <div className="min-h-0 flex-1 lg:overflow-y-auto cockpit-scroll">
+        {lobbyTab === 'cabinets' && (
+          <div className="flex h-full flex-col gap-3">
+            {/* Compact Flagship Blackwood Maze Banner */}
+            <section className="grid shrink-0 gap-4 border border-[#3a2f20] bg-[#0e1015] p-4 sm:p-5 lg:grid-cols-[1fr_250px] lg:items-center">
+              <div className="space-y-2">
+                <div className="flex flex-wrap items-center gap-2 font-mono text-[10px] tracking-[0.16em] text-[#d99b43]">
+                  <span>FLAGSHIP · BLACKWOOD PROTOCOL</span>
+                  <span className="text-[#667282]">· 7 STAGES · PROCEDURAL</span>
+                  {mazeMedal && (
+                    <span className={`border px-1.5 py-0.5 leading-none ${MEDAL_STYLE[mazeMedal]}`}>
+                      {mazeMedal}
+                    </span>
+                  )}
+                </div>
+                <div className="flex flex-wrap items-baseline justify-between gap-2">
+                  <h2 className="font-display text-2xl font-semibold text-[#f0f4f8] sm:text-3xl">
+                    BLACKWOOD MAZE
+                  </h2>
+                  <span className="font-mono text-[11px] tabular-nums text-[#939fae]">
+                    Best <strong className="text-[#f0f4f8]">{formatScore(arcade.scores.maze)}</strong>{' '}
+                    · Stage {arcade.mazeMaxStage}/7 · Rival {CABINET_RIVALS.maze.rivalScore}
+                  </span>
+                </div>
+                <p className="max-w-2xl text-xs leading-relaxed text-[#cbd5e1]">
+                  A seven-stage temporal run built around lantern fog, breadcrumb trails, false
+                  compass echoes, sonar pulse waves, shifting walls, and a heartbeat final pursuit.
+                </p>
+                <div className="pt-0.5">
+                  <button
+                    type="button"
+                    onClick={() => openCabinet('maze')}
+                    className="bg-[#d99b43] px-5 py-2 text-xs font-semibold tracking-widest text-[#07090d] transition-colors hover:bg-[#eab867]"
+                  >
+                    ENTER BLACKWOOD
+                  </button>
+                </div>
+              </div>
+              <pre className="hidden select-none overflow-hidden border border-[#1f2733] bg-[#06080b] p-3 font-mono text-[10px] leading-tight text-[#d99b43]/85 lg:block">
+{`BLACKWOOD · 1986
+████████████████
+█ P   ░░     ? █
+█ ███ ██ █████ █
+█   33     86.6█
+████████████████
+ECHO: ACTIVE`}
+              </pre>
+            </section>
+
+            {/* 7 Arcade Cabinets Grid */}
+            <div className="grid flex-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
+              {visibleCabinets.map((c) => {
+                const m = ARCADE_CABINET_META[c.id];
+                const best = arcade.scores[c.id];
+                const medal = getCabinetMedal(c.id, best);
+                const rCfg = CABINET_RIVALS[c.id];
+                const beatRival = best >= rCfg.rivalScore;
+                return (
+                  <button
+                    key={c.id}
+                    type="button"
+                    onClick={() => openCabinet(c.id)}
+                    className="group flex flex-col justify-between gap-2.5 border border-[#1f2733] bg-[#0c1118] p-3.5 text-left transition-colors hover:border-[#d99b43]"
+                  >
+                    <div className="space-y-1">
+                      <div className="flex items-center justify-between gap-1 font-mono text-[10px] text-[#939fae]">
+                        <span>
+                          {c.num} · {m.duration}
+                        </span>
+                        <span className="flex items-center gap-1.5">
+                          {medal && (
+                            <span className={`border px-1 leading-tight ${MEDAL_STYLE[medal]}`}>
+                              {medal[0]}
+                            </span>
+                          )}
+                          <span
+                            className={
+                              m.difficulty === 'HARD'
+                                ? 'text-[#e07b6b]'
+                                : m.difficulty === 'RELAX'
+                                ? 'text-[#5ba4a4]'
+                                : 'text-[#eab867]'
+                            }
+                          >
+                            {m.difficulty}
+                          </span>
+                        </span>
+                      </div>
+                      <strong className="block text-base font-semibold text-[#f0f4f8] group-hover:text-[#eab867]">
+                        {m.title}
+                      </strong>
+                      <p className="text-xs leading-snug text-[#939fae]">{m.blurb}</p>
+                    </div>
+                    <div className="space-y-1 border-t border-[#1a222d] pt-2 font-mono text-[10px] tabular-nums">
+                      <div className="flex items-center justify-between text-[11px]">
+                        <span className="text-[#9fb0c2]">BEST {formatScore(best)}</span>
+                        <span className="text-[#d99b43]">Play →</span>
+                      </div>
+                      <div className="flex items-center justify-between text-[#667282]">
+                        <span>Rival {rCfg.rivalName}</span>
+                        <span className={beatRival ? 'text-[#6bc497]' : 'text-[#7c8a9b]'}>
+                          {beatRival ? '✓ PASSED' : formatScore(rCfg.rivalScore)}
+                        </span>
+                      </div>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {lobbyTab === 'scores' && (
+          <div className="grid gap-4 md:grid-cols-2">
+            <section className="space-y-3 border border-[#1f2733] bg-[#0c1118] p-4 sm:p-5">
+              <div className="border-b border-[#1a222d] pb-2">
+                <p className="font-mono text-[10px] tracking-widest text-[#d99b43]">
+                  LOCAL HIGH SCORES
+                </p>
+                <strong className="text-sm text-[#f0f4f8]">
+                  Player 2 may already be here
+                </strong>
+              </div>
+              <div className="space-y-1">
+                {leaderboard.map((row, idx) => (
+                  <div
+                    key={idx}
+                    className="flex items-center justify-between gap-2 border-b border-[#1a222d] py-2 font-mono text-xs tabular-nums last:border-0"
+                  >
+                    <span className="truncate">
+                      <span className="text-[#667282]">0{idx + 1}</span> ·{' '}
+                      <strong className="text-[#f0f4f8]">{row.name}</strong>
+                    </span>
+                    <span className="text-[#939fae]">{row.game}</span>
+                    <span className="text-[#eab867]">{formatScore(row.score)}</span>
+                  </div>
+                ))}
+              </div>
+            </section>
+
+            <section className="space-y-3 border border-[#1f2733] bg-[#0c1118] p-4 sm:p-5">
+              <div className="flex items-center justify-between border-b border-[#1a222d] pb-2">
+                <div>
+                  <p className="font-mono text-[10px] tracking-widest text-[#5ba4a4]">
+                    ARCADE BADGES
+                  </p>
+                  <strong className="text-sm text-[#f0f4f8]">Cosmetic milestones</strong>
+                </div>
+                <span className="font-mono text-xs tabular-nums text-[#eab867]">
+                  {arcade.badges.length} / {ARCADE_BADGES.length}
+                </span>
+              </div>
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                {ARCADE_BADGES.map((b) => {
+                  const has = arcade.badges.includes(b.id);
+                  return (
+                    <div
+                      key={b.id}
+                      className={`border p-3 text-xs ${
+                        has
+                          ? 'border-[#d99b43]/55 bg-[#15120c]'
+                          : 'border-[#1a222d] bg-[#080c12] opacity-60'
+                      }`}
+                    >
+                      <strong className="block text-[#f0f4f8]">{b.title}</strong>
+                      <small className="text-[11px] text-[#939fae]">{b.desc}</small>
+                    </div>
+                  );
+                })}
+              </div>
+            </section>
+          </div>
+        )}
+
+        {lobbyTab === 'transmissions' && (
+          <section className="space-y-4 border border-[#1f2d30] bg-[#080e11] p-4 sm:p-5">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#162326] pb-2.5">
+              <div className="flex items-center gap-2">
+                <Radio className="h-4 w-4 text-[#5ba4a4]" />
+                <div>
+                  <span className="block font-mono text-[10px] tracking-widest text-[#5ba4a4]">
+                    INTERCEPTED CABINET TRANSMISSIONS
+                  </span>
+                  <strong className="text-sm text-[#f0f4f8]">Hidden arcade lore fragments</strong>
+                </div>
+              </div>
+              <span className="font-mono text-xs tabular-nums text-[#7cc2be]">
+                {unlockedLoreCount} / {ARCADE_LORE_LOGS.length} unsealed
+              </span>
+            </div>
+
+            {sessionAnomalies.length > 0 && (
+              <div className="space-y-1.5 border border-[#5ba4a4]/45 bg-[#061418] p-3">
+                <span className="block font-mono text-[10px] tracking-widest text-[#9ee0d8]">
+                  LIVE 86.6 FM BLEEDS INTERCEPTED THIS SESSION
+                </span>
+                <div className="space-y-1">
+                  {sessionAnomalies.map((ev) => (
+                    <p key={ev.milestone} className="font-mono text-[11px] text-[#dbe5f0]">
+                      <span className="text-[#f4cf8b]">[{ev.milestone}]</span> {ev.text}
+                    </p>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <div className="grid gap-2.5 md:grid-cols-2">
+              {ARCADE_LORE_LOGS.map((log) => {
+                const open = log.check(arcade, totalScore);
+                return (
+                  <article
+                    key={log.id}
+                    className={`space-y-1 border p-3.5 ${
+                      open
+                        ? 'border-[#5ba4a4]/50 bg-[#0b171a]'
+                        : 'border-[#162226] bg-[#060a0c] opacity-65'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2 font-mono text-[10px]">
+                      <span className={open ? 'text-[#7cc2be]' : 'text-[#586a6e]'}>{log.code}</span>
+                      {!open && <Lock className="h-3 w-3 shrink-0 text-[#586a6e]" />}
+                    </div>
+                    <strong className="block text-sm text-[#f0f4f8]">
+                      {open ? log.title : '[Encrypted Cabinet Log]'}
+                    </strong>
+                    <p className="text-xs leading-relaxed text-[#a9bbc0]">
+                      {open ? log.body : `Unlock condition: ${log.requirement}.`}
+                    </p>
+                  </article>
+                );
+              })}
+            </div>
+
+            <div className="space-y-2.5 border-t border-[#162326] pt-3.5">
+              <div className="flex flex-wrap items-center justify-between gap-2 font-mono text-[10px]">
+                <span className="tracking-widest text-[#d99b43]">
+                  CABINET ↔ SIGNAL_OS CROSS-LINKS (BONUS SECRETS)
+                </span>
+                <span className="tabular-nums text-[#eab867]">
+                  {unlockedSecrets.length} / {ARCADE_MYSTERY_SECRETS.length} ACTIVE
+                </span>
+              </div>
+              <div className="grid gap-2.5 md:grid-cols-3">
+                {ARCADE_MYSTERY_SECRETS.map((sec) => {
+                  const open = unlockedSecrets.includes(sec.id);
+                  return (
+                    <div
+                      key={sec.id}
+                      className={`space-y-1 border p-3 font-mono text-[11px] ${
+                        open
+                          ? 'border-[#d99b43]/60 bg-[#15110a]'
+                          : 'border-[#1a252a] bg-[#06090c] opacity-65'
+                      }`}
+                    >
+                      <span
+                        className={`block text-[10px] ${
+                          open ? 'text-[#eab867]' : 'text-[#5b6c73]'
+                        }`}
+                      >
+                        {open ? '✓ UNSEALED' : sec.gameLabel}
+                      </span>
+                      <strong className="block font-sans text-xs text-[#f0f4f8]">
+                        {open ? sec.title : 'Encrypted ROM Trigger'}
+                      </strong>
+                      <p className="font-sans text-[11px] text-[#9ab0b8]">
+                        {open
+                          ? sec.loreExcerpt
+                          : `Reach score ${sec.threshold}+ to intercept hidden SignalOS command.`}
+                      </p>
+                      {open && (
+                        <code className="mt-1 inline-block border border-[#3a2d1b] bg-[#07090d] px-2 py-0.5 text-[10px] text-[#eab867]">
+                          &gt; {sec.terminalCmd}
+                        </code>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          </section>
+        )}
+      </div>
+    </div>
+  );
+}
