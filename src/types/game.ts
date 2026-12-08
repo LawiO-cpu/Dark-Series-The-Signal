@@ -56,7 +56,8 @@ export type ArcadeGameId =
   | 'snake'
   | 'fisher'
   | 'defender'
-  | 'nullascii';
+  | 'nullascii'
+  | 'drive';
 
 export type TextSize = 'compact' | 'standard' | 'large' | 'xlarge';
 
@@ -64,7 +65,198 @@ export type PuzzleDifficulty = 'story' | 'standard' | 'archivist';
 
 export type LayoutMode = 'cockpit' | 'feed';
 
+export type GraphicsPreset = 'performance' | 'balanced' | 'cinematic';
+
+export type TransitionIntensity = 'fast' | 'normal' | 'cinematic';
+
+export type LocationArchetype =
+  | 'forest'
+  | 'bunker'
+  | 'residential'
+  | 'powerplant'
+  | 'cave'
+  | 'hq'
+  | 'arcade';
+
+export type TimelineEraKey = YearKey | 2052;
+
+export type TransitionKind =
+  | 'room'
+  | 'building'
+  | 'forest'
+  | 'document'
+  | 'evidence'
+  | 'dialogue'
+  | 'terminal'
+  | 'arcade'
+  | 'temporal'
+  | 'episode'
+  | 'season'
+  | 'revelation';
+
+export type TemporalVariant = 'stable' | 'unstable' | 'anomaly';
+
+export type AmbientPropCategory = 'STORYTELLING' | 'EQUIPMENT' | 'DECORATIVE';
+
+export type AmbientPropKind =
+  | 'radio'
+  | 'clock'
+  | 'tv'
+  | 'cassette'
+  | 'photo'
+  | 'drawer'
+  | 'lightswitch'
+  | 'window'
+  | 'cabinet'
+  | 'panel'
+  | 'newspaper'
+  | 'belonging';
+
+export type PsychologicalEventKind =
+  | 'clock_impossible'
+  | 'tv_ghost'
+  | 'radio_cross_decade'
+  | 'photo_shift'
+  | 'silhouette_vanish'
+  | 'era_bleed_2052'
+  | 'lamp_dim'
+  | 'voice_echo';
+
 export type InvestigatorTag = 'TRUST' | 'SUSPECT' | 'LOOPED' | 'VERIFY';
+
+export type CharacterEmotionalState =
+  | 'calm'
+  | 'anxious'
+  | 'defensive'
+  | 'grieving'
+  | 'confused'
+  | 'angry'
+  | 'relieved'
+  | 'fearful'
+  | 'determined';
+
+export type ConversationApproach =
+  | 'ask'
+  | 'investigate'
+  | 'reassure'
+  | 'confront'
+  | 'challenge'
+  | 'negotiate'
+  | 'reveal_evidence'
+  | 'withhold'
+  | 'doubt'
+  | 'silent'
+  | 'end';
+
+export type MemoryTag =
+  | 'helped'
+  | 'threatened'
+  | 'lied'
+  | 'accused'
+  | 'protected'
+  | 'revealed_evidence'
+  | 'concealed_info'
+  | 'kept_promise'
+  | 'broke_promise'
+  | 'ignored_warning'
+  | 'supported_other'
+  | 'discovered_secret';
+
+export type StatementVeracity =
+  | 'truth'
+  | 'partial_truth'
+  | 'misremembered'
+  | 'misleading'
+  | 'deliberate_lie'
+  | 'hearsay'
+  | 'temporal_drift';
+
+export type PromiseStatus = 'active' | 'fulfilled' | 'broken';
+
+export interface CharacterPromise {
+  id: string;
+  personId: string;
+  madeInEpisode: string;
+  madeInYear: YearKey;
+  summary: string;
+  status: PromiseStatus;
+  resolvedInEpisode?: string;
+}
+
+export interface CharacterMemoryEntry {
+  id: string;
+  episodeCode: string;
+  year: YearKey;
+  tag: MemoryTag;
+  summary: string;
+  aboutPersonId?: string;
+}
+
+export interface CharacterMetricDelta {
+  trust?: number;
+  suspicion?: number;
+  hostility?: number;
+  attachment?: number;
+  fear?: number;
+  cooperation?: number;
+  loyalty?: number;
+}
+
+export interface CharacterRelationState {
+  personId: string;
+  trust: number; // 0..100
+  suspicion: number; // 0..100
+  hostility: number; // 0..100
+  attachment: number; // 0..100
+  fear: number; // 0..100
+  cooperation: number; // 0..100
+  loyalty: number; // 0..100
+  emotion: CharacterEmotionalState;
+  disclosedInfo: string[];
+  concealedInfo: string[];
+  knownPlayerActions: string[];
+  memories: CharacterMemoryEntry[];
+  unresolvedConflicts: string[];
+  timelineMemories: Partial<Record<YearKey, string[]>>;
+  lastInteraction?: {
+    episodeCode: string;
+    year: YearKey;
+    summary: string;
+    approach: ConversationApproach;
+  };
+  conversationEndedEarly?: boolean;
+  askedOptionalIds: string[];
+  presentedEvidenceIds: string[];
+  playerHypothesis: string;
+}
+
+export type RelationshipLogKind =
+  | 'ally'
+  | 'promise_made'
+  | 'promise_kept'
+  | 'promise_broken'
+  | 'confrontation'
+  | 'contradiction'
+  | 'disclosure'
+  | 'conflict'
+  | 'warning'
+  | 'missed_opportunity';
+
+export interface RelationshipConsequenceEntry {
+  id: string;
+  episodeCode: string;
+  year: YearKey;
+  personId: string;
+  kind: RelationshipLogKind;
+  text: string;
+}
+
+export interface MissedOptionalEntry {
+  id: string;
+  episodeCode: string;
+  personId: string;
+  hint: string;
+}
 
 export interface AccessibilitySettings {
   highVisibility: boolean;
@@ -81,8 +273,22 @@ export interface AccessibilitySettings {
   voiceBroadcasts: boolean;
   masterVolume: number;
   ambienceVolume: number;
+  cinematicVolume: number;
   signalVolume: number;
   sfxVolume: number;
+  graphicsPreset: GraphicsPreset;
+  cinematicCamera: boolean;
+  cameraShake: boolean;
+  filmGrain: boolean;
+  crtScanlines: boolean;
+  lightningEffects: boolean;
+  environmentalParticles: boolean;
+  transitionIntensity: TransitionIntensity;
+  letterboxing: boolean;
+  showDetailedRelationshipStats: boolean;
+  typewriterDialogue: boolean;
+  psychIntensity?: PsychologicalIntensityPreset;
+  psychEffects?: PsychologicalEffectToggles;
 }
 
 export interface StatDelta {
@@ -133,6 +339,9 @@ export interface DialogueOption {
   requiresItemId?: string;
   requiresRelation?: { personId: string; min: number };
   isPresentEvidence?: boolean;
+  approach?: ConversationApproach;
+  memoryTag?: MemoryTag;
+  emotionShift?: CharacterEmotionalState;
 }
 
 export interface DialogueNode {
@@ -387,12 +596,102 @@ export interface ArcadeStats {
   gamesPlayed: number;
   badges: string[];
   mazeMaxStage: number;
+  cabinet09Unlocked: boolean;
+  cabinet09Symbols: ArcadeGameId[];
+  cabinet09FlickerCaptured: boolean;
 }
 
 export interface GameCheckpoint {
   episodeIndex: number;
   savedAt: string;
   snapshot: Omit<GameState, 'checkpoints' | 'arcade' | 'unlockedEndings' | 'unlockedAchievements'>;
+}
+
+export type SignalOsTheme = 'auto' | '1986_classic' | '2019_archive' | '2052_recovery';
+export type SignalOsResolvedTheme = '1986_classic' | '2019_archive' | '2052_recovery';
+export type SignalOsClearance =
+  | 'guest'
+  | 'research'
+  | 'investigator'
+  | 'operator'
+  | 'admin'
+  | 'classified';
+
+export type SignalOsAppId =
+  | 'files'
+  | 'archives'
+  | 'messages'
+  | 'terminal'
+  | 'audio'
+  | 'photo'
+  | 'scanner'
+  | 'network'
+  | 'recovery'
+  | 'surveillance'
+  | 'personnel'
+  | 'timelog'
+  | 'settings';
+
+export interface SignalOsSettings {
+  theme: SignalOsTheme;
+  crtIntensity: number; // 0..100
+  scanlines: boolean;
+  interference: boolean;
+  textSize: 'sm' | 'md' | 'lg';
+  highContrast: boolean;
+  typewriterSpeed: 'instant' | 'fast' | 'classic';
+  systemSounds: boolean;
+  skipBoot: boolean;
+  bootSpeed: 'fast' | 'normal';
+  terminalAssist: boolean;
+  notifications: 'all' | 'key' | 'silent';
+}
+
+export interface SignalOsDraft {
+  id: string;
+  to: string;
+  subject: string;
+  body: string;
+  updatedAt: string;
+}
+
+export interface SignalOsSentMessage {
+  id: string;
+  to: string;
+  subject: string;
+  body: string;
+  timestamp: string;
+  year: YearKey;
+}
+
+export interface SignalOsState {
+  bootSeen: boolean;
+  unlockedClearanceCodes: string[];
+  bookmarkedFiles: string[];
+  recentFiles: string[];
+  recentApps: SignalOsAppId[];
+  deletedFiles: string[];
+  readMessageIds: string[];
+  archivedMessageIds: string[];
+  deletedMessageIds: string[];
+  repliedMessages: Record<string, string>;
+  drafts: SignalOsDraft[];
+  sentMessages: SignalOsSentMessage[];
+  scannedNodes: string[];
+  recoveredFileIds: string[];
+  audioAnalyzedIds: string[];
+  photoMarkersFound: string[];
+  photoAnnotations: Record<string, string>;
+  surveillanceFlaggedIds: string[];
+  scannerBookmarks: number[];
+  recordedSignals: string[];
+  loggedAnomalies: string[];
+  cwd: string;
+  commandHistory: string[];
+  unlockedSecrets: string[];
+  dismissedNotifications: string[];
+  flaggedDocs: string[];
+  settings: SignalOsSettings;
 }
 
 export interface GameState {
@@ -457,8 +756,154 @@ export interface GameState {
   personTags: Record<string, InvestigatorTag>;
   evidenceTags: Record<string, InvestigatorTag>;
   deredactedDocs: string[];
+  saveSchemaVersion?: number;
+  cycleCount?: number;
+  characterStates?: Record<string, CharacterRelationState>;
+  promises?: CharacterPromise[];
+  discoveredContradictions?: string[];
+  missedOptionalConvos?: MissedOptionalEntry[];
+  relationshipLog?: RelationshipConsequenceEntry[];
+  signalOs?: SignalOsState;
+  psychological?: PsychologicalState;
   checkpoints: Record<number, GameCheckpoint>;
   arcade: ArcadeStats;
+}
+
+/* ========================= PSYCHOLOGICAL IMMERSION (v1.33.0) ========================= */
+export type PsychologicalTensionLevel = 0 | 1 | 2 | 3 | 4;
+
+export type PsychologicalIntensityPreset =
+  | 'minimal'
+  | 'subtle'
+  | 'atmospheric'
+  | 'intense';
+
+export type AnomalyClassification =
+  | 'environmental'
+  | 'auditory'
+  | 'visual'
+  | 'chronological'
+  | 'electronic'
+  | 'memory'
+  | 'unclassified';
+
+export type AnomalyInvestigationStatus =
+  | 'observed'
+  | 'unverified'
+  | 'investigating'
+  | 'connected'
+  | 'explained';
+
+export type AnomalyInvestigationAction =
+  | 'observe'
+  | 'photograph'
+  | 'record'
+  | 'examine'
+  | 'ask_char'
+  | 'signalos';
+
+export type PerceptionEffectKind =
+  | 'none'
+  | 'peripheral_shadow'
+  | 'focal_drift'
+  | 'chromatic_edge'
+  | 'desaturate'
+  | 'vignette_close'
+  | 'analog_shift'
+  | 'depth_pull'
+  | 'delayed_reflection'
+  | 'temporal_overlap'
+  | 'amber_dip';
+
+export type PsychologicalAudioCueKind =
+  | 'footsteps_distant'
+  | 'breath_room'
+  | 'mech_vibration'
+  | 'elec_resonance'
+  | 'radio_static'
+  | 'tape_hiss'
+  | 'sub_drone'
+  | 'clock_backward'
+  | 'clock_2333'
+  | 'knock_distant'
+  | 'phone_ring'
+  | 'dialogue_fragment'
+  | 'distorted_tape'
+  | 'silence_drop'
+  | 'arcade_hum'
+  | 'reversed_chime';
+
+export type PsychologicalEffectCategory =
+  | 'suddenSounds'
+  | 'whispers'
+  | 'silhouettes'
+  | 'environmentalDistortions'
+  | 'lightning'
+  | 'screenInterference'
+  | 'cameraShake'
+  | 'lowFrequencyAudio'
+  | 'psychologicalSequences'
+  | 'optionalAnomalies';
+
+export type PsychologicalEffectToggles = Record<PsychologicalEffectCategory, boolean>;
+
+export interface AnomalyJournalRecord {
+  anomalyId: string;
+  title: string;
+  classification: AnomalyClassification;
+  locationLabel: string;
+  archetype: LocationArchetype;
+  year: YearKey;
+  episodeCode: string;
+  observation: string;
+  actionsTaken: AnomalyInvestigationAction[];
+  linkedEvidenceId?: string;
+  relatedPeople: string[];
+  playerNote: string;
+  status: AnomalyInvestigationStatus;
+  isObserverEffect?: boolean;
+  firstSeenAt: string;
+  occurrences: number;
+}
+
+export interface LocationMemoryRecord {
+  locationKey: string;
+  visits: number;
+  firstEpisodeCode: string;
+  lastEpisodeCode: string;
+  lastYear: YearKey;
+  notedChanges: string[];
+}
+
+export interface AtmosphericLogEntry {
+  id: string;
+  timestamp: string;
+  episodeCode: string;
+  year: YearKey;
+  archetype: LocationArchetype;
+  tensionLevel: PsychologicalTensionLevel;
+  kind: 'anomaly' | 'echo' | 'silence' | 'sequence' | 'memory_shift' | 'observer' | 'debug';
+  refId: string;
+  label: string;
+  suppressedReason?: string;
+}
+
+export interface PsychologicalState {
+  tensionLevel: PsychologicalTensionLevel;
+  tensionScore: number; // 0..100
+  locationMemory: Record<string, LocationMemoryRecord>;
+  anomalyJournal: Record<string, AnomalyJournalRecord>;
+  anomalyCounts: Record<string, number>;
+  anomalyLastTriggeredAt: Record<string, number>;
+  seenEchoIds: string[];
+  seenMotifIds: string[];
+  seenSequenceIds: string[];
+  observerCluesFound: string[];
+  observerStage: number; // 0..8
+  askedCharactersAbout: Record<string, string[]>; // anomalyId -> personId[]
+  eventLog: AtmosphericLogEntry[];
+  debugSeed: number;
+  contentNoticeAcknowledged: boolean;
 }
 
 export interface SaveSlot {

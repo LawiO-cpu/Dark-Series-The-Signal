@@ -1,12 +1,16 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { EPISODES } from './data/episodes';
 import {
+  CABINET_09_SYMBOLS,
+  CABINET_09_SYMBOL_THRESHOLD,
   EVIDENCE_LINKS,
+  EVIDENCE_NODES,
   INVENTORY_ITEMS,
   MAP_LOCATIONS,
   SEASON_META,
   SIDE_MISSIONS,
   THEORIES,
+  TIMELINE_EVENTS,
 } from './data/world';
 import {
   ITEM_INSPECTIONS,
@@ -17,19 +21,46 @@ import {
 import { DIFFICULTY_META } from './data/puzzleLore';
 import type {
   AccessibilitySettings,
+  AnomalyInvestigationAction,
+  AnomalyInvestigationStatus,
   ArcadeGameId,
   DialogueOption,
   EpisodeChoice,
   GameState,
   Hotspot,
   InvestigatorTag,
+  LocationArchetype,
   PanelId,
   PuzzleDifficulty,
   SaveSlot,
   ScreenId,
+  SignalOsAppId,
+  SignalOsState,
   StatDelta,
+  TemporalVariant,
+  TimelineEraKey,
+  TransitionKind,
   YearKey,
 } from './types/game';
+import {
+  resolveEpisodeArchetype,
+} from './data/environmentConfig';
+import {
+  ANOMALY_REGISTRY,
+  OBSERVER_EFFECT_STEPS,
+  type EnvironmentalAnomalyDef,
+  type LocationMemoryShiftDef,
+  type PsychSequenceDef,
+  type TemporalEchoDef,
+} from './data/psychologicalData';
+import {
+  applyAnomalyInvestigationAction,
+  computePsychologicalTension,
+  getPsychologicalState,
+  recordLocationVisit,
+  recordTriggeredAnomaly,
+  registerSignalOsKernelAnomaly,
+} from './logic/atmosphereDirector';
 import {
   applySettingsToDocument,
   clampStat,
@@ -54,6 +85,24 @@ import {
   type RecoverySnapshot,
 } from './state/durableStorage';
 import { evaluateTerminalCommand } from './logic/terminalCommands';
+import { getSignalOsState, validateFictionalAuthCode } from './logic/signalOsEngine';
+import type {
+  SignalOsAnomalyDef,
+  SignalOsMessageDef,
+  SignalOsMessageReply,
+} from './data/signalOsData';
+import {
+  OPTIONAL_CONVERSATIONS,
+  WITNESS_STATEMENTS,
+} from './data/characterIntelligence';
+import {
+  applyDecisionToCharacters,
+  applyDialogueInteraction,
+  applyOptionalConversation,
+  applyStatementChallenge,
+  evaluateAndApplyEvidencePresentation,
+  normalizeCharacterStates,
+} from './logic/characterEngine';
 import { soundEngine } from './audio/soundEngine';
 import {
   ChapterSelectScreen,
@@ -90,6 +139,10 @@ import {
   TemporalBootOverlay,
   type SignalLoaderVariant,
 } from './components/visuals/SignalLoader';
+import {
+  CinematicTransitionOverlay,
+  type ActiveTransitionState,
+} from './components/visuals/CinematicTransitionOverlay';
 import {
   BookOpen,
   Briefcase,
@@ -150,7 +203,19 @@ const LandingSettingsModal = lazy(() => loadOverlays().then((m) => ({ default: m
 const PauseOverlay = lazy(() => loadOverlays().then((m) => ({ default: m.PauseOverlay })));
 const RescueAssistTray = lazy(() => loadOverlays().then((m) => ({ default: m.RescueAssistTray })));
 const ReturnRecapModal = lazy(() => loadOverlays().then((m) => ({ default: m.ReturnRecapModal })));
-const SignalOsOverlay = lazy(() => loadOverlays().then((m) => ({ default: m.SignalOsOverlay })));
+const SignalOsDesktop = lazy(() =>
+  import('./components/signalos/SignalOsDesktop').then((m) => ({ default: m.SignalOsDesktop }))
+);
+const TemporalDreamOverlay = lazy(() =>
+  import('./components/psychological/TemporalDreamOverlay').then((m) => ({
+    default: m.TemporalDreamOverlay,
+  }))
+);
+const AtmosphereDebugPanel = lazy(() =>
+  import('./components/psychological/AtmosphereDebugPanel').then((m) => ({
+    default: m.AtmosphereDebugPanel,
+  }))
+);
 
 const loadDetectiveTools = () => import('./components/overlays/DetectiveTools');
 const GlobalSearchModal = lazy(() => loadDetectiveTools().then((m) => ({ default: m.GlobalSearchModal })));
@@ -184,6 +249,33 @@ export default function App() {
   const [pauseOpen, setPauseOpen] = useState(false);
   const [landingSettingsOpen, setLandingSettingsOpen] = useState(false);
   const [recapOpen, setRecapOpen] = useState(false);
+  const [signalOsLaunchApp, setSignalOsLaunchApp] = useState<SignalOsAppId | null>(null);
+  const [activeDreamSeq, setActiveDreamSeq] = useState<{
+    seq: PsychSequenceDef;
+    previewOnly: boolean;
+  } | null>(null);
+  const [psychDebugOpen, setPsychDebugOpen] = useState(false);
+  const [psychPreviewEvent, setPsychPreviewEvent] = useState<
+    | { kind: 'anomaly'; anomaly: EnvironmentalAnomalyDef }
+    | { kind: 'echo'; echo: TemporalEchoDef }
+    | { kind: 'silence' }
+    | null
+  >(null);
+  const [activeMemoryShift, setActiveMemoryShift] = useState<LocationMemoryShiftDef | null>(null);
+  const [sceneDwellInfo, setSceneDwellInfo] = useState<{
+    sec: number;
+    archetype: LocationArchetype;
+    activePuzzle: boolean;
+    evidenceInspection: boolean;
+    mandatoryDialogueChoice: boolean;
+  }>({
+    sec: 0,
+    archetype: 'residential',
+    activePuzzle: false,
+    evidenceInspection: false,
+    mandatoryDialogueChoice: false,
+  });
+  const lastVisitedEpKeyRef = useRef<string | null>(null);
   const [terminalOpen, setTerminalOpen] = useState(false);
   const [assistOpen, setAssistOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
@@ -197,6 +289,7 @@ export default function App() {
   const [interludeSeason, setInterludeSeason] = useState<1 | 2>(1);
   const [chapterReturnTo, setChapterReturnTo] = useState<'landing' | 'game'>('landing');
   const [bootText, setBootText] = useState<string | null>(null);
+  const [activeTransition, setActiveTransition] = useState<ActiveTransitionState | null>(null);
   const [assistRequest, setAssistRequest] = useState<PuzzleAssistRequest | null>(null);
   const [scrollToPuzzleSignal, setScrollToPuzzleSignal] = useState(0);
   const [toast, setToast] = useState<{ type: string; title: string; body: string } | null>(null);
@@ -211,6 +304,10 @@ export default function App() {
 
   const bootTimerRef = useRef<number | null>(null);
   const bootAfterRef = useRef<(() => void) | null>(null);
+  const transTimerRef = useRef<number | null>(null);
+  const transMidTimerRef = useRef<number | null>(null);
+  const transAfterRef = useRef<(() => void) | null>(null);
+  const transSeqRef = useRef(0);
   const pulseTimerRef = useRef<number | null>(null);
   const highlightTimerRef = useRef<number | null>(null);
   const navSeqRef = useRef(0);
@@ -219,6 +316,8 @@ export default function App() {
   useEffect(() => {
     return () => {
       if (bootTimerRef.current !== null) window.clearTimeout(bootTimerRef.current);
+      if (transTimerRef.current !== null) window.clearTimeout(transTimerRef.current);
+      if (transMidTimerRef.current !== null) window.clearTimeout(transMidTimerRef.current);
       if (pulseTimerRef.current !== null) window.clearTimeout(pulseTimerRef.current);
       if (highlightTimerRef.current !== null) window.clearTimeout(highlightTimerRef.current);
     };
@@ -346,14 +445,165 @@ export default function App() {
     [settings.reducedMotion, finishTemporalBoot]
   );
 
+  const finishTransition = useCallback(() => {
+    if (transTimerRef.current !== null) {
+      window.clearTimeout(transTimerRef.current);
+      transTimerRef.current = null;
+    }
+    if (transMidTimerRef.current !== null) {
+      window.clearTimeout(transMidTimerRef.current);
+      transMidTimerRef.current = null;
+    }
+    const pending = transAfterRef.current;
+    transAfterRef.current = null;
+    setActiveTransition(null);
+    pending?.();
+  }, []);
+
+  const triggerTransition = useCallback(
+    (
+      opts: {
+        kind: TransitionKind;
+        title?: string;
+        subtitle?: string;
+        lines?: string;
+        fromYear?: TimelineEraKey;
+        toYear?: TimelineEraKey;
+        locationLabel?: string;
+        frequencyCode?: string;
+        temporalVariant?: TemporalVariant;
+      },
+      after?: () => void
+    ) => {
+      // Safely cancel any overlapping transition on rapid navigation
+      if (transTimerRef.current !== null) {
+        window.clearTimeout(transTimerRef.current);
+        transTimerRef.current = null;
+      }
+      if (transMidTimerRef.current !== null) {
+        window.clearTimeout(transMidTimerRef.current);
+        transMidTimerRef.current = null;
+      }
+      const prevPending = transAfterRef.current;
+      transAfterRef.current = null;
+      prevPending?.();
+
+      const major =
+        opts.kind === 'temporal' ||
+        opts.kind === 'episode' ||
+        opts.kind === 'season' ||
+        opts.kind === 'revelation';
+
+      if (settings.reducedMotion) {
+        setActiveTransition(null);
+        after?.();
+        return;
+      }
+
+      const intensity = settings.transitionIntensity ?? 'normal';
+      const speedMul = intensity === 'fast' ? 0.58 : intensity === 'cinematic' ? 1.28 : 1;
+      const baseMs: Record<TransitionKind, number> = {
+        room: 260,
+        building: 380,
+        forest: 420,
+        document: 260,
+        evidence: 320,
+        dialogue: 280,
+        terminal: 340,
+        arcade: 380,
+        episode: 1100,
+        temporal: 1650,
+        season: 1450,
+        revelation: 1550,
+      };
+      const durationMs = Math.max(180, Math.round(baseMs[opts.kind] * speedMul));
+
+      soundEngine.playTransitionSfx(opts.kind, opts.temporalVariant);
+
+      transSeqRef.current += 1;
+      setActiveTransition({
+        id: transSeqRef.current,
+        kind: opts.kind,
+        durationMs,
+        title: opts.title,
+        subtitle: opts.subtitle,
+        lines: opts.lines,
+        fromYear: opts.fromYear,
+        toYear: opts.toYear,
+        locationLabel: opts.locationLabel,
+        frequencyCode: opts.frequencyCode,
+        temporalVariant: opts.temporalVariant,
+        skippable: major,
+        letterbox: major && (settings.letterboxing ?? true),
+      });
+
+      if (after) {
+        if (major) {
+          transAfterRef.current = after;
+          transMidTimerRef.current = window.setTimeout(() => {
+            transMidTimerRef.current = null;
+            const fn = transAfterRef.current;
+            transAfterRef.current = null;
+            fn?.();
+          }, Math.round(durationMs * 0.72));
+        } else {
+          // Execute fast navigation at peak opacity (~35%) so switching feels instant & crisp
+          transAfterRef.current = after;
+          transMidTimerRef.current = window.setTimeout(() => {
+            transMidTimerRef.current = null;
+            const fn = transAfterRef.current;
+            transAfterRef.current = null;
+            fn?.();
+          }, Math.round(durationMs * 0.32));
+        }
+      }
+
+      transTimerRef.current = window.setTimeout(() => {
+        transTimerRef.current = null;
+        const fn = transAfterRef.current;
+        transAfterRef.current = null;
+        setActiveTransition(null);
+        fn?.();
+      }, durationMs);
+    },
+    [settings.reducedMotion, settings.transitionIntensity, settings.letterboxing]
+  );
+
+  const openArcadeWithTransition = useCallback(() => {
+    triggerTransition(
+      { kind: 'arcade', title: 'ORBIT ARCADE · POWERING CRT FLOOR' },
+      () => setScreen('arcade')
+    );
+  }, [triggerTransition]);
+
+  const openTerminalWithTransition = useCallback(() => {
+    triggerTransition(
+      { kind: 'terminal', title: 'SIGNAL_OS v1.9 // CONNECTING' },
+      () => setTerminalOpen(true)
+    );
+  }, [triggerTransition]);
+
   const episode = EPISODES[state.currentEpisodeIndex] ?? EPISODES[0];
   const route = useMemo(() => computeRoute(state), [state]);
   const casePct = useMemo(() => computeCaseResolution(state), [state]);
 
-  // Keep procedural era soundscape synced with current episode year
+  // Keep layered procedural location & era soundscape synced smoothly
   useEffect(() => {
-    soundEngine.setEra(episode.year);
-  }, [episode.year]);
+    const tension = Math.min(1, (state.stats.paradox * 0.65 + state.stats.fear * 0.35) / 100);
+    if (screen === 'arcade') {
+      soundEngine.setLocationEnvironment('arcade', 1986, 0.16);
+    } else if (screen === 'game' && (panel === 'caseFilePanel' || panel === 'journalPanel')) {
+      soundEngine.setLocationEnvironment('hq', episode.year, tension * 0.65);
+    } else {
+      const archetype = resolveEpisodeArchetype(episode.id, episode.locationId);
+      soundEngine.setLocationEnvironment(archetype, episode.year, tension);
+    }
+  }, [screen, panel, episode.id, episode.locationId, episode.year, state.stats.paradox, state.stats.fear]);
+
+  // Smoothly duck ambience while pause or landing settings modal is open
+  useEffect(() => {
+    soundEngine.setPausedDuck(pauseOpen || landingSettingsOpen);
+  }, [pauseOpen, landingSettingsOpen]);
 
   // Silence continuous radio/cassette loops if navigating out of the active game screen
   useEffect(() => {
@@ -396,15 +646,22 @@ export default function App() {
   const selectPanel = useCallback(
     (p: PanelId, tab?: CaseFileTab) => {
       soundEngine.playClick();
-      if (p === 'caseFilePanel') {
-        setCaseFileTab(tab ?? (guidance.caseCount > 0 ? guidance.casePreferredTab : 'board'));
+      const apply = () => {
+        if (p === 'caseFilePanel') {
+          setCaseFileTab(tab ?? (guidance.caseCount > 0 ? guidance.casePreferredTab : 'board'));
+        }
+        setPanel(p);
+        setMoreOpen(false);
+        setMobileMoreOpen(false);
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      };
+      if (p !== panel && (p === 'caseFilePanel' || p === 'journalPanel')) {
+        triggerTransition({ kind: 'document' }, apply);
+      } else {
+        apply();
       }
-      setPanel(p);
-      setMoreOpen(false);
-      setMobileMoreOpen(false);
-      window.scrollTo({ top: 0, behavior: 'smooth' });
     },
-    [guidance.caseCount, guidance.casePreferredTab]
+    [guidance.caseCount, guidance.casePreferredTab, panel, triggerTransition]
   );
 
   const handleOpenMapAt = useCallback((locationId: string, year: YearKey) => {
@@ -572,11 +829,14 @@ export default function App() {
     fresh.started = true;
     fresh.lastSavedAt = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
     // Preserve meta unlocks (arcade scores, secrets, visited branches, endings, achievements) across fresh timelines
+    // Current-cycle characterStates/promises/contradictions/logs stay freshly reset for strict cycle isolation
     fresh.arcade = state.arcade;
     fresh.unlockedEndings = state.unlockedEndings;
     fresh.unlockedAchievements = state.unlockedAchievements;
     fresh.unlockedArcadeSecrets = state.unlockedArcadeSecrets;
     fresh.visitedChoiceIds = state.visitedChoiceIds;
+    fresh.cycleCount =
+      state.unlockedEndings.length > 0 ? (state.cycleCount ?? 1) + 1 : 1;
     fresh.checkpoints[0] = makeCheckpoint(fresh, 0);
     setState(fresh);
     persistState(fresh);
@@ -598,6 +858,9 @@ export default function App() {
     const alreadyInspected = (state.inspectedHotspots[episode.id] ?? []).includes(hs.id);
     soundEngine.playDiscovery(hs.soundCue ?? `Evidence logged: ${hs.title}`);
     if (alreadyInspected) return;
+    if (hs.evidenceId) {
+      triggerTransition({ kind: 'evidence' });
+    }
 
     const willUnlockArcade = !!hs.unlocksArcade && !state.arcadeUnlocked;
     const willBeFirstEvidence = !!hs.evidenceId && state.discoveredEvidence.length === 0;
@@ -683,7 +946,7 @@ export default function App() {
         text: 'You found Daniel’s brass token. Take a break across 8 playable cabinets anytime.',
         action: () => {
           setUnlockBanner(null);
-          setScreen('arcade');
+          openArcadeWithTransition();
         },
       });
     } else if (willBeFirstEvidence) {
@@ -927,12 +1190,7 @@ export default function App() {
       const nextIdx = opt.nextIndex === undefined ? idx + 1 : opt.nextIndex;
       const finished = nextIdx < 0 || nextIdx >= (episode.dialogue?.length ?? 0);
 
-      const relations = { ...prev.relations };
-      if (opt.relationDelta) {
-        relations[opt.relationDelta.personId] = clampStat(
-          (relations[opt.relationDelta.personId] ?? 50) + opt.relationDelta.delta
-        );
-      }
+      const ci = applyDialogueInteraction(prev, episode, node, opt);
 
       const consequences = opt.consequence
         ? [...prev.consequences, { episodeCode: episode.code, text: opt.consequence }]
@@ -945,7 +1203,9 @@ export default function App() {
       return {
         ...prev,
         stats: applyDelta(prev.stats, opt.statDelta),
-        relations,
+        relations: ci.relations,
+        characterStates: ci.characterStates,
+        relationshipLog: ci.relationshipLog,
         consequences,
         unlockedAchievements,
         dialogueIndexByEpisode: { ...prev.dialogueIndexByEpisode, [epId]: finished ? idx : nextIdx },
@@ -962,9 +1222,131 @@ export default function App() {
     });
     if (willEarnPresent) {
       showToast('ACHIEVEMENT', 'Caught in the Wire', 'Confronted a witness with recovered evidence.');
-    } else {
-      showToast('DIALOGUE', 'Choice recorded', 'Your reply shaped local trust and testimony.');
     }
+  };
+
+  const handlePresentEvidence = (personId: string, targetId: string) => {
+    const preview = evaluateAndApplyEvidencePresentation(state, episode, personId, targetId);
+    const earnPresent =
+      preview.matched &&
+      !preview.alreadyPresented &&
+      !state.unlockedAchievements.includes('ach_evidence_present');
+
+    if (!preview.alreadyPresented) {
+      setState((prev) => {
+        const res = evaluateAndApplyEvidencePresentation(prev, episode, personId, targetId);
+        if (res.alreadyPresented) return prev;
+        return {
+          ...prev,
+          relations: res.relations,
+          characterStates: res.characterStates,
+          discoveredContradictions: res.discoveredContradictions,
+          relationshipLog: res.relationshipLog,
+          unlockedAchievements: res.matched
+            ? addAchievement(prev.unlockedAchievements, 'ach_evidence_present')
+            : prev.unlockedAchievements,
+          lastSavedAt: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+        };
+      });
+    }
+
+    if (earnPresent) {
+      showToast('ACHIEVEMENT', 'Caught in the Wire', 'Confronted a witness with recovered evidence.');
+    } else if (preview.unlockedContradiction) {
+      soundEngine.playDiscovery('Witness contradiction recorded');
+      showToast(
+        'UPDATE',
+        'Contradiction uncovered',
+        preview.unlockedContradiction.contradictionTitle ?? 'Logged in Character Dossier.'
+      );
+    } else if (preview.anachronism && !preview.alreadyPresented) {
+      showToast('UPDATE', 'Temporal anomaly', 'This witness noticed a date beyond their own year.');
+    }
+
+    return {
+      reply: preview.reply,
+      matched: preview.matched,
+      alreadyPresented: preview.alreadyPresented,
+      anachronism: preview.anachronism,
+      contradictionTitle: preview.unlockedContradiction?.contradictionTitle,
+    };
+  };
+
+  const handleAskOptionalConvo = (defId: string) => {
+    const def = OPTIONAL_CONVERSATIONS.find((c) => c.id === defId);
+    if (!def) return;
+    setState((prev) => {
+      const res = applyOptionalConversation(prev, episode, def);
+      if (!res.applied) return prev;
+      return {
+        ...prev,
+        relations: res.relations,
+        characterStates: res.characterStates,
+        promises: res.promises,
+        relationshipLog: res.relationshipLog,
+        lastSavedAt: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+      };
+    });
+    if (def.createsPromise) {
+      showToast('UPDATE', 'Promise recorded', def.createsPromise.summary);
+    }
+  };
+
+  const handleChallengeStatement = (statementId: string) => {
+    const stmt = WITNESS_STATEMENTS.find((s) => s.id === statementId);
+    if (!stmt) return;
+    const isNew = !(state.discoveredContradictions ?? []).includes(statementId);
+    setState((prev) => {
+      const res = applyStatementChallenge(prev, episode, stmt);
+      if (!res.applied) return prev;
+      return {
+        ...prev,
+        relations: res.relations,
+        characterStates: res.characterStates,
+        discoveredContradictions: res.discoveredContradictions,
+        relationshipLog: res.relationshipLog,
+        lastSavedAt: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+      };
+    });
+    if (isNew) {
+      soundEngine.playDiscovery('Statement discrepancy resolved');
+      showToast(
+        'UPDATE',
+        'Discrepancy recorded',
+        stmt.contradictionTitle ?? 'Updated in Character Dossier.'
+      );
+    }
+  };
+
+  const handleRemainSilent = (personId: string) => {
+    setState((prev) => {
+      const states = normalizeCharacterStates(prev.characterStates, prev.relations);
+      const cur = states[personId];
+      if (!cur) return prev;
+      const key = `silent_${episode.id}`;
+      if (cur.knownPlayerActions.includes(key)) return prev;
+      states[personId] = {
+        ...cur,
+        knownPlayerActions: [...cur.knownPlayerActions, key],
+        lastInteraction: {
+          episodeCode: episode.code,
+          year: episode.year,
+          summary: 'Chose silence and waited them out.',
+          approach: 'silent',
+        },
+      };
+      return { ...prev, characterStates: states };
+    });
+  };
+
+  const handleUpdatePersonHypothesis = (personId: string, text: string) => {
+    setState((prev) => {
+      const states = normalizeCharacterStates(prev.characterStates, prev.relations);
+      const cur = states[personId];
+      if (!cur) return prev;
+      states[personId] = { ...cur, playerHypothesis: text.slice(0, 400) };
+      return { ...prev, characterStates: states };
+    });
   };
 
   const handlePuzzleAttempt = (label: string, isCorrect?: boolean) => {
@@ -1155,7 +1537,7 @@ export default function App() {
         text: 'Press ` or open Terminal in the sidebar to scan local logs.',
         action: () => {
           setUnlockBanner(null);
-          setTerminalOpen(true);
+          openTerminalWithTransition();
         },
       });
     }
@@ -1205,12 +1587,7 @@ export default function App() {
       const completedEpisodes = prev.completedEpisodes.includes(episode.id)
         ? prev.completedEpisodes
         : [...prev.completedEpisodes, episode.id];
-      const relations = { ...prev.relations };
-      if (choice.relationDelta) {
-        relations[choice.relationDelta.personId] = clampStat(
-          (relations[choice.relationDelta.personId] ?? 50) + choice.relationDelta.delta
-        );
-      }
+      const ciDecision = applyDecisionToCharacters(prev, episode, choice);
       const routeScores = {
         ...prev.routeScores,
         [choice.routeLean]: (prev.routeScores[choice.routeLean] ?? 0) + 2,
@@ -1238,7 +1615,11 @@ export default function App() {
         ...prev,
         stats: applyDelta(prev.stats, choice.statDelta),
         routeScores,
-        relations,
+        relations: ciDecision.relations,
+        characterStates: ciDecision.characterStates,
+        promises: ciDecision.promises,
+        relationshipLog: ciDecision.relationshipLog,
+        missedOptionalConvos: ciDecision.missedOptionalConvos,
         completedEpisodes,
         episodeDecisions: { ...prev.episodeDecisions, [episode.id]: choice.id },
         visitedChoiceIds,
@@ -1315,28 +1696,67 @@ export default function App() {
 
   const handleContinueNextEpisode = () => {
     if (episode.index === EPISODES.length - 1) {
-      runTemporalBoot('FINAL CARRIER LOCKED · 86.6 FM\nCOMPILING TIMELINE OUTCOME...', () => {
-        setScreen('ending');
-      });
+      triggerTransition(
+        {
+          kind: 'revelation',
+          title: 'Final Carrier Locked',
+          subtitle: '86.6 FM · Compiling Timeline Outcome',
+          toYear: episode.year,
+          frequencyCode: '86.6 FM',
+          lines: 'ALL FOUR ERAS ALIGNED\nRESOLVING BLACKWOOD RECORD...',
+        },
+        () => setScreen('ending')
+      );
       return;
     }
     if (episode.episodeNum === 5 && (episode.season === 1 || episode.season === 2)) {
       setInterludeSeason(episode.season);
-      runTemporalBoot(`SEASON 0${episode.season} COMPLETE\nSHIFTING SEAM...`, () => {
-        setScreen('interlude');
-      });
+      triggerTransition(
+        {
+          kind: 'season',
+          title: `Season 0${episode.season} Complete`,
+          subtitle: SEASON_META[episode.season].title,
+          toYear: episode.year,
+          frequencyCode: episode.frequencyCode,
+          lines: 'SEAM PRESSURE RISING\nPREPARING NEXT ARCHIVE FOLD...',
+        },
+        () => setScreen('interlude')
+      );
       return;
     }
     const nextIdx = episode.index + 1;
     const nextEp = EPISODES[nextIdx];
     const yearChanged = nextEp.year !== episode.year;
     if (yearChanged) {
-      runTemporalBoot(
-        `TEMPORAL SHIFT // ${episode.year} → ${nextEp.year}\nLOCATION: ${nextEp.locationLabel.toUpperCase()}\nCARRIER: ${nextEp.frequencyCode}`,
+      const variant: TemporalVariant =
+        state.stats.paradox >= 55
+          ? 'anomaly'
+          : state.stats.paradox >= 28 || nextEp.id === 's2e5'
+          ? 'unstable'
+          : 'stable';
+      triggerTransition(
+        {
+          kind: 'temporal',
+          fromYear: episode.year,
+          toYear: nextEp.year,
+          locationLabel: `${nextEp.code} · ${nextEp.locationLabel}`,
+          frequencyCode: nextEp.frequencyCode,
+          temporalVariant: variant,
+        },
         () => enterEpisode(nextIdx)
       );
     } else {
-      enterEpisode(nextIdx);
+      const nextArchetype = resolveEpisodeArchetype(nextEp.id, nextEp.locationId);
+      triggerTransition(
+        {
+          kind: nextArchetype === 'forest' ? 'forest' : 'episode',
+          title: nextEp.title,
+          subtitle: `${nextEp.code} · ${nextEp.locationLabel}`,
+          toYear: nextEp.year,
+          frequencyCode: nextEp.frequencyCode,
+        },
+        () => enterEpisode(nextIdx)
+      );
     }
   };
 
@@ -1623,22 +2043,245 @@ export default function App() {
     if (completed) showToast('SIDE MISSION', m.title, m.rewardSummary);
   };
 
-  /* ---------------- SIGNAL_OS TERMINAL ---------------- */
+  /* ---------------- SIGNAL_OS 2.0 DESKTOP & TERMINAL ---------------- */
+  const handleUpdateSignalOs = useCallback((updater: (prev: SignalOsState) => SignalOsState) => {
+    setState((p) => {
+      const current = getSignalOsState(p);
+      const next = updater(current);
+      return next === current ? p : { ...p, signalOs: next };
+    });
+  }, []);
+
+  const handleSignalOsLogDiscovery = useCallback(
+    (title: string, text: string, category = 'SignalOS') => {
+      setState((p) => {
+        if (p.discoveries.some((d) => d.title === title)) return p;
+        return {
+          ...p,
+          discoveries: [
+            {
+              id: `sos_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+              episodeCode: episode.code,
+              category,
+              title,
+              text,
+              timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+            },
+            ...p.discoveries,
+          ],
+        };
+      });
+    },
+    [episode.code]
+  );
+
+  const handleSignalOsDiscoverEvidence = useCallback(
+    (evidenceId: string, sourceLabel: string) => {
+      const node = EVIDENCE_NODES.find((e) => e.id === evidenceId);
+      if (!node) return;
+      if (state.discoveredEvidence.includes(evidenceId)) return;
+      soundEngine.playDiscovery(`Evidence logged: ${node.title}`);
+      setState((p) => {
+        if (p.discoveredEvidence.includes(evidenceId)) return p;
+        const alreadyDisc = p.discoveries.some((d) => d.title === `Evidence: ${node.title}`);
+        return {
+          ...p,
+          discoveredEvidence: [...p.discoveredEvidence, evidenceId],
+          stats: applyDelta(p.stats, { evidence: 4 }),
+          unlockedAchievements: addAchievement(p.unlockedAchievements, 'ach_first_clue'),
+          discoveries: alreadyDisc
+            ? p.discoveries
+            : [
+                {
+                  id: `sos_ev_${evidenceId}`,
+                  episodeCode: episode.code,
+                  category: 'Evidence',
+                  title: `Evidence: ${node.title}`,
+                  text: `Verified via ${sourceLabel}. ${node.summary}`,
+                  timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+                },
+                ...p.discoveries,
+              ],
+        };
+      });
+      showToast('EVIDENCE SYNCED', node.title, `Logged to Case File via ${sourceLabel}.`);
+    },
+    [episode.code, showToast, state.discoveredEvidence]
+  );
+
+  const handleSignalOsUnlockTimeline = useCallback((timelineId: string) => {
+    if (!TIMELINE_EVENTS.some((t) => t.id === timelineId)) return;
+    setState((p) =>
+      p.unlockedTimeline.includes(timelineId)
+        ? p
+        : { ...p, unlockedTimeline: [...p.unlockedTimeline, timelineId] }
+    );
+  }, []);
+
+  const handleSignalOsAuthCode = useCallback(
+    (rawCode: string): { ok: boolean; message: string } => {
+      const check = validateFictionalAuthCode(rawCode);
+      if (!check.ok || !check.grants) {
+        soundEngine.playError('Clearance token not recognized');
+        return {
+          ok: false,
+          message: `Token "${rawCode.trim() || '(empty)'}" rejected. Check station logs for valid fictional relay keys.`,
+        };
+      }
+      const already = getSignalOsState(state).unlockedClearanceCodes.includes(check.normalized);
+      if (!already) {
+        setState((p) => {
+          const cur = getSignalOsState(p);
+          return {
+            ...p,
+            signalOs: {
+              ...cur,
+              unlockedClearanceCodes: cur.unlockedClearanceCodes.includes(check.normalized)
+                ? cur.unlockedClearanceCodes
+                : [...cur.unlockedClearanceCodes, check.normalized],
+            },
+          };
+        });
+        soundEngine.playDiscovery(`Clearance key accepted: ${check.label}`);
+        showToast('CLEARANCE UPDATED', check.label ?? check.normalized, `Granted ${check.grants.toUpperCase()} access.`);
+      }
+      return {
+        ok: true,
+        message: already
+          ? `Token ${check.normalized} is already active (${check.grants.toUpperCase()}).`
+          : `Accepted: ${check.label}. Clearance elevated to ${check.grants.toUpperCase()}.`,
+      };
+    },
+    [showToast, state]
+  );
+
+  const handleSignalOsReplyMessage = useCallback(
+    (msg: SignalOsMessageDef, reply: SignalOsMessageReply) => {
+      const nowLabel = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      soundEngine.playPulse();
+      setState((p) => {
+        const curOs = getSignalOsState(p);
+        if (curOs.repliedMessages[msg.id]) return p;
+
+        const nextOs: SignalOsState = {
+          ...curOs,
+          readMessageIds: curOs.readMessageIds.includes(msg.id)
+            ? curOs.readMessageIds
+            : [...curOs.readMessageIds, msg.id],
+          repliedMessages: { ...curOs.repliedMessages, [msg.id]: reply.id },
+          sentMessages: [
+            {
+              id: `sent_${msg.id}_${Date.now()}`,
+              to: `${msg.fromLabel} <${msg.fromAddress}>`,
+              subject: `Re: ${msg.subject}`,
+              body: reply.replyBody,
+              timestamp: `${episode.year} · ${nowLabel}`,
+              year: episode.year,
+            },
+            ...curOs.sentMessages,
+          ],
+        };
+
+        const charStates = normalizeCharacterStates(p.characterStates, p.relations);
+        const existingChar = charStates[msg.fromId];
+        let nextRelations = p.relations;
+        let nextLog = p.relationshipLog ?? [];
+
+        if (existingChar) {
+          const d = reply.delta ?? {};
+          const clampMetric = (v: number) => Math.max(0, Math.min(100, Math.round(v)));
+          const updatedTrust = clampMetric(existingChar.trust + (d.trust ?? 0));
+          const updatedChar = {
+            ...existingChar,
+            trust: updatedTrust,
+            suspicion: clampMetric(existingChar.suspicion + (d.suspicion ?? 0)),
+            hostility: clampMetric(existingChar.hostility + (d.hostility ?? 0)),
+            attachment: clampMetric(existingChar.attachment + (d.attachment ?? 0)),
+            fear: clampMetric(existingChar.fear + (d.fear ?? 0)),
+            cooperation: clampMetric(existingChar.cooperation + (d.cooperation ?? 0)),
+            loyalty: clampMetric(existingChar.loyalty + (d.loyalty ?? 0)),
+            emotion: reply.emotion ?? existingChar.emotion,
+            memories: reply.memoryTag
+              ? [
+                  {
+                    id: `mem_mail_${msg.id}`,
+                    episodeCode: episode.code,
+                    year: episode.year,
+                    tag: reply.memoryTag,
+                    summary: reply.memorySummary ?? `GhostMail reply: "${reply.label}"`,
+                  },
+                  ...existingChar.memories,
+                ].slice(0, 24)
+              : existingChar.memories,
+          };
+          charStates[msg.fromId] = updatedChar;
+          nextRelations = { ...p.relations, [msg.fromId]: updatedTrust };
+          if (reply.memorySummary || (d.trust ?? 0) !== 0 || (d.suspicion ?? 0) !== 0) {
+            const logKind: 'ally' | 'warning' | 'disclosure' =
+              (d.trust ?? 0) > 0
+                ? 'ally'
+                : (d.suspicion ?? 0) > 0 || (d.hostility ?? 0) > 0
+                  ? 'warning'
+                  : 'disclosure';
+            nextLog = [
+              {
+                id: `rlog_mail_${msg.id}_${Date.now()}`,
+                episodeCode: episode.code,
+                year: episode.year,
+                personId: msg.fromId,
+                kind: logKind,
+                text: `GhostMail (${msg.subject}): ${reply.memorySummary ?? reply.label}`,
+              },
+              ...nextLog,
+            ].slice(0, 40);
+          }
+        }
+
+        return {
+          ...p,
+          signalOs: nextOs,
+          characterStates: charStates,
+          relations: nextRelations,
+          relationshipLog: nextLog,
+        };
+      });
+      showToast('GHOSTMAIL SENT', `Re: ${msg.subject}`, `${msg.fromLabel} logged your response.`);
+    },
+    [episode.code, episode.year, showToast]
+  );
+
   const handleTerminalCommand = (raw: string) => {
+    const trimmed = raw.trim();
+    if (!trimmed) return;
+    const curOs = getSignalOsState(state);
     const res = evaluateTerminalCommand({
-      raw,
+      raw: trimmed,
       state,
       episode,
       routeId: route.id,
       puzzleDifficulty: settings.puzzleDifficulty,
+      cwd: curOs.cwd,
     });
     if (res.action === 'clear') {
-      setState((p) => ({ ...p, terminalHistory: [res.reply] }));
+      setState((p) => {
+        const osPrev = getSignalOsState(p);
+        return {
+          ...p,
+          terminalHistory: [res.reply],
+          signalOs: {
+            ...osPrev,
+            commandHistory: [...osPrev.commandHistory.slice(-49), trimmed],
+          },
+        };
+      });
       return;
     }
     if (res.action === 'exit') {
       setTerminalOpen(false);
       return;
+    }
+    if (res.action === 'open_app' && res.openAppId) {
+      setSignalOsLaunchApp(res.openAppId);
     }
     if (res.sound === 'discovery') {
       soundEngine.playDiscovery(res.discoveryLabel ?? 'SignalOS Intercept');
@@ -1646,19 +2289,293 @@ export default function App() {
       soundEngine.playPulse();
     } else if (res.sound === 'carrier') {
       soundEngine.playTone(866, 0.25, 'sine', 'signal', 0.14);
+    } else if (res.sound === 'error') {
+      soundEngine.playError('Terminal command error');
     }
     const willUnlockArcade = res.action === 'unlock_arcade';
     const willEarnTerminal = !state.unlockedAchievements.includes('ach_terminal');
-    setState((p) => ({
-      ...p,
-      arcadeUnlocked: p.arcadeUnlocked || willUnlockArcade,
-      unlockedAchievements: addAchievement(p.unlockedAchievements, 'ach_terminal'),
-      terminalHistory: [...p.terminalHistory.slice(-40), `> ${raw}`, res.reply],
-    }));
+    setState((p) => {
+      const osPrev = getSignalOsState(p);
+      const nextCodes =
+        res.grantAuthCode && !osPrev.unlockedClearanceCodes.includes(res.grantAuthCode)
+          ? [...osPrev.unlockedClearanceCodes, res.grantAuthCode]
+          : osPrev.unlockedClearanceCodes;
+      const nextSecrets =
+        res.unlockSecretId && !osPrev.unlockedSecrets.includes(res.unlockSecretId)
+          ? [...osPrev.unlockedSecrets, res.unlockSecretId]
+          : osPrev.unlockedSecrets;
+      const nextNodes =
+        res.scanNodeId && !osPrev.scannedNodes.includes(res.scanNodeId)
+          ? [...osPrev.scannedNodes, res.scanNodeId]
+          : osPrev.scannedNodes;
+      return {
+        ...p,
+        arcadeUnlocked: p.arcadeUnlocked || willUnlockArcade,
+        unlockedAchievements: addAchievement(p.unlockedAchievements, 'ach_terminal'),
+        terminalHistory: [...p.terminalHistory.slice(-48), `> ${trimmed}`, res.reply],
+        signalOs: {
+          ...osPrev,
+          cwd: res.newCwd ?? osPrev.cwd,
+          unlockedClearanceCodes: nextCodes,
+          unlockedSecrets: nextSecrets,
+          scannedNodes: nextNodes,
+          commandHistory: [...osPrev.commandHistory.slice(-49), trimmed],
+        },
+      };
+    });
     if (willEarnTerminal) {
       showToast('ACHIEVEMENT', 'SignalOS Access', 'Milestone recorded in this timeline.');
     }
   };
+
+  /* ---------------- PSYCHOLOGICAL IMMERSION & ATMOSPHERE DIRECTOR (v1.33.0) ---------------- */
+  // Hidden internal Atmosphere Director inspector shortcut: Ctrl+Shift+D
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'd') {
+        e.preventDefault();
+        setPsychDebugOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
+  // Track deliberate location visits & surface return-visit Environmental Memory shifts
+  useEffect(() => {
+    if (screen !== 'game') return;
+    const visitKey = `${episode.id}:${episode.locationId}`;
+    if (lastVisitedEpKeyRef.current === visitKey) return;
+    lastVisitedEpKeyRef.current = visitKey;
+    const arch = resolveEpisodeArchetype(episode.id, episode.locationId);
+    setState((p) => {
+      const curPsych = getPsychologicalState(p);
+      const { next, surfacedShift } = recordLocationVisit(curPsych, episode.locationId, arch, episode);
+      const tension = computePsychologicalTension(p, episode, 0, settings);
+      if (surfacedShift) {
+        window.setTimeout(() => setActiveMemoryShift(surfacedShift), 650);
+      } else {
+        setActiveMemoryShift(null);
+      }
+      return {
+        ...p,
+        psychological: { ...next, tensionLevel: tension.level, tensionScore: tension.score },
+      };
+    });
+  }, [episode, screen, settings]);
+
+  const handleSceneDwellChange = useCallback(
+    (
+      sec: number,
+      archetype: LocationArchetype,
+      safety: { activePuzzle: boolean; evidenceInspection: boolean; mandatoryDialogueChoice: boolean }
+    ) => {
+      setSceneDwellInfo({ sec, archetype, ...safety });
+    },
+    []
+  );
+
+  const handleAnomalyTriggered = useCallback(
+    (anomaly: EnvironmentalAnomalyDef, archetype: LocationArchetype) => {
+      setState((p) => {
+        const cur = getPsychologicalState(p);
+        const tension = computePsychologicalTension(p, episode, sceneDwellInfo.sec, settings);
+        const updated = recordTriggeredAnomaly(
+          { ...cur, tensionLevel: tension.level, tensionScore: tension.score },
+          anomaly,
+          episode,
+          archetype,
+          Date.now(),
+          false
+        );
+        return { ...p, psychological: updated };
+      });
+    },
+    [episode, sceneDwellInfo.sec, settings]
+  );
+
+  const handleEchoTriggered = useCallback(
+    (echo: TemporalEchoDef, archetype: LocationArchetype) => {
+      setState((p) => {
+        const cur = getPsychologicalState(p);
+        return {
+          ...p,
+          psychological: {
+            ...cur,
+            seenEchoIds: cur.seenEchoIds.includes(echo.id)
+              ? cur.seenEchoIds
+              : [...cur.seenEchoIds, echo.id],
+            eventLog: [
+              {
+                id: `alog_echo_${echo.id}_${Date.now()}`,
+                timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+                episodeCode: episode.code,
+                year: episode.year,
+                archetype,
+                tensionLevel: cur.tensionLevel,
+                kind: 'echo' as const,
+                refId: echo.id,
+                label: `Echo ${echo.sourceYear}: ${echo.title}`,
+              },
+              ...cur.eventLog,
+            ].slice(0, 60),
+          },
+        };
+      });
+    },
+    [episode.code, episode.year]
+  );
+
+  const handleSilenceTriggered = useCallback(
+    (archetype: LocationArchetype) => {
+      setState((p) => {
+        const cur = getPsychologicalState(p);
+        return {
+          ...p,
+          psychological: {
+            ...cur,
+            eventLog: [
+              {
+                id: `alog_silence_${Date.now()}`,
+                timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+                episodeCode: episode.code,
+                year: episode.year,
+                archetype,
+                tensionLevel: cur.tensionLevel,
+                kind: 'silence' as const,
+                refId: 'pure_silence',
+                label: 'Intentional atmospheric silence (no scare)',
+              },
+              ...cur.eventLog,
+            ].slice(0, 60),
+          },
+        };
+      });
+    },
+    [episode.code, episode.year]
+  );
+
+  const handleAnomalyAction = useCallback(
+    (
+      anomaly: EnvironmentalAnomalyDef,
+      action: AnomalyInvestigationAction,
+      archetype: LocationArchetype,
+      personId?: string
+    ) => {
+      soundEngine.playClick();
+      let unlockedObs: string | null = null;
+      let isNew = false;
+      setState((p) => {
+        const cur = getPsychologicalState(p);
+        const res = applyAnomalyInvestigationAction(cur, anomaly, action, episode, archetype, personId);
+        unlockedObs = res.unlockedObserverClue;
+        isNew = res.newlyLogged;
+        return { ...p, psychological: res.next };
+      });
+      if (unlockedObs) {
+        const step = OBSERVER_EFFECT_STEPS.find((s) => s.id === unlockedObs);
+        if (step) {
+          soundEngine.playDiscovery(`Observer Effect thread: ${step.title}`);
+          showToast('OBSERVER EFFECT', step.title, 'Recorded in the Temporal Anomaly Journal.');
+        }
+      } else if (isNew) {
+        showToast('ANOMALY LOGGED', anomaly.title, 'Saved in Journal → Anomalies & Observer.');
+      } else if (action !== 'signalos' && action !== 'ask_char') {
+        showToast('OBSERVATION UPDATED', anomaly.title, `Action recorded: ${action.toUpperCase()}.`);
+      }
+    },
+    [episode, showToast]
+  );
+
+  const handleSignalOsKernelAnomaly = useCallback(
+    (anom: SignalOsAnomalyDef) => {
+      let unlocked = false;
+      setState((p) => {
+        const cur = getPsychologicalState(p);
+        const res = registerSignalOsKernelAnomaly(cur, anom.id, anom.title, anom.detail, episode);
+        unlocked = res.unlockedObserver;
+        return { ...p, psychological: res.next };
+      });
+      if (unlocked) {
+        showToast(
+          'OBSERVER EFFECT',
+          'Phantom Session UID 0000',
+          'Linked SignalOS session to the Observer Effect board in your Journal.'
+        );
+      }
+    },
+    [episode, showToast]
+  );
+
+  const handleObserveArcadeAnomaly = useCallback(
+    (anomalyId: 'an_arcade_cab06_hum' | 'an_arcade_cab09_glow' | 'an_arcade_score_2052') => {
+      const def = ANOMALY_REGISTRY.find((a) => a.id === anomalyId);
+      if (!def) return;
+      handleAnomalyAction(def, 'observe', 'arcade');
+    },
+    [handleAnomalyAction]
+  );
+
+  const handleUpdateAnomalyStatus = useCallback(
+    (anomalyId: string, status: AnomalyInvestigationStatus) => {
+      setState((p) => {
+        const cur = getPsychologicalState(p);
+        const rec = cur.anomalyJournal[anomalyId];
+        if (!rec) return p;
+        return {
+          ...p,
+          psychological: {
+            ...cur,
+            anomalyJournal: {
+              ...cur.anomalyJournal,
+              [anomalyId]: { ...rec, status },
+            },
+          },
+        };
+      });
+    },
+    []
+  );
+
+  const handleUpdateAnomalyNote = useCallback((anomalyId: string, playerNote: string) => {
+    setState((p) => {
+      const cur = getPsychologicalState(p);
+      const rec = cur.anomalyJournal[anomalyId];
+      if (!rec) return p;
+      return {
+        ...p,
+        psychological: {
+          ...cur,
+          anomalyJournal: {
+            ...cur.anomalyJournal,
+            [anomalyId]: { ...rec, playerNote },
+          },
+        },
+      };
+    });
+  }, []);
+
+  const handleUnlockObserverSynthesis = useCallback(() => {
+    soundEngine.playDiscovery('Observer Effect synthesis completed');
+    setState((p) => {
+      const cur = getPsychologicalState(p);
+      if (cur.observerCluesFound.includes('obs_8_synthesis')) return p;
+      const nextClues = [...cur.observerCluesFound, 'obs_8_synthesis'];
+      return {
+        ...p,
+        psychological: {
+          ...cur,
+          observerCluesFound: nextClues,
+          observerStage: nextClues.length,
+        },
+      };
+    });
+    showToast(
+      'OBSERVER EFFECT',
+      'Optional Synthesis Complete',
+      'The recurring watcher across timelines has been identified in your Anomaly Journal.'
+    );
+  }, [showToast]);
 
   /* ---------------- ORBIT ARCADE ---------------- */
   const prevArcadeSecretsRef = useRef<string[]>(state.unlockedArcadeSecrets);
@@ -1681,6 +2598,25 @@ export default function App() {
     }
   }, [state.unlockedArcadeSecrets, showToast]);
 
+  const prevCab09SymbolsRef = useRef<ArcadeGameId[]>(state.arcade.cabinet09Symbols ?? []);
+  useEffect(() => {
+    const prev = prevCab09SymbolsRef.current;
+    const cur = state.arcade.cabinet09Symbols ?? [];
+    const added = cur.filter((id) => !prev.includes(id));
+    prevCab09SymbolsRef.current = cur;
+    if (added.length > 0 && !state.arcade.cabinet09Unlocked) {
+      const sym = CABINET_09_SYMBOLS.find((s) => s.gameId === added[0]);
+      if (sym) {
+        soundEngine.playDiscovery(`Cabinet 09 hidden symbol logged: ${sym.glyph}`);
+        showToast(
+          'HIDDEN SYMBOL FOUND',
+          `${sym.glyph} · ${sym.glyphName}`,
+          `Logged from ${sym.title} (${cur.length}/3 needed for unplugged Cabinet 09).`
+        );
+      }
+    }
+  }, [state.arcade.cabinet09Symbols, state.arcade.cabinet09Unlocked, showToast]);
+
   const handleRecordArcadeScore = useCallback((gameId: ArcadeGameId, score: number, mazeStage?: number) => {
     setState((prev) => {
       const best = Math.max(prev.arcade.scores[gameId] ?? 0, Math.floor(score));
@@ -1694,8 +2630,14 @@ export default function App() {
       if (gameId === 'fisher' && best >= 300) badges.add('badge_fisher');
       if (gameId === 'defender' && best >= 400) badges.add('badge_defender');
       if (gameId === 'nullascii' && best >= 250) badges.add('badge_nullascii');
+      if (gameId === 'drive' && best >= 330) badges.add('badge_drive');
       const maxStage = Math.max(prev.arcade.mazeMaxStage, mazeStage ?? 1);
       if (maxStage >= 2) badges.add('badge_maze');
+
+      const symSet = new Set<ArcadeGameId>(prev.arcade.cabinet09Symbols ?? []);
+      if (gameId !== 'drive' && best >= CABINET_09_SYMBOL_THRESHOLD) {
+        symSet.add(gameId);
+      }
 
       const nextSecrets = evaluateArcadeSecrets(nextScores, prev.unlockedArcadeSecrets);
 
@@ -1711,12 +2653,90 @@ export default function App() {
         unlockedAchievements: achievements,
         unlockedArcadeSecrets: nextSecrets,
         arcade: {
+          ...prev.arcade,
           scores: nextScores,
           lastGame: gameId,
           gamesPlayed: prev.arcade.gamesPlayed + 1,
           badges: Array.from(badges),
           mazeMaxStage: maxStage,
+          cabinet09Symbols: Array.from(symSet),
         },
+      };
+    });
+  }, []);
+
+  const handleCaptureCab09Flicker = useCallback(() => {
+    setState((prev) => {
+      if (prev.arcade.cabinet09FlickerCaptured) return prev;
+      return {
+        ...prev,
+        arcade: {
+          ...prev.arcade,
+          cabinet09FlickerCaptured: true,
+        },
+      };
+    });
+    showToast(
+      'TRANSMISSION CAPTURED',
+      'TX-01 · Flicker Bleed',
+      'Residual 86.6 FM carrier sampled from unplugged Cabinet 09.'
+    );
+  }, [showToast]);
+
+  const handleUnlockCabinet09 = useCallback(() => {
+    setState((prev) => {
+      if (prev.arcade.cabinet09Unlocked) return prev;
+      return {
+        ...prev,
+        arcade: {
+          ...prev.arcade,
+          cabinet09Unlocked: true,
+        },
+      };
+    });
+    showToast(
+      'CABINET 09 ONLINE',
+      'Blackwood Midnight Drive',
+      'Unplugged relay awakened on 86.6 FM. Collect 5 radio fragments for hidden Case File evidence.'
+    );
+  }, [showToast]);
+
+  const prevCab09EvidenceRef = useRef<boolean>(state.discoveredEvidence.includes('ev_cab09_dashreel'));
+  useEffect(() => {
+    const hasNow = state.discoveredEvidence.includes('ev_cab09_dashreel');
+    if (hasNow && !prevCab09EvidenceRef.current) {
+      soundEngine.playDiscovery('Hidden evidence recovered: River Road Dash-Tape · 02:09');
+      showToast(
+        'HIDDEN EVIDENCE UNSEALED',
+        'River Road Dash-Tape · 02:09',
+        'Added to your Case File Evidence Board (+6 Evidence, +4 Paradox).'
+      );
+    }
+    prevCab09EvidenceRef.current = hasNow;
+  }, [state.discoveredEvidence, showToast]);
+
+  const handleUnlockCab09Evidence = useCallback(() => {
+    setState((prev) => {
+      if (prev.discoveredEvidence.includes('ev_cab09_dashreel')) return prev;
+      return {
+        ...prev,
+        discoveredEvidence: [...prev.discoveredEvidence, 'ev_cab09_dashreel'],
+        stats: {
+          ...prev.stats,
+          evidence: clampStat(prev.stats.evidence + 6),
+          paradox: clampStat(prev.stats.paradox + 4),
+        },
+        discoveries: [
+          {
+            id: `disc_cab09_${Date.now()}`,
+            episodeCode: 'CAB 09',
+            category: 'SIGNAL',
+            title: 'River Road Dash-Tape · 02:09',
+            text: 'Recovered from Cabinet 09 (Blackwood Midnight Drive): three minutes before 02:12, Daniel recognized approaching headlights on River Road.',
+            timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+          },
+          ...prev.discoveries,
+        ],
       };
     });
   }, []);
@@ -1854,10 +2874,10 @@ export default function App() {
                 onClick={() => setSearchOpen(true)}
                 title="Search discovered archive (Ctrl+K / ⌘K)"
                 aria-label="Search archive"
-                className="inline-flex h-8 w-8 items-center justify-center border border-[#253040] bg-[#0c1118] font-mono text-[11px] text-[#cbd5e1] whitespace-nowrap hover:border-[#d99b43] hover:text-[#eab867] sm:h-auto sm:w-auto sm:gap-1.5 sm:px-2.5 sm:py-1.5"
+                className="inline-flex h-8 w-8 items-center justify-center border border-[#324054] bg-[#0f1621] font-mono text-[11px] text-[#e6eaef] whitespace-nowrap transition-colors hover:border-[#d99b43] hover:text-[#f7dfad] sm:h-auto sm:w-auto sm:gap-1.5 sm:px-2.5 sm:py-1.5"
               >
-                <Search className="h-3.5 w-3.5" />
-                <span className="hidden xl:inline text-[10px] text-[#667282]">⌘K</span>
+                <Search className="h-3.5 w-3.5 text-[#9fb9d4]" />
+                <span className="hidden xl:inline text-[10px] text-[#b4c2d1]">⌘K</span>
               </button>
               <button
                 type="button"
@@ -1866,21 +2886,22 @@ export default function App() {
                 aria-label="Open scratchpad"
                 className={`inline-flex h-8 w-8 items-center justify-center border font-mono text-[11px] whitespace-nowrap transition-colors sm:h-auto sm:w-auto sm:gap-1.5 sm:px-2.5 sm:py-1.5 ${
                   state.playerNotes.trim()
-                    ? 'border-[#3a4f52] bg-[#0a1417] text-[#9ee0d8] hover:border-[#5ba4a4]'
-                    : 'border-[#253040] bg-[#0c1118] text-[#cbd5e1] hover:border-[#d99b43]'
+                    ? 'border-[#4a7c80] bg-[#0c1c20] text-[#b5ece6] hover:border-[#70d6d1]'
+                    : 'border-[#324054] bg-[#0f1621] text-[#e6eaef] hover:border-[#d99b43]'
                 }`}
               >
-                <NotebookPen className="h-3.5 w-3.5" />
-                <span className="hidden xl:inline text-[10px] text-[#667282]">N</span>
+                <NotebookPen className="h-3.5 w-3.5 text-[#eab867]" />
+                <span className="hidden xl:inline text-[10px] text-[#b4c2d1]">N</span>
               </button>
               <button
                 type="button"
                 onClick={() => setShortcutsOpen(true)}
                 title="Keyboard shortcuts (?)"
                 aria-label="Keyboard shortcuts"
-                className="hidden sm:inline-flex items-center border border-[#253040] bg-[#0c1118] px-2 py-1.5 font-mono text-[11px] text-[#939fae] hover:border-[#d99b43] hover:text-[#f0f4f8]"
+                className="hidden sm:inline-flex items-center gap-1 border border-[#324054] bg-[#0f1621] px-2 py-1.5 font-mono text-[11px] text-[#dbe5f0] transition-colors hover:border-[#d99b43] hover:text-[#f7dfad]"
               >
                 <Keyboard className="h-3.5 w-3.5" />
+                <span className="hidden xl:inline text-[10px] text-[#b4c2d1]">?</span>
               </button>
             </>
           )}
@@ -1948,8 +2969,21 @@ export default function App() {
             state={state}
             onContinue={() => {
               const targetIdx = interludeSeason === 1 ? 5 : 10;
-              enterEpisode(targetIdx);
-              setScreen('game');
+              const targetEp = EPISODES[targetIdx];
+              triggerTransition(
+                {
+                  kind: 'temporal',
+                  fromYear: episode.year,
+                  toYear: targetEp.year,
+                  locationLabel: `SEASON 0${interludeSeason + 1} · ${targetEp.locationLabel}`,
+                  frequencyCode: targetEp.frequencyCode,
+                  temporalVariant: interludeSeason === 2 ? 'unstable' : 'stable',
+                },
+                () => {
+                  enterEpisode(targetIdx);
+                  setScreen('game');
+                }
+              );
             }}
           />
         )}
@@ -1958,8 +2992,33 @@ export default function App() {
           <ChapterSelectScreen
             state={state}
             onEnterEpisode={(idx, useCp) => {
-              enterEpisode(idx, useCp);
-              setScreen('game');
+              const targetEp = EPISODES[idx] ?? EPISODES[0];
+              if (targetEp.year !== episode.year) {
+                triggerTransition(
+                  {
+                    kind: 'temporal',
+                    fromYear: episode.year,
+                    toYear: targetEp.year,
+                    locationLabel: `${targetEp.code} · ${targetEp.locationLabel}`,
+                    frequencyCode: targetEp.frequencyCode,
+                    temporalVariant: 'stable',
+                  },
+                  () => {
+                    enterEpisode(idx, useCp);
+                    setScreen('game');
+                  }
+                );
+              } else {
+                triggerTransition(
+                  {
+                    kind: 'building',
+                  },
+                  () => {
+                    enterEpisode(idx, useCp);
+                    setScreen('game');
+                  }
+                );
+              }
             }}
             onBack={() => setScreen(chapterReturnTo === 'game' && state.started ? 'game' : 'landing')}
           />
@@ -1989,10 +3048,19 @@ export default function App() {
             <ArcadeScreen
               arcade={state.arcade}
               unlockedSecrets={state.unlockedArcadeSecrets}
+              hasCab09Evidence={state.discoveredEvidence.includes('ev_cab09_dashreel')}
               playerName={state.playerName}
               returnLabel={`${episode.code} · ${episode.locationLabel}`}
               onRecordScore={handleRecordArcadeScore}
-              onReturnToStory={() => setScreen('game')}
+              onCaptureCab09Flicker={handleCaptureCab09Flicker}
+              onUnlockCabinet09={handleUnlockCabinet09}
+              onUnlockCab09Evidence={handleUnlockCab09Evidence}
+              onObserveArcadeAnomaly={handleObserveArcadeAnomaly}
+              onReturnToStory={() =>
+                triggerTransition({ kind: 'arcade', title: 'RETURNING TO INVESTIGATION' }, () =>
+                  setScreen('game')
+                )
+              }
             />
           </Suspense>
         )}
@@ -2008,21 +3076,21 @@ export default function App() {
           >
             {/* Desktop Sidebar */}
             <aside
-              className={`relative hidden lg:flex flex-col justify-between border-r border-[#1a222d] bg-[#090d13] transition-all duration-200 shrink-0 ${
-                sidebarCollapsed ? 'w-[72px]' : 'w-[236px]'
+              className={`relative hidden lg:flex min-h-0 flex-col justify-between border-r border-[#1f2937] bg-[#090d13] transition-all duration-200 shrink-0 ${
+                sidebarCollapsed ? 'w-[72px]' : 'w-[240px]'
               }`}
             >
-              <div className="p-3 space-y-5">
-                <div className="flex items-start justify-between gap-2 border-b border-[#161e29] pb-3 px-1">
+              <div className="min-h-0 flex-1 overflow-y-auto cockpit-scroll p-2.5 space-y-3">
+                <div className="flex items-start justify-between gap-2 border-b border-[#1a2432] pb-2.5 px-1">
                   {!sidebarCollapsed && (
                     <div className="min-w-0">
-                      <span className="block font-mono text-[10px] tracking-widest text-[#d99b43]">
+                      <span className="block font-mono text-[10px] tracking-widest text-[#e5a94c]">
                         SEASON 0{episode.season}
                       </span>
-                      <strong className="block truncate font-display text-xl text-[#f0f4f8]">
+                      <strong className="block truncate font-display text-lg leading-tight text-[#f4f7fb]">
                         {SEASON_META[episode.season].title}
                       </strong>
-                      <small className="font-mono text-[10px] text-[#667282]">
+                      <small className="font-mono text-[10px] text-[#8ea0b5]">
                         EPISODE 0{episode.episodeNum} · {episode.year}
                       </small>
                     </div>
@@ -2031,16 +3099,16 @@ export default function App() {
                     type="button"
                     onClick={() => setSidebarCollapsed((c) => !c)}
                     aria-label={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-                    className="border border-[#1f2733] p-1 text-[#939fae] hover:border-[#d99b43] hover:text-[#f0f4f8]"
+                    className="border border-[#273344] bg-[#0d131d] p-1 text-[#b4c2d1] hover:border-[#d99b43] hover:text-[#f4f7fb]"
                   >
                     {sidebarCollapsed ? <ChevronRight className="h-4 w-4" /> : <ChevronLeft className="h-4 w-4" />}
                   </button>
                 </div>
 
                 {/* Primary Nav */}
-                <nav className="space-y-1" aria-label="Game navigation">
+                <nav className="space-y-0.5" aria-label="Game navigation">
                   {!sidebarCollapsed && (
-                    <span className="block px-2 pb-1 font-mono text-[10px] tracking-widest text-[#586575]">
+                    <span className="block px-1.5 pb-1 font-mono text-[10px] font-semibold tracking-[0.16em] text-[#8ea0b5]">
                       PLAY &amp; INVESTIGATE
                     </span>
                   )}
@@ -2096,10 +3164,10 @@ export default function App() {
                         type="button"
                         title={'hint' in item && item.hint ? `${item.label} — ${item.hint}` : item.label}
                         onClick={() => selectPanel(item.id)}
-                        className={`relative flex w-full items-center justify-between gap-2.5 px-2.5 py-2.5 text-xs font-medium transition-colors ${
+                        className={`relative flex w-full items-center justify-between gap-2 px-2.5 py-2 text-xs font-medium transition-colors ${
                           active
-                            ? 'bg-[#161e2a] text-[#eab867] border border-[#2c3849]'
-                            : 'text-[#9aa6b4] border border-transparent hover:bg-[#101620] hover:text-[#f0f4f8]'
+                            ? 'bg-[#17202e] text-[#f4cf8b] border border-[#3a4b63]'
+                            : 'text-[#b7c4d3] border border-transparent hover:bg-[#101722] hover:text-[#f4f7fb]'
                         }`}
                       >
                         <span className="flex items-center gap-2.5 whitespace-nowrap">
@@ -2121,14 +3189,14 @@ export default function App() {
                             <span
                               className={`inline-flex min-w-[20px] items-center justify-center border px-1.5 py-0.5 font-mono text-[10px] font-semibold tabular-nums ${
                                 isCyan
-                                  ? 'border-[#5ba4a4]/70 bg-[#0b2125] text-[#9ee8e1]'
-                                  : 'border-[#d99b43]/75 bg-[#241a0a] text-[#f7dfad]'
+                                  ? 'border-[#5ba4a4]/80 bg-[#0b2328] text-[#a7f0e9]'
+                                  : 'border-[#d99b43]/80 bg-[#261b0a] text-[#f7dfad]'
                               }`}
                             >
                               {item.badge}
                             </span>
                           ) : 'count' in item && item.count !== undefined ? (
-                            <span className="font-mono text-[11px] tabular-nums text-[#667282]">
+                            <span className="font-mono text-[11px] tabular-nums text-[#8ea0b5]">
                               {item.count}
                             </span>
                           ) : null)}
@@ -2140,19 +3208,24 @@ export default function App() {
                     type="button"
                     aria-expanded={moreOpen}
                     onClick={() => setMoreOpen((o) => !o)}
-                    className={`flex w-full items-center gap-2.5 px-2.5 py-2.5 text-xs font-medium transition-colors ${
+                    className={`flex w-full items-center justify-between gap-2 px-2.5 py-2 text-xs font-medium transition-colors ${
                       moreOpen
-                        ? 'bg-[#161e2a] text-[#f0f4f8] border border-[#2c3849]'
-                        : 'text-[#9aa6b4] border border-transparent hover:bg-[#101620] hover:text-[#f0f4f8]'
+                        ? 'bg-[#17202e] text-[#f4f7fb] border border-[#3a4b63]'
+                        : 'text-[#b7c4d3] border border-transparent hover:bg-[#101722] hover:text-[#f4f7fb]'
                     }`}
                   >
-                    <MoreHorizontal className="h-4 w-4 shrink-0" />
-                    {!sidebarCollapsed && <span>More</span>}
+                    <span className="flex items-center gap-2.5">
+                      <MoreHorizontal className="h-4 w-4 shrink-0" />
+                      {!sidebarCollapsed && <span>More</span>}
+                    </span>
+                    {!sidebarCollapsed && (
+                      <ChevronRight className={`h-3.5 w-3.5 text-[#7c8ea3] transition-transform ${moreOpen ? 'rotate-180 text-[#eab867]' : ''}`} />
+                    )}
                   </button>
                 </nav>
 
                 {/* Orbit Arcade Shortcut */}
-                <div className="border-t border-[#161e29] pt-4">
+                <div className="border-t border-[#1a2432] pt-2.5">
                   <button
                     type="button"
                     onClick={() => {
@@ -2160,107 +3233,210 @@ export default function App() {
                         setState((p) => ({ ...p, arcadeUnlocked: true }));
                         showToast('ORBIT ARCADE', 'Free Play activated', '8 cabinets ready — story state is preserved.');
                       }
-                      setScreen('arcade');
+                      openArcadeWithTransition();
                     }}
-                    className="flex w-full items-center justify-between gap-2 border border-[#2b261c] bg-[#12100b] px-2.5 py-2.5 text-left transition-colors hover:border-[#d99b43]"
+                    className="flex w-full items-center justify-between gap-2 border border-[#4a3b22] bg-[#16120a] px-2.5 py-2 text-left transition-colors hover:border-[#eab867] hover:bg-[#1d170c]"
                     title="Orbit Arcade"
                   >
                     <span className="flex items-center gap-2.5 min-w-0">
-                      <Gamepad2 className="h-4 w-4 shrink-0 text-[#d99b43]" />
+                      <Gamepad2 className="h-4 w-4 shrink-0 text-[#eab867]" />
                       {!sidebarCollapsed && (
                         <span className="truncate">
-                          <strong className="block text-xs text-[#f0f4f8]">Orbit Arcade</strong>
-                          <small className="block font-mono text-[10px] text-[#9fb0c2]">FREE PLAY · 8 GAMES</small>
+                          <strong className="block text-xs leading-tight text-[#f4f7fb]">Orbit Arcade</strong>
+                          <small className="block font-mono text-[10px] text-[#c2b295]">
+                            FREE PLAY · {state.arcade.cabinet09Unlocked ? '9 CABINETS' : '8 CABINETS'}
+                          </small>
                         </span>
                       )}
                     </span>
                     {!sidebarCollapsed && (
-                      <span className="font-mono text-[10px] text-[#d99b43]">
+                      <span className="border border-[#d99b43]/60 bg-[#241a0a] px-1.5 py-0.5 font-mono text-[10px] font-semibold text-[#f7dfad]">
                         {state.arcadeUnlocked ? 'OPEN' : 'TRY'}
                       </span>
                     )}
                   </button>
                 </div>
 
-                {/* Context Tools */}
-                <div className="space-y-1 border-t border-[#161e29] pt-4">
+                {/* High-Visibility Context Tools Dock */}
+                <div className="space-y-1.5 border-t border-[#1a2432] pt-2.5" aria-label="Context tools">
                   {!sidebarCollapsed && (
-                    <span className="block px-2 pb-1 font-mono text-[10px] tracking-widest text-[#586575]">
-                      CONTEXT TOOLS
-                    </span>
+                    <div className="flex items-center justify-between px-1">
+                      <span className="font-mono text-[10px] font-semibold tracking-[0.16em] text-[#eab867]">
+                        CONTEXT TOOLS
+                      </span>
+                      <span className="h-px flex-1 ml-2 bg-[#2b3647]" aria-hidden="true" />
+                    </div>
                   )}
-                  <button
-                    type="button"
-                    onClick={() => setSearchOpen(true)}
-                    className="flex w-full items-center justify-between gap-2 px-2.5 py-2 text-xs text-[#9aa6b4] hover:bg-[#101620] hover:text-[#f0f4f8]"
-                    title="Search archive (Ctrl+K)"
-                  >
-                    <span className="flex items-center gap-2.5">
-                      <Search className="h-4 w-4 shrink-0" />
-                      {!sidebarCollapsed && <span>Search</span>}
-                    </span>
-                    {!sidebarCollapsed && <span className="font-mono text-[10px] text-[#556272]">⌘K</span>}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setScratchpadOpen(true)}
-                    className="flex w-full items-center justify-between gap-2 px-2.5 py-2 text-xs text-[#9aa6b4] hover:bg-[#101620] hover:text-[#f0f4f8]"
-                    title="Investigator Scratchpad (N)"
-                  >
-                    <span className="flex items-center gap-2.5">
-                      <NotebookPen className="h-4 w-4 shrink-0" />
-                      {!sidebarCollapsed && <span>Scratchpad</span>}
-                    </span>
-                    {!sidebarCollapsed && <span className="font-mono text-[10px] text-[#556272]">N</span>}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setAssistOpen(true)}
-                    className="flex w-full items-center gap-2.5 px-2.5 py-2 text-xs text-[#9aa6b4] hover:bg-[#101620] hover:text-[#f0f4f8]"
-                    title="Player Assist"
-                  >
-                    <HelpCircle className="h-4 w-4 shrink-0" />
-                    {!sidebarCollapsed && <span>Assist</span>}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setTerminalOpen(true)}
-                    className="flex w-full items-center justify-between gap-2 px-2.5 py-2 text-xs text-[#7cc2be] hover:bg-[#0d1c1f]"
-                    title="SignalOS Terminal (`)"
-                  >
-                    <span className="flex items-center gap-2.5">
-                      <Terminal className="h-4 w-4 shrink-0" />
-                      {!sidebarCollapsed && <span>Terminal</span>}
-                    </span>
-                    {!sidebarCollapsed && <span className="font-mono text-[10px] text-[#4c7977]">`</span>}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setShortcutsOpen(true)}
-                    className="flex w-full items-center justify-between gap-2 px-2.5 py-2 text-xs text-[#9aa6b4] hover:bg-[#101620] hover:text-[#f0f4f8]"
-                    title="Keyboard shortcuts (?)"
-                  >
-                    <span className="flex items-center gap-2.5">
-                      <Keyboard className="h-4 w-4 shrink-0" />
-                      {!sidebarCollapsed && <span>Shortcuts</span>}
-                    </span>
-                    {!sidebarCollapsed && <span className="font-mono text-[10px] text-[#556272]">?</span>}
-                  </button>
+
+                  {sidebarCollapsed ? (
+                    <div className="space-y-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setSearchOpen(true)}
+                        className="flex w-full items-center justify-center border border-[#2a374a] bg-[#0f1621] p-2 text-[#e6eaef] transition-colors hover:border-[#d99b43] hover:text-[#f7dfad]"
+                        title="Search archive (Ctrl+K)"
+                        aria-label="Search archive"
+                      >
+                        <Search className="h-4 w-4" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setScratchpadOpen(true)}
+                        className={`relative flex w-full items-center justify-center border p-2 transition-colors ${
+                          state.playerNotes.trim()
+                            ? 'border-[#4a7c80] bg-[#0c1c20] text-[#b5ece6] hover:border-[#70d6d1]'
+                            : 'border-[#2a374a] bg-[#0f1621] text-[#e6eaef] hover:border-[#d99b43]'
+                        }`}
+                        title="Investigator Scratchpad (N)"
+                        aria-label="Investigator Scratchpad"
+                      >
+                        <NotebookPen className="h-4 w-4 text-[#eab867]" />
+                        {state.playerNotes.trim() && (
+                          <span className="absolute top-1 right-1 h-1.5 w-1.5 rounded-full bg-[#70d6d1]" aria-hidden="true" />
+                        )}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setAssistOpen(true)}
+                        className={`flex w-full items-center justify-center border p-2 transition-colors ${
+                          !currentPuzzleProg.solved
+                            ? 'border-[#4f3e22] bg-[#17120a] text-[#f4cf8b] hover:border-[#eab867]'
+                            : 'border-[#2a374a] bg-[#0f1621] text-[#e6eaef] hover:border-[#d99b43]'
+                        }`}
+                        title="Player Assist"
+                        aria-label="Player Assist"
+                      >
+                        <HelpCircle className="h-4 w-4" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setShortcutsOpen(true)}
+                        className="flex w-full items-center justify-center border border-[#2a374a] bg-[#0f1621] p-2 text-[#e6eaef] transition-colors hover:border-[#d99b43]"
+                        title="Keyboard shortcuts (?)"
+                        aria-label="Keyboard shortcuts"
+                      >
+                        <Keyboard className="h-4 w-4" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={openTerminalWithTransition}
+                        className="flex w-full items-center justify-center border border-[#3d7074] bg-[#0a1c20] p-2 text-[#9ee8e1] transition-colors hover:border-[#70d6d1] hover:bg-[#0e262b]"
+                        title="SignalOS Terminal (`)"
+                        aria-label="SignalOS Terminal"
+                      >
+                        <Terminal className="h-4 w-4" />
+                      </button>
+                    </div>
+                  ) : (
+                    <>
+                      <div className="grid grid-cols-2 gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setSearchOpen(true)}
+                          className="group flex flex-col justify-between gap-1 border border-[#2c3a4e] bg-[#0f1622] px-2.5 py-2 text-left transition-colors hover:border-[#d99b43] hover:bg-[#151f2e]"
+                          title="Search archive (Ctrl+K)"
+                        >
+                          <span className="flex w-full items-center justify-between">
+                            <Search className="h-3.5 w-3.5 text-[#93bde4] group-hover:text-[#f4cf8b]" />
+                            <kbd className="border border-[#384960] bg-[#080c12] px-1 py-0 font-mono text-[10px] leading-tight text-[#cbd5e1]">
+                              ⌘K
+                            </kbd>
+                          </span>
+                          <span className="text-[11px] font-medium text-[#edf2f7]">Search</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => setScratchpadOpen(true)}
+                          className={`group flex flex-col justify-between gap-1 border px-2.5 py-2 text-left transition-colors ${
+                            state.playerNotes.trim()
+                              ? 'border-[#3f6f74] bg-[#0b1b1f] hover:border-[#70d6d1]'
+                              : 'border-[#2c3a4e] bg-[#0f1622] hover:border-[#d99b43] hover:bg-[#151f2e]'
+                          }`}
+                          title="Investigator Scratchpad (N)"
+                        >
+                          <span className="flex w-full items-center justify-between">
+                            <span className="relative">
+                              <NotebookPen className="h-3.5 w-3.5 text-[#eab867]" />
+                              {state.playerNotes.trim() && (
+                                <span className="absolute -top-0.5 -right-1 h-1.5 w-1.5 rounded-full bg-[#70d6d1]" aria-hidden="true" />
+                              )}
+                            </span>
+                            <kbd className="border border-[#384960] bg-[#080c12] px-1 py-0 font-mono text-[10px] leading-tight text-[#cbd5e1]">
+                              N
+                            </kbd>
+                          </span>
+                          <span className="text-[11px] font-medium text-[#edf2f7]">Notes</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => setAssistOpen(true)}
+                          className={`group flex flex-col justify-between gap-1 border px-2.5 py-2 text-left transition-colors ${
+                            !currentPuzzleProg.solved
+                              ? 'border-[#5a4522] bg-[#17120a] hover:border-[#f4cf8b] hover:bg-[#21190c]'
+                              : 'border-[#2c3a4e] bg-[#0f1622] hover:border-[#d99b43] hover:bg-[#151f2e]'
+                          }`}
+                          title="Player Assist — clues, guidance & pacing"
+                        >
+                          <span className="flex w-full items-center justify-between">
+                            <HelpCircle className="h-3.5 w-3.5 text-[#f4cf8b]" />
+                            {!currentPuzzleProg.solved && (
+                              <span className="font-mono text-[10px] font-semibold leading-tight text-[#eab867]">
+                                HELP
+                              </span>
+                            )}
+                          </span>
+                          <span className="text-[11px] font-medium text-[#edf2f7]">Assist</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => setShortcutsOpen(true)}
+                          className="group flex flex-col justify-between gap-1 border border-[#2c3a4e] bg-[#0f1622] px-2.5 py-2 text-left transition-colors hover:border-[#d99b43] hover:bg-[#151f2e]"
+                          title="Keyboard shortcuts (?)"
+                        >
+                          <span className="flex w-full items-center justify-between">
+                            <Keyboard className="h-3.5 w-3.5 text-[#b5c4d6] group-hover:text-[#f4cf8b]" />
+                            <kbd className="border border-[#384960] bg-[#080c12] px-1 py-0 font-mono text-[10px] leading-tight text-[#cbd5e1]">
+                              ?
+                            </kbd>
+                          </span>
+                          <span className="text-[11px] font-medium text-[#edf2f7]">Shortcuts</span>
+                        </button>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={openTerminalWithTransition}
+                        className="flex w-full items-center justify-between gap-2 border border-[#3c7377] bg-[#0a1d21] px-2.5 py-2 text-xs font-medium text-[#b1f0e9] transition-colors hover:border-[#70d6d1] hover:bg-[#0f292e]"
+                        title="SignalOS Terminal (`)"
+                      >
+                        <span className="flex items-center gap-2">
+                          <Terminal className="h-4 w-4 shrink-0 text-[#7ce0d7]" />
+                          <span>SignalOS Terminal</span>
+                        </span>
+                        <kbd className="border border-[#3f7a7e] bg-[#061215] px-1.5 py-0 font-mono text-[10px] leading-tight text-[#a6ece5]">
+                          `
+                        </kbd>
+                      </button>
+                    </>
+                  )}
                 </div>
               </div>
 
               {/* Status Drawer Popover Trigger + Live Carrier Monitor at bottom of sidebar */}
               {!sidebarCollapsed && (
-                <div className="border-t border-[#161e29] p-3 space-y-2.5">
-                  <div className="border border-[#1a222d] bg-[#06090e] px-2.5 py-1.5 space-y-1">
-                    <div className="flex items-center justify-between font-mono text-[10px] text-[#8c9bae] tabular-nums">
+                <div className="shrink-0 border-t border-[#1a2432] bg-[#080b10] p-2.5 space-y-1.5">
+                  <div className="border border-[#1f2a38] bg-[#06090e] px-2 py-1 space-y-0.5">
+                    <div className="flex items-center justify-between font-mono text-[10px] text-[#9fb0c2] tabular-nums">
                       <span>{episode.frequencyCode}</span>
-                      <span className={state.stats.paradox >= 28 ? 'text-[#c75a4a]' : 'text-[#5ba4a4]'}>
+                      <span className={state.stats.paradox >= 28 ? 'text-[#e07b6b]' : 'text-[#70c7c4]'}>
                         {episode.year}
                       </span>
                     </div>
                     <OscilloscopeCanvas
-                      heightClass="h-7"
+                      heightClass="h-5"
                       grid={false}
                       color={
                         state.stats.paradox >= 28
@@ -2280,13 +3456,13 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => setStatusOpen((o) => !o)}
-                    className="flex w-full items-center justify-between border border-[#1f2733] bg-[#0c1118] px-3 py-2 text-left hover:border-[#323e50]"
+                    className="flex w-full items-center justify-between border border-[#273344] bg-[#0e141e] px-2.5 py-1.5 text-left transition-colors hover:border-[#d99b43]"
                   >
                     <div>
-                      <span className="block font-mono text-[10px] text-[#8c9bae]">STATUS · {casePct}% CASE</span>
-                      <strong className="font-mono text-xs text-[#eab867]">{route.id}</strong>
+                      <span className="block font-mono text-[10px] text-[#9fb0c2]">STATUS · {casePct}% CASE</span>
+                      <strong className="font-mono text-xs text-[#f4cf8b]">{route.id}</strong>
                     </div>
-                    <ChevronDown className={`h-4 w-4 text-[#939fae] transition-transform ${statusOpen ? 'rotate-180' : ''}`} />
+                    <ChevronDown className={`h-4 w-4 text-[#b4c2d1] transition-transform ${statusOpen ? 'rotate-180' : ''}`} />
                   </button>
                 </div>
               )}
@@ -2482,6 +3658,7 @@ export default function App() {
                   <StoryPanel
                     state={state}
                     episode={episode}
+                    settings={settings}
                     hintDetail={settings.hintDetail}
                     puzzleDifficulty={settings.puzzleDifficulty}
                     voiceBroadcasts={settings.voiceBroadcasts}
@@ -2507,7 +3684,7 @@ export default function App() {
                     onDismissOnboarding={() =>
                       setState((p) => ({ ...p, onboardingDismissed: true }))
                     }
-                    onOpenTerminal={() => setTerminalOpen(true)}
+                    onOpenTerminal={openTerminalWithTransition}
                     onTogglePuzzleFocus={setPuzzleFocus}
                     onTriggerPulse={triggerPulse}
                     onOpenAssist={() => setAssistOpen(true)}
@@ -2526,14 +3703,20 @@ export default function App() {
                     }}
                     onClearPinned={() => setState((p) => ({ ...p, pinnedEvidence: [] }))}
                     onChangeRoom={(roomId) =>
-                      setState((p) => ({
-                        ...p,
-                        currentRoomByEpisode: { ...p.currentRoomByEpisode, [episode.id]: roomId },
-                      }))
+                      triggerTransition({ kind: 'room' }, () =>
+                        setState((p) => ({
+                          ...p,
+                          currentRoomByEpisode: { ...p.currentRoomByEpisode, [episode.id]: roomId },
+                        }))
+                      )
                     }
                     onInspectHotspot={handleInspectHotspot}
                     onItemHotspotReaction={handleItemHotspotReaction}
                     onDialogueOption={handleDialogueOption}
+                    onPresentEvidence={handlePresentEvidence}
+                    onAskOptionalConvo={handleAskOptionalConvo}
+                    onChallengeStatement={handleChallengeStatement}
+                    onRemainSilent={handleRemainSilent}
                     onSetPersonTag={handleSetPersonTag}
                     onPuzzleAttempt={handlePuzzleAttempt}
                     onPuzzleSolve={() => handlePuzzleSolve(false)}
@@ -2553,6 +3736,16 @@ export default function App() {
                     onMakeDecision={handleMakeDecision}
                     onContinueNextEpisode={handleContinueNextEpisode}
                     onMessage={showToast}
+                    externalPreviewEvent={psychPreviewEvent}
+                    onConsumeExternalPreview={() => setPsychPreviewEvent(null)}
+                    memoryShift={activeMemoryShift}
+                    onDismissMemoryShift={() => setActiveMemoryShift(null)}
+                    onAnomalyTriggered={handleAnomalyTriggered}
+                    onEchoTriggered={handleEchoTriggered}
+                    onSilenceTriggered={handleSilenceTriggered}
+                    onAnomalyAction={handleAnomalyAction}
+                    onOpenDreamSequence={(seq) => setActiveDreamSeq({ seq, previewOnly: false })}
+                    onDwellChange={handleSceneDwellChange}
                   />
                 )}
 
@@ -2589,7 +3782,7 @@ export default function App() {
                       setPanel('storyPanel');
                       setRadioOpen(true);
                     }}
-                    onOpenTerminal={() => setTerminalOpen(true)}
+                    onOpenTerminal={openTerminalWithTransition}
                     onJumpEpisode={(idx) => enterEpisode(idx, false)}
                     onReturnStory={() => setPanel('storyPanel')}
                   />
@@ -2602,12 +3795,12 @@ export default function App() {
                       setPanel('storyPanel');
                       setCassetteOpen(true);
                     }}
-                    onOpenArcade={() => setScreen('arcade')}
+                    onOpenArcade={openArcadeWithTransition}
                     onOpenRadio={() => {
                       setPanel('storyPanel');
                       setRadioOpen(true);
                     }}
-                    onOpenTerminal={() => setTerminalOpen(true)}
+                    onOpenTerminal={openTerminalWithTransition}
                     onInspectItem={handleInspectInventoryItem}
                     onUseItemInScene={handleUseItemInScene}
                   />
@@ -2615,9 +3808,25 @@ export default function App() {
 
                 {panel === 'timelinePanel' && <TimelinePanel state={state} />}
                 {panel === 'relationsPanel' && (
-                  <PeoplePanel state={state} onSetPersonTag={handleSetPersonTag} />
+                  <PeoplePanel
+                    state={state}
+                    showDetailedStats={settings.showDetailedRelationshipStats}
+                    onSetPersonTag={handleSetPersonTag}
+                    onUpdateHypothesis={handleUpdatePersonHypothesis}
+                  />
                 )}
-                {panel === 'journalPanel' && <JournalPanel state={state} />}
+                {panel === 'journalPanel' && (
+                  <JournalPanel
+                    state={state}
+                    settings={settings}
+                    onUpdateAnomalyStatus={handleUpdateAnomalyStatus}
+                    onUpdateAnomalyNote={handleUpdateAnomalyNote}
+                    onPinEvidence={handlePinToggle}
+                    onUnlockObserverSynthesis={handleUnlockObserverSynthesis}
+                    onReplaySequence={(seq) => setActiveDreamSeq({ seq, previewOnly: false })}
+                    onOpenSignalOs={openTerminalWithTransition}
+                  />
+                )}
                 {panel === 'puzzleNotebookPanel' && (
                   <PuzzleNotebookPanel state={state} onReplayPuzzle={handleReplayPuzzle} />
                 )}
@@ -2705,49 +3914,111 @@ export default function App() {
                   onClick={() => setMobileMoreOpen(false)}
                   aria-hidden="true"
                 />
-                <div className="safe-bottom-sheet fixed inset-x-0 z-40 max-h-[72dvh] space-y-3 overflow-y-auto cockpit-scroll border-t border-[#2c3849] bg-[#0c1118] p-3.5 lg:hidden">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="truncate font-mono text-[11px] text-[#d99b43] sm:text-xs">CASEBOOK · PROGRESS · TOOLS</span>
-                  <button type="button" onClick={() => setMobileMoreOpen(false)} aria-label="Close menu" className="shrink-0 p-1">
-                    <X className="h-4 w-4 text-[#939fae]" />
-                  </button>
-                </div>
-                <div className="grid grid-cols-2 gap-2 text-xs">
-                  {(
-                    [
-                      ['timelinePanel', 'Timeline'],
-                      ['relationsPanel', 'People'],
-                      ['journalPanel', 'Journal'],
-                      ['puzzleNotebookPanel', 'Puzzle Notebook'],
-                      ['sideMissionsPanel', 'Side Missions'],
-                      ['seasonPanel', 'Seasons'],
-                      ['achievementsPanel', 'Achievements'],
-                      ['endingsPanel', 'Endings'],
-                    ] as [PanelId, string][]
-                  ).map(([id, label]) => (
-                    <button key={id} type="button" onClick={() => selectPanel(id)} className="border border-[#1f2733] bg-[#070a0f] py-2.5 px-3 text-left text-[#e6eaef]">
-                      {label}
+                <div className="safe-bottom-sheet fixed inset-x-0 z-40 max-h-[76dvh] space-y-3.5 overflow-y-auto cockpit-scroll border-t border-[#324156] bg-[#0a0f16] p-3.5 shadow-2xl lg:hidden">
+                  <div className="flex items-center justify-between gap-2 border-b border-[#1c2635] pb-2">
+                    <span className="truncate font-mono text-[11px] font-semibold tracking-wider text-[#f4cf8b]">
+                      TOOLS · CASEBOOK · PROGRESS
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setMobileMoreOpen(false)}
+                      aria-label="Close menu"
+                      className="shrink-0 border border-[#2b384a] bg-[#101722] p-1 text-[#cbd5e1]"
+                    >
+                      <X className="h-4 w-4" />
                     </button>
-                  ))}
-                  <button type="button" onClick={() => { setMobileMoreOpen(false); setScreen('arcade'); }} className="border border-[#d99b43]/50 bg-[#15120c] py-2.5 px-3 text-left text-[#eab867]">
-                    Orbit Arcade
-                  </button>
-                  <button type="button" onClick={() => { setMobileMoreOpen(false); setStatusOpen(true); }} className="border border-[#1f2733] bg-[#070a0f] py-2.5 px-3 text-left text-[#e6eaef]">
-                    Player Status
-                  </button>
-                  <button type="button" onClick={() => { setMobileMoreOpen(false); setSearchOpen(true); }} className="border border-[#1f2733] bg-[#070a0f] py-2.5 px-3 text-left text-[#e6eaef]">
-                    Archive Search
-                  </button>
-                  <button type="button" onClick={() => { setMobileMoreOpen(false); setScratchpadOpen(true); }} className="border border-[#1f2733] bg-[#070a0f] py-2.5 px-3 text-left text-[#e6eaef]">
-                    Scratchpad Notes
-                  </button>
-                  <button type="button" onClick={() => { setMobileMoreOpen(false); setAssistOpen(true); }} className="border border-[#1f2733] bg-[#070a0f] py-2.5 px-3 text-left text-[#e6eaef]">
-                    Assist
-                  </button>
-                  <button type="button" onClick={() => { setMobileMoreOpen(false); setTerminalOpen(true); }} className="border border-[#264146] bg-[#071215] py-2.5 px-3 text-left text-[#7cc2be]">
-                    Terminal
-                  </button>
-                </div>
+                  </div>
+
+                  {/* Mobile Context Tools first for immediate access */}
+                  <div className="space-y-1.5">
+                    <span className="block font-mono text-[10px] font-semibold tracking-[0.16em] text-[#eab867]">
+                      CONTEXT TOOLS
+                    </span>
+                    <div className="grid grid-cols-2 gap-2 text-xs">
+                      <button
+                        type="button"
+                        onClick={() => { setMobileMoreOpen(false); setSearchOpen(true); }}
+                        className="flex items-center gap-2 border border-[#2f3e54] bg-[#101824] px-3 py-2.5 text-left font-medium text-[#f0f4f8]"
+                      >
+                        <Search className="h-4 w-4 shrink-0 text-[#93bde4]" />
+                        <span>Search</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => { setMobileMoreOpen(false); setScratchpadOpen(true); }}
+                        className="flex items-center gap-2 border border-[#2f3e54] bg-[#101824] px-3 py-2.5 text-left font-medium text-[#f0f4f8]"
+                      >
+                        <NotebookPen className="h-4 w-4 shrink-0 text-[#eab867]" />
+                        <span>Scratchpad</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => { setMobileMoreOpen(false); setAssistOpen(true); }}
+                        className="flex items-center gap-2 border border-[#5a4522] bg-[#18130a] px-3 py-2.5 text-left font-medium text-[#f7dfad]"
+                      >
+                        <HelpCircle className="h-4 w-4 shrink-0 text-[#f4cf8b]" />
+                        <span>Player Assist</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => { setMobileMoreOpen(false); openTerminalWithTransition(); }}
+                        className="flex items-center gap-2 border border-[#3c7377] bg-[#0a1d21] px-3 py-2.5 text-left font-medium text-[#b1f0e9]"
+                      >
+                        <Terminal className="h-4 w-4 shrink-0 text-[#7ce0d7]" />
+                        <span>Terminal</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Orbit Arcade & Status */}
+                  <div className="grid grid-cols-2 gap-2 text-xs">
+                    <button
+                      type="button"
+                      onClick={() => { setMobileMoreOpen(false); openArcadeWithTransition(); }}
+                      className="flex items-center gap-2 border border-[#d99b43]/70 bg-[#1a140a] px-3 py-2.5 text-left font-semibold text-[#f7dfad]"
+                    >
+                      <Gamepad2 className="h-4 w-4 shrink-0 text-[#eab867]" />
+                      <span>Orbit Arcade</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => { setMobileMoreOpen(false); setStatusOpen(true); }}
+                      className="flex items-center justify-between border border-[#2f3e54] bg-[#101824] px-3 py-2.5 text-left font-medium text-[#f0f4f8]"
+                    >
+                      <span>Status</span>
+                      <span className="font-mono text-[10px] text-[#eab867]">{casePct}%</span>
+                    </button>
+                  </div>
+
+                  {/* Casebook & Progress */}
+                  <div className="space-y-1.5">
+                    <span className="block font-mono text-[10px] font-semibold tracking-[0.16em] text-[#8ea0b5]">
+                      CASEBOOK &amp; PROGRESS
+                    </span>
+                    <div className="grid grid-cols-2 gap-1.5 text-xs">
+                      {(
+                        [
+                          ['timelinePanel', 'Timeline'],
+                          ['relationsPanel', 'People'],
+                          ['journalPanel', 'Journal'],
+                          ['puzzleNotebookPanel', 'Puzzle Notebook'],
+                          ['sideMissionsPanel', 'Side Missions'],
+                          ['seasonPanel', 'Seasons'],
+                          ['achievementsPanel', 'Achievements'],
+                          ['endingsPanel', 'Endings'],
+                        ] as [PanelId, string][]
+                      ).map(([id, label]) => (
+                        <button
+                          key={id}
+                          type="button"
+                          onClick={() => selectPanel(id)}
+                          className="border border-[#232f40] bg-[#0b1018] px-3 py-2 text-left text-[#dbe5f0] hover:border-[#d99b43]"
+                        >
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
                 </div>
               </>
             )}
@@ -2824,7 +4095,7 @@ export default function App() {
           onUpdateSettings={updateSettings}
           onOpenArcade={() => {
             setPauseOpen(false);
-            setScreen('arcade');
+            openArcadeWithTransition();
           }}
           onOpenChapterSelect={() => {
             setPauseOpen(false);
@@ -2836,16 +4107,128 @@ export default function App() {
             setScreen('landing');
           }}
           onResetTimeline={handleResetTimeline}
+          onOpenDebugInspector={() => setPsychDebugOpen(true)}
         />
       )}
 
       {terminalOpen && (
-        <SignalOsOverlay
+        <SignalOsDesktop
+          state={state}
           episode={episode}
-          history={state.terminalHistory}
-          unlockedArcadeSecrets={state.unlockedArcadeSecrets}
-          onRunCommand={handleTerminalCommand}
+          globalSettings={settings}
+          pendingOpenApp={signalOsLaunchApp}
+          onConsumePendingOpenApp={() => setSignalOsLaunchApp(null)}
+          onUpdateOs={handleUpdateSignalOs}
+          onRunTerminalCommand={handleTerminalCommand}
+          onDiscoverEvidence={handleSignalOsDiscoverEvidence}
+          onPinEvidence={handlePinToggle}
+          onLogDiscovery={handleSignalOsLogDiscovery}
+          onKernelAnomalyLogged={handleSignalOsKernelAnomaly}
+          onUnlockTimeline={handleSignalOsUnlockTimeline}
+          onReplyMessage={handleSignalOsReplyMessage}
+          onAuthCode={handleSignalOsAuthCode}
+          onUpdateHypothesis={handleUpdatePersonHypothesis}
+          onOpenCaseFile={() => selectPanel('caseFilePanel')}
+          onOpenArcade={() => openArcadeWithTransition()}
           onClose={() => setTerminalOpen(false)}
+        />
+      )}
+
+      {activeDreamSeq && (
+        <TemporalDreamOverlay
+          sequence={activeDreamSeq.seq}
+          settings={settings}
+          previewOnly={activeDreamSeq.previewOnly}
+          onComplete={() => {
+            const finished = activeDreamSeq;
+            setActiveDreamSeq(null);
+            if (!finished.previewOnly) {
+              setState((p) => {
+                const cur = getPsychologicalState(p);
+                if (cur.seenSequenceIds.includes(finished.seq.id)) return p;
+                return {
+                  ...p,
+                  psychological: {
+                    ...cur,
+                    seenSequenceIds: [...cur.seenSequenceIds, finished.seq.id],
+                    eventLog: [
+                      {
+                        id: `alog_seq_${finished.seq.id}_${Date.now()}`,
+                        timestamp: new Date().toLocaleTimeString([], {
+                          hour: '2-digit',
+                          minute: '2-digit',
+                        }),
+                        episodeCode: episode.code,
+                        year: episode.year,
+                        archetype: sceneDwellInfo.archetype,
+                        tensionLevel: cur.tensionLevel,
+                        kind: 'sequence' as const,
+                        refId: finished.seq.id,
+                        label: finished.seq.title,
+                      },
+                      ...cur.eventLog,
+                    ].slice(0, 60),
+                  },
+                };
+              });
+            }
+          }}
+        />
+      )}
+
+      {psychDebugOpen && (
+        <AtmosphereDebugPanel
+          state={state}
+          episode={episode}
+          archetype={sceneDwellInfo.archetype}
+          dwellSeconds={sceneDwellInfo.sec}
+          settings={settings}
+          safetyContext={{
+            activePuzzle: sceneDwellInfo.activePuzzle,
+            evidenceInspection: sceneDwellInfo.evidenceInspection,
+            mandatoryDialogueChoice: sceneDwellInfo.mandatoryDialogueChoice,
+            activeArcadeGameplay: screen === 'arcade',
+            saving: false,
+            loading: false,
+            settingsOpen: pauseOpen || landingSettingsOpen,
+            transitioning: Boolean(activeTransition),
+            tabHidden: typeof document !== 'undefined' && document.visibilityState === 'hidden',
+            paused: pauseOpen,
+            sequenceActive: Boolean(activeDreamSeq),
+          }}
+          onUpdateSettings={updateSettings}
+          onUpdateSeed={(seed) =>
+            setState((p) => ({
+              ...p,
+              psychological: { ...getPsychologicalState(p), debugSeed: seed },
+            }))
+          }
+          onPreviewAnomaly={(anomaly) => {
+            setScreen('game');
+            setPanel('storyPanel');
+            setPsychPreviewEvent({ kind: 'anomaly', anomaly });
+          }}
+          onPreviewEcho={(echo) => {
+            setScreen('game');
+            setPanel('storyPanel');
+            setPsychPreviewEvent({ kind: 'echo', echo });
+          }}
+          onPreviewSilence={() => {
+            setScreen('game');
+            setPanel('storyPanel');
+            setPsychPreviewEvent({ kind: 'silence' });
+          }}
+          onPreviewSequence={(seq) => setActiveDreamSeq({ seq, previewOnly: true })}
+          onResetCooldowns={() =>
+            setState((p) => {
+              const cur = getPsychologicalState(p);
+              return {
+                ...p,
+                psychological: { ...cur, anomalyLastTriggeredAt: {} },
+              };
+            })
+          }
+          onClose={() => setPsychDebugOpen(false)}
         />
       )}
 
@@ -2962,6 +4345,15 @@ export default function App() {
           lines={bootText}
           durationMs={1250}
           onSkip={finishTemporalBoot}
+        />
+      )}
+
+      {/* REUSABLE CINEMATIC TRANSITION ENGINE */}
+      {activeTransition && (
+        <CinematicTransitionOverlay
+          transition={activeTransition}
+          letterboxingEnabled={settings.letterboxing ?? true}
+          onSkip={finishTransition}
         />
       )}
 

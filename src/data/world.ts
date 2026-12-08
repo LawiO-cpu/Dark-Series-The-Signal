@@ -74,7 +74,7 @@ export const PEOPLE: PersonDef[] = [
     role: 'Orbit Arcade attendant',
     yearsKnown: [1986],
     baseAffinity: 60,
-    summary: 'Last person to see Daniel buy three brass tokens after midnight. Notices power brownouts whenever cabinet 06 turns on.',
+    summary: 'Last person to see Daniel buy three brass tokens after midnight. Notices power brownouts whenever Cabinet 06 turns on.',
     secretNote: 'Hannah kept Daniel’s notebook beneath the prize counter because an older version of you asked her to wait until November.',
   },
   {
@@ -141,7 +141,7 @@ export const INVENTORY_ITEMS: InventoryItem[] = [
     category: 'access',
     yearOrigin: 1986,
     shortDesc: 'Stamped with an infinity notch on the rim.',
-    detail: 'Unlocks free play inside Orbit Arcade and grounds the hidden service hatch behind cabinet 06.',
+    detail: 'Unlocks free play inside Orbit Arcade and grounds the hidden service hatch behind Cabinet 06.',
     relevantEpisodes: ['s1e1', 's2e1'],
     temporalNote: 'Struck from the same copper-zinc batch used in Blackwood Mill in 1920.',
     iconKey: 'token',
@@ -253,7 +253,7 @@ export const EVIDENCE_NODES: EvidenceNode[] = [
     title: 'Tunnel 04 Chalk Tally',
     year: 1986,
     category: 'RECORD',
-    summary: 'Locker 212 hides Daniel’s wristwatch stopped at 02:12.',
+    summary: 'Service Locker #4 (code 212) hides Daniel’s wristwatch stopped at 02:12.',
     detail: 'Inside the casing is a train stub stamped Blackwood — November 7, 1953.',
     x: 76,
     y: 46,
@@ -347,6 +347,17 @@ export const EVIDENCE_NODES: EvidenceNode[] = [
     y: 24,
     episodeCode: 'SIDE',
   },
+  {
+    id: 'ev_cab09_dashreel',
+    title: 'River Road Dash-Tape · 02:09',
+    year: 1986,
+    category: 'SIGNAL',
+    summary: 'Recovered from Cabinet 09’s hidden 86.6 FM intercept: headlights approaching Mile 4.',
+    detail: 'Three minutes before the 02:12 grid drop, a passing sedan’s FM deck recorded a bicycle bell echoing inside empty pine fog—followed by Daniel’s voice saying "Wait, I know those headlights."',
+    x: 90,
+    y: 52,
+    episodeCode: 'CAB 09',
+  },
 ];
 
 export const EVIDENCE_LINKS: EvidenceLink[] = [
@@ -430,6 +441,14 @@ export const EVIDENCE_LINKS: EvidenceLink[] = [
     questionSolved: 'Who is transmitting on 86.6 FM?',
     isContradiction: true,
     paradoxDelta: 12,
+  },
+  {
+    id: 'link_dashreel_bike',
+    from: 'ev_cab09_dashreel',
+    to: 'ev_bike_bell',
+    conclusion: 'Daniel did not flee in panic—he stepped off his bicycle at 02:09 because he recognized the driver’s headlights emerging from the River Road fog.',
+    questionSolved: 'What happened to Daniel on River Road?',
+    paradoxDelta: 4,
   },
 ];
 
@@ -712,7 +731,7 @@ export const MAP_LOCATIONS: MapLocationDef[] = [
     connectedTo: ['power_station', 'keller_house', 'old_mill', 'relay_bunker'],
     episodeIds: ['s1e5', 's2e3', 's2e5'],
     variants: {
-      1920: { label: 'Drainage Bore', desc: 'Hand-chiselled limestone shaft below Blackwood ridge.', anomaly: true },
+      1920: { label: 'Drainage Bore', desc: 'Hand-chiseled limestone shaft below Blackwood ridge.', anomaly: true },
       1953: { label: 'Passage Crossing', desc: 'Heavy iron door welded shut with 02:12 stamped in relief.', anomaly: true },
       1986: { label: 'Service Tunnel 04', desc: 'Drip echoes return slightly faster than sound allows.', anomaly: true },
       2019: { label: 'Sealed Breach', desc: 'Concrete bulkhead cracked wide enough for a person to slip through.', anomaly: true },
@@ -790,7 +809,7 @@ export const SIDE_MISSIONS: SideMissionDef[] = [
         options: [
           { label: 'Voss backdated the report to stop a tunnel search before 02:12.', correct: true, feedback: 'Confirmed. Voss’s own pen ran out mid-signature using ink issued after 02:00.' },
           { label: 'Daniel rode home and returned two hours later.', correct: false, feedback: 'The wet gravel shows only a single set of tire treads entering the bend.' },
-          { label: 'The patrol car clock was stuck on daylight savings.', correct: false, feedback: 'Daylight savings ended in October — that accounts for one hour, not the backdated signature.' },
+          { label: 'The patrol car clock was stuck on daylight saving time.', correct: false, feedback: 'Daylight saving time ended in October — that accounts for one hour, not the backdated signature.' },
         ],
       },
       {
@@ -1002,8 +1021,8 @@ export const ARCADE_CABINET_META: Record<
     code: 'CABINET 03',
     title: 'PARADOX PONG',
     difficulty: 'HARD',
-    blurb: 'Duel your Older Self across the 02:12 net. Their paddle learns your rally speed — score 7 points to break the match.',
-    controlHint: 'UP / DOWN or W / S',
+    blurb: 'Deflect a live lightning bolt against your Older Self across the 02:12 seam. Score 5 points to break the match.',
+    controlHint: 'LEFT / RIGHT, A / D, or MOUSE / DRAG',
     tags: ['challenge', 'hard', 'quick'],
     duration: '3–6 MIN',
   },
@@ -1043,6 +1062,15 @@ export const ARCADE_CABINET_META: Record<
     tags: ['challenge', 'hard', 'ascii'],
     duration: '4–8 MIN',
   },
+  drive: {
+    code: 'CABINET 09 · SECRET',
+    title: 'BLACKWOOD MIDNIGHT DRIVE',
+    difficulty: 'HARD',
+    blurb: 'Nov 7, 1986 · 02:04 AM. Steer down fog-drenched River Road through storm pines, barricades, and static rifts while sweeping up 86.6 FM radio fragments.',
+    controlHint: 'LEFT / RIGHT, A / D, or MOUSE / DRAG · SPACE = HIGH-BEAM BOOST',
+    tags: ['challenge', 'hard', 'secret'],
+    duration: '3–6 MIN',
+  },
 };
 
 export const ARCADE_BADGES = [
@@ -1055,4 +1083,85 @@ export const ARCADE_BADGES = [
   { id: 'badge_defender', title: 'Carrier Guard', desc: 'Score 400+ in Frequency Defender.' },
   { id: 'badge_maze', title: 'Into the Pines', desc: 'Reach Stage 2 in Blackwood Maze.' },
   { id: 'badge_nullascii', title: 'Null Memory', desc: 'Score 250+ in Null Room.' },
+  { id: 'badge_drive', title: 'Midnight Driver', desc: 'Unlock Cabinet 09 and score 330+ in Blackwood Midnight Drive.' },
+];
+
+export const CABINET_09_SYMBOL_THRESHOLD = 80;
+
+export const CABINET_09_SYMBOLS: {
+  gameId: 'maze' | 'runner' | 'breakout' | 'pong' | 'snake' | 'fisher' | 'defender' | 'nullascii';
+  cabNum: string;
+  title: string;
+  glyph: string;
+  glyphName: string;
+  hint: string;
+  inTriMark?: boolean;
+}[] = [
+  {
+    gameId: 'maze',
+    cabNum: '06',
+    title: 'Blackwood Maze',
+    glyph: '△',
+    glyphName: 'PAST SEAM (1953)',
+    hint: 'Etched in the pine fog above exit 86.6. Score 80+ to log.',
+    inTriMark: true,
+  },
+  {
+    gameId: 'runner',
+    cabNum: '01',
+    title: 'Signal Runner',
+    glyph: '∞',
+    glyphName: 'PRESENT LOOP (1986)',
+    hint: 'Chalked beneath the River Road milepost. Score 80+ to log.',
+    inTriMark: true,
+  },
+  {
+    gameId: 'breakout',
+    cabNum: '02',
+    title: 'Blackwood Breakout',
+    glyph: '◈',
+    glyphName: 'FUTURE RELAY (2019)',
+    hint: 'Stamped behind the 1986 brick stratum. Score 80+ to log.',
+    inTriMark: true,
+  },
+  {
+    gameId: 'pong',
+    cabNum: '03',
+    title: 'Paradox Pong',
+    glyph: '⚡',
+    glyphName: 'ARC SURGE',
+    hint: 'Flashes on the 02:12 seam during a rally. Score 80+ to log.',
+  },
+  {
+    gameId: 'snake',
+    cabNum: '04',
+    title: 'Temporal Snake',
+    glyph: '⟲',
+    glyphName: '33-YEAR COIL',
+    hint: 'Hidden inside the 1953 year node. Score 80+ to log.',
+  },
+  {
+    gameId: 'fisher',
+    cabNum: '05',
+    title: 'Signal Fisher',
+    glyph: '≈',
+    glyphName: 'DEAD-BAND WAVE',
+    hint: 'Drifts inside the quiet carrier pocket. Score 80+ to log.',
+  },
+  {
+    gameId: 'defender',
+    cabNum: '07',
+    title: 'Frequency Defender',
+    glyph: '⌖',
+    glyphName: 'RIDGE BEARING',
+    hint: 'Burned into the antenna bezel phosphor. Score 80+ to log.',
+  },
+  {
+    gameId: 'nullascii',
+    cabNum: '08',
+    title: 'Null Room',
+    glyph: '◫',
+    glyphName: 'LOCKED SHUTTER',
+    hint: 'Blinks between quadrant echoes. Score 80+ to log.',
+  },
 ];

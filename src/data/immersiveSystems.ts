@@ -131,7 +131,7 @@ export const POCKET_RADIO_STATIONS: RadioStationDef[] = [
     carrierHz: 912,
     minParadox: 28,
     transcript:
-      '"[overlapping dual voice] Wait — if you seal the dossier without naming the operator, nobody dies... and nobody remembers why the clock stopped at 02:12."',
+      '"[overlapping dual voice] Wait — if you seal the dossier without naming The Operator, nobody dies... and nobody remembers why the clock stopped at 02:12."',
     subNote: 'Only audible when Paradox ≥ 28. Points faintly toward the hidden Unwitnessed ending.',
     rewardStat: { paradox: 2, evidence: 2 },
   },
@@ -144,7 +144,7 @@ export const POCKET_RADIO_STATIONS: RadioStationDef[] = [
     carrierHz: 990,
     minParadox: 28,
     transcript:
-      '"[your own breathing, pitched down a fifth] Don’t trust the first version of my voice you heard on River Road. Play the cassettes backwards."',
+      '"[your own breathing, pitched down a fifth] Don’t trust the first version of my voice you heard on River Road. Play the cassettes backward."',
     subNote: 'Only audible when Paradox ≥ 28. Mirror harmonic of 86.6 FM (+3.3 MHz).',
     terminalCmd: 'backmask',
     rewardStat: { paradox: 2, evidence: 2 },
@@ -446,7 +446,7 @@ export const TOWN_RECORD_CLIPPINGS: TownClippingDef[] = [
     source: 'MUNICIPAL WORKS NOTICE #44-B · NOV 1953',
     headline: 'Substation Trench Sealed Due to Damp Air',
     officialCopy:
-      'Utility service tunnel #04 below Substation B has been fitted with a bolted bulkhead solely to prevent winter condensation from contacting high-voltage switching gear.',
+      'Utility service Tunnel 04 below Substation B has been fitted with a bolted bulkhead solely to prevent winter condensation from contacting high-voltage switching gear.',
     marginAuthor: 'Insp. H. Voss (red ink, 1979)',
     marginNote:
       'Condensation does not bolt an iron hatch from the INSIDE, nor does it heat steel rails to 78°F in November snow.',
@@ -468,8 +468,8 @@ export const TOWN_RECORD_CLIPPINGS: TownClippingDef[] = [
       'There was NO county bus on Nov 9 — the bridge washed out. The dental x-ray envelope was torn out of the binding. I kept the copy.',
     redactedLabel: 'INK-BLOTTED SIGN-OUT LINE',
     redactedText:
-      'Patient released to custody of E. Vance (retired watchmaker). Wristwatch retained in envelope #212 — stopped permanently at 02:12.',
-    redactedStamp: 'CUSTODY TRANSFER · E. VANCE',
+      'Foster release co-signed by M. Keller under notary seal; patient placed in boarding care of E. Vance (retired watchmaker). Wristwatch retained in envelope #212 — stopped permanently at 02:12.',
+    redactedStamp: 'CUSTODY TRANSFER · KELLER / VANCE',
     unlockEpisodeIndex: 7,
   },
   {
@@ -478,7 +478,7 @@ export const TOWN_RECORD_CLIPPINGS: TownClippingDef[] = [
     source: 'REGIONAL GRID ARCHIVE · OCT 2019',
     headline: 'Legacy Acoustic Relay Decommissioned',
     officialCopy:
-      'Bunker 04 beneath the former Orbit Arcade lot has been certified radio-silent ahead of municipal rezoning. Zero unauthorized carrier activity detected below 88 MHz.',
+      'Relay Bunker 04 beneath the former Orbit Arcade lot has been certified radio-silent ahead of municipal rezoning. Zero unauthorized carrier activity detected below 88 MHz.',
     marginAuthor: 'Unknown (your handwriting?)',
     marginNote:
       'They measured at noon. Come back at 02:12 and tune down to 86.6.',
@@ -683,7 +683,7 @@ export const FALSE_TRAIL_HYPOTHESES: FalseTrailDef[] = [
     seductiveReason: 'Preserves ordinary linear time and matches family resemblance across Blackwood records.',
     debunkedByEvidenceId: 'ev_maren_photo',
     debunkedText:
-      'Overturned — Dual-plate comparison confirms the identical left-brow scar and silver locket crack thirty-three years apart.',
+      'Overturned — Dual-plate comparison confirms the identical collarbone scar and cracked brass locket thirty-three years apart.',
     rewardStat: { evidence: 2, trust: 2 },
   },
   {
@@ -758,7 +758,7 @@ export const CONTRADICTION_CONFRONTATIONS: Record<string, ConfrontationDef> = {
       },
       {
         id: 'opt_scar_locket',
-        label: 'Match the left-brow scar and identical hairline crack on her silver locket',
+        label: 'Match the collarbone scar and identical hairline crack on her brass locket',
         correct: true,
         reply: '"[long silence] ...I walked down Tunnel 04 in autumn 1986 looking for the source of the hum. I came out smelling coal smoke in 1953. I only stayed six days — long enough for that shutter to click."',
       },
@@ -796,7 +796,7 @@ export const CONTRADICTION_CONFRONTATIONS: Record<string, ConfrontationDef> = {
     personId: 'operator',
     speaker: 'The Operator',
     openingLine: '"[static] An echo doesn’t need an author. You already used the locker code. Does it matter who spoke it first?"',
-    prompt: 'Challenge the Operator’s circular logic:',
+    prompt: 'Challenge The Operator’s circular logic:',
     options: [
       {
         id: 'opt_voiceprint',
@@ -808,7 +808,7 @@ export const CONTRADICTION_CONFRONTATIONS: Record<string, ConfrontationDef> = {
         id: 'opt_equipment',
         label: 'Accuse them of splicing Emil’s 1920 wax cylinder',
         correct: false,
-        reply: '"Emil never knew the number of Locker 4. Listen to how I pause before the word Daniel."',
+        reply: '"Emil never knew the number of Locker #4. Listen to how I pause before the word Daniel."',
       },
     ],
     admissionNote: 'The Operator drops all vocoder distortion, acknowledging you as their earlier self.',
@@ -821,7 +821,7 @@ export const CONTRADICTION_CONFRONTATIONS: Record<string, ConfrontationDef> = {
  * 9. NEW GAME+ ("SECOND CYCLE") GHOST NOTES FROM PREVIOUS TIMELINE SELF
  * ========================================================================== */
 export const SECOND_CYCLE_GHOST_NOTES: Record<string, string> = {
-  s1e1: 'Leave a copy with Maren or key your name — the Operator repeats whichever phrase you start with.',
+  s1e1: 'Leave a copy with Maren or key your name — The Operator repeats whichever phrase you start with.',
   s1e2: 'Play "FOR AFTER 02:12" at 0.5× speed inside the cassette deck. I missed the hidden whisper last cycle.',
   s1e3: 'Leave a chalk mark of your own on the iron hasp — check the 1953 bulkhead later.',
   s1e4: 'Confirm your theories on the Case File board before the finale; "Zero-Beat" won’t open blind.',
@@ -867,8 +867,8 @@ export const PARADOX_STATIC_WHISPERS: Record<string, string> = {
   s1e5: 'Bleed-through Locker: Match the tunnel station digits left on the damp blackout board.',
   s2e1: 'Bleed-through Arcade: Trace unbroken copper from the left edge straight through pin 86.6 to the right outlet.',
   s2e2: 'Bleed-through Wall: Pin the four dates in strict +33-year progression from 1920 to 2019.',
-  s2e3: 'Bleed-through Door: Anchor the earliest coil, the excavation, and the signal night in rising order.',
-  s2e4: 'Bleed-through Plates: Drag the loupe across the seam — eyes, left brow, and silver locket clasp.',
+  s2e3: 'Bleed-through Door: Anchor the three active seams — excavation (1953), signal night (1986), and relay (2019) — in rising order.',
+  s2e4: 'Bleed-through Plates: Drag the loupe across the seam — eyes, collarbone scar, and cracked brass locket clasp.',
   s2e5: 'Bleed-through Null: Balance opposing amplitudes until the overlapping trace flattens cleanly.',
   s3e1: 'Bleed-through Mill: Emil’s ratio is written on every blueprint — three, six, nine.',
   s3e2: 'Bleed-through Tower: Lock pitch onto the steady middle carrier before the static rebounds.',

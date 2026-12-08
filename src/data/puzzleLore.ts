@@ -142,7 +142,7 @@ export const PUZZLE_INTERCEPTS: Record<PuzzleType, PuzzleInterceptLore> = {
     title: 'The Coupled Shed Mortise',
     note: 'Replaced the ordinary padlock with Halvorsen’s tri-mark cylinder. Drum I drags Drum III through an eccentric brass tooth so frost or curious teenagers cannot stumble onto the sequence.',
     archivistNote:
-      'CLEARANCE NOTE: The inner bolt only retracts in reverse recurrence (2019 → 1986 → 1953)—a reminder to whoever holds the key that every clue in Blackwood arrives backwards.',
+      'CLEARANCE NOTE: The inner bolt only retracts in reverse recurrence (2019 → 1986 → 1953)—a reminder to whoever holds the key that every clue in Blackwood arrives backward.',
   },
   fuse: {
     code: 'INT-04 · SUBSTATION BUS LOG',
@@ -227,7 +227,7 @@ export const PUZZLE_INTERCEPTS: Record<PuzzleType, PuzzleInterceptLore> = {
   },
   subject: {
     code: 'INT-13 · CLINIC DRAWER C',
-    author: 'Dr. Clara Lindqvist · County Infirmary',
+    author: 'Dr. Ingrid Lindqvist · County Infirmary',
     era: '1953',
     title: 'An Inventory I Could Not Sign',
     note: 'The boy had ordinary pine clay on his boots and a fever from ordinary snow. It was the tiny white filling in his lower molar and the foil-sealed alcohol swab that made me lock the cabinet.',

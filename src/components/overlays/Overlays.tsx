@@ -2,22 +2,27 @@ import { useEffect, useRef, useState, type RefObject } from 'react';
 import { EPISODES } from '../../data/episodes';
 import { EVIDENCE_NODES } from '../../data/world';
 import { DIFFICULTY_META } from '../../data/puzzleLore';
+import { PsychologicalSettingsBlock } from '../psychological/PsychologicalSettingsBlock';
 import type {
   AccessibilitySettings,
   EpisodeDef,
   GameState,
+  GraphicsPreset,
   LayoutMode,
   PuzzleDifficulty,
   PuzzleProgress,
   SaveSlot,
   TextSize,
+  TransitionIntensity,
 } from '../../types/game';
 import {
   computeCaseResolution,
   computeRoute,
   exportSaveCode,
+  getGraphicsPresetPatch,
   parseImportedSave,
 } from '../../state/gameReducer';
+import { RELEASE_VERSION } from '../../data/environmentConfig';
 import { soundEngine } from '../../audio/soundEngine';
 import {
   X,
@@ -215,15 +220,157 @@ export function LandingSettingsModal({
           />
           <SettingToggle
             label="Audio Captions"
-            desc="Show important non-speech sound cues as text"
+            desc="Show important non-speech sound cues & environmental subtitles"
             on={settings.audioCaptions}
             onToggle={() => onChange({ audioCaptions: !settings.audioCaptions })}
           />
+          <GraphicsCinematicBlock settings={settings} onUpdate={onChange} />
         </div>
 
-        <p className="shrink-0 border-t border-[#1f2733] bg-[#090d14] px-4 py-3 text-[11px] text-[#667282] sm:px-6">
-          Preferences save locally and can be adjusted anytime from Pause. No gameplay information depends on sound alone.
+        <p className="shrink-0 flex flex-wrap items-center justify-between gap-2 border-t border-[#1f2733] bg-[#090d14] px-4 py-3 text-[11px] text-[#667282] sm:px-6">
+          <span>Preferences save locally and can be adjusted anytime from Pause.</span>
+          <span className="font-mono text-[10px] tracking-widest text-[#939fae]">SIGNAL 1986 · {RELEASE_VERSION}</span>
         </p>
+      </div>
+    </div>
+  );
+}
+
+function GraphicsCinematicBlock({
+  settings,
+  onUpdate,
+  onOpenDebugInspector,
+}: {
+  settings: AccessibilitySettings;
+  onUpdate: (patch: Partial<AccessibilitySettings>) => void;
+  onOpenDebugInspector?: () => void;
+}) {
+  const presets: { id: GraphicsPreset; label: string; hint: string }[] = [
+    { id: 'performance', label: 'Performance', hint: 'Minimal motion & fast cuts' },
+    { id: 'balanced', label: 'Balanced', hint: 'Recommended atmosphere' },
+    { id: 'cinematic', label: 'Cinematic', hint: 'Full mist, rain & camera' },
+  ];
+
+  return (
+    <div className="mt-2 space-y-2 border border-[#1f2937] bg-[#080c12] p-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <strong className="block font-mono text-[11px] tracking-[0.18em] text-[#eab867]">
+            GRAPHICS &amp; CINEMATIC WORLD
+          </strong>
+          <small className="text-xs text-[#939fae]">
+            Low-poly 3D scenes stay active across all modes
+          </small>
+        </div>
+        <span className="font-mono text-[10px] tracking-widest text-[#70c7c4]">
+          {(settings.graphicsPreset ?? 'balanced').toUpperCase()}
+        </span>
+      </div>
+
+      <div className="grid grid-cols-3 gap-1.5 pt-1">
+        {presets.map((p) => {
+          const active = (settings.graphicsPreset ?? 'balanced') === p.id;
+          return (
+            <button
+              key={p.id}
+              type="button"
+              aria-pressed={active}
+              onClick={() => onUpdate(getGraphicsPresetPatch(p.id))}
+              className={`border px-2 py-2 text-left transition-colors ${
+                active
+                  ? 'border-[#d99b43] bg-[#d99b43]/16 text-[#f7dfad]'
+                  : 'border-[#253040] bg-[#0b1017] text-[#b4c0cf] hover:border-[#5ba4a4]'
+              }`}
+            >
+              <span className="block font-mono text-[11px] font-semibold">{p.label}</span>
+              <span className="mt-0.5 block text-[10px] leading-tight text-[#939fae]">{p.hint}</span>
+            </button>
+          );
+        })}
+      </div>
+
+      <div className="pt-1">
+        <SettingToggle
+          label="Cinematic Camera"
+          desc="Slow establishing drift, depth parallax & evidence push-in (locked during puzzles & dialogue)"
+          on={settings.cinematicCamera ?? true}
+          onToggle={() => onUpdate({ cinematicCamera: !(settings.cinematicCamera ?? true) })}
+        />
+        <SettingToggle
+          label="Camera Shake"
+          desc="Subtle micro-shake during distant thunder & major discoveries"
+          on={settings.cameraShake ?? true}
+          onToggle={() => onUpdate({ cameraShake: !(settings.cameraShake ?? true) })}
+        />
+        <SettingToggle
+          label="Environmental Particles"
+          desc="Location-specific rain, window condensation, mist, drips, steam & dust motes"
+          on={settings.environmentalParticles ?? true}
+          onToggle={() => onUpdate({ environmentalParticles: !(settings.environmentalParticles ?? true) })}
+        />
+        <SettingToggle
+          label="Lightning Effects"
+          desc="Occasional restrained sky illumination during storms (non-strobing)"
+          on={settings.lightningEffects ?? true}
+          onToggle={() => onUpdate({ lightningEffects: !(settings.lightningEffects ?? true) })}
+        />
+        <SettingToggle
+          label="Film Grain"
+          desc="Subtle 1986 analog 35mm texture overlay"
+          on={settings.filmGrain ?? true}
+          onToggle={() => onUpdate({ filmGrain: !(settings.filmGrain ?? true) })}
+        />
+        <SettingToggle
+          label="CRT Scanlines"
+          desc="Faint horizontal phosphor line overlay"
+          on={settings.crtScanlines ?? true}
+          onToggle={() => onUpdate({ crtScanlines: !(settings.crtScanlines ?? true) })}
+        />
+        <SettingToggle
+          label="Cinematic Letterboxing"
+          desc="Restrained frame bars during major temporal shifts, dialogue & revelations"
+          on={settings.letterboxing ?? true}
+          onToggle={() => onUpdate({ letterboxing: !(settings.letterboxing ?? true) })}
+        />
+        <SettingToggle
+          label="Typewriter Dialogue"
+          desc="Character-by-character conversation pacing (click quote anytime to reveal immediately)"
+          on={settings.typewriterDialogue ?? true}
+          onToggle={() => onUpdate({ typewriterDialogue: !(settings.typewriterDialogue ?? true) })}
+        />
+        <SettingToggle
+          label="Detailed Relationship Metrics"
+          desc="Optional numeric gauges alongside narrative descriptors (never reveals hidden motives)"
+          on={settings.showDetailedRelationshipStats ?? false}
+          onToggle={() =>
+            onUpdate({
+              showDetailedRelationshipStats: !(settings.showDetailedRelationshipStats ?? false),
+            })
+          }
+        />
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-2.5 sm:flex-nowrap sm:gap-4">
+          <div className="min-w-0 flex-1">
+            <strong className="block text-sm font-medium text-[#f0f4f8]">Transition Intensity</strong>
+            <small className="block text-xs text-[#939fae]">
+              Controls speed of room, building, CRT &amp; temporal transitions (all major cuts skippable)
+            </small>
+          </div>
+          <select
+            value={settings.transitionIntensity ?? 'normal'}
+            onChange={(e) => onUpdate({ transitionIntensity: e.target.value as TransitionIntensity })}
+            aria-label="Transition intensity"
+            className="w-full max-w-full shrink-0 border border-[#2c3849] bg-[#070a0f] px-3 py-2 text-sm text-[#f0f4f8] sm:w-auto sm:py-1.5 sm:text-xs"
+          >
+            <option value="fast">Fast</option>
+            <option value="normal">Normal</option>
+            <option value="cinematic">Cinematic</option>
+          </select>
+        </div>
+        <PsychologicalSettingsBlock
+          settings={settings}
+          onUpdate={onUpdate}
+          onOpenDebugInspector={onOpenDebugInspector}
+        />
       </div>
     </div>
   );
@@ -369,6 +516,40 @@ export function ReturnRecapModal({
               <p className="text-xs leading-relaxed text-[#cbd5e1]">{activeSummary}</p>
             </article>
           </div>
+          {(() => {
+            const latestRel = state.relationshipLog?.[0];
+            const activePromises = (state.promises ?? []).filter((p) => p.status === 'active');
+            const contraCount = (state.discoveredContradictions ?? []).length;
+            if (!latestRel && activePromises.length === 0 && contraCount === 0) return null;
+            return (
+              <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border border-[#1f2937] bg-[#080c12] px-3.5 py-2.5 text-xs">
+                <div className="min-w-0 flex-1">
+                  <span className="font-mono text-[10px] tracking-wider text-[#5ba4a4]">
+                    RECENT RELATIONSHIP SHIFT ·{' '}
+                  </span>
+                  <span className="text-[#cbd5e1]">
+                    {latestRel
+                      ? `${latestRel.episodeCode}: ${latestRel.text}`
+                      : activePromises[0]
+                      ? `Open promise (${activePromises[0].madeInEpisode}): ${activePromises[0].summary}`
+                      : `${contraCount} witness discrepancy recorded.`}
+                  </span>
+                </div>
+                <div className="flex shrink-0 flex-wrap gap-2 font-mono text-[10px] text-[#939fae]">
+                  {activePromises.length > 0 && (
+                    <span className="border border-[#d99b43]/40 bg-[#16120b] px-2 py-0.5 text-[#f7cf80]">
+                      {activePromises.length} OPEN PROMISE{activePromises.length === 1 ? '' : 'S'}
+                    </span>
+                  )}
+                  {contraCount > 0 && (
+                    <span className="border border-[#5ba4a4]/40 bg-[#091619] px-2 py-0.5 text-[#9ee0d8]">
+                      {contraCount} CONTRADICTION{contraCount === 1 ? '' : 'S'}
+                    </span>
+                  )}
+                </div>
+              </div>
+            );
+          })()}
         </div>
 
         <div className="shrink-0 space-y-2 border-t border-[#1f2733] bg-[#090d14] px-4 py-3 sm:px-7 sm:py-4">
@@ -416,6 +597,7 @@ export function PauseOverlay({
   onOpenChapterSelect,
   onReturnTitle,
   onResetTimeline,
+  onOpenDebugInspector,
 }: {
   state: GameState;
   settings: AccessibilitySettings;
@@ -434,6 +616,7 @@ export function PauseOverlay({
   onOpenChapterSelect: () => void;
   onReturnTitle: () => void;
   onResetTimeline: () => void;
+  onOpenDebugInspector?: () => void;
 }) {
   const dialogRef = useRef<HTMLElement | null>(null);
   useFocusTrap(dialogRef);
@@ -857,6 +1040,19 @@ export function PauseOverlay({
               </select>
             </div>
 
+            <GraphicsCinematicBlock
+              settings={settings}
+              onUpdate={onUpdateSettings}
+              onOpenDebugInspector={
+                onOpenDebugInspector
+                  ? () => {
+                      onClose();
+                      onOpenDebugInspector();
+                    }
+                  : undefined
+              }
+            />
+
             <div className="space-y-3 pt-2">
               <div className="space-y-1">
                 <div className="flex items-center justify-between font-mono text-[10px] text-[#7b8a9b]">
@@ -871,27 +1067,31 @@ export function PauseOverlay({
                 [
                   { k: 'masterVolume', label: 'Master' },
                   { k: 'ambienceVolume', label: 'Ambience' },
+                  { k: 'cinematicVolume', label: 'Cinematic & Cuts' },
                   { k: 'signalVolume', label: 'Signals & Tape' },
                   { k: 'sfxVolume', label: 'UI & Puzzles' },
                 ] as const
-              ).map((m) => (
-                <div key={m.k} className="flex items-center justify-between gap-2.5 sm:gap-4">
-                  <span className="flex w-28 shrink-0 items-center gap-1.5 truncate text-xs text-[#cbd5e1] sm:w-40 sm:gap-2">
-                    {settings.audioEnabled ? <Volume2 className="h-3.5 w-3.5 shrink-0 text-[#d99b43]" /> : <VolumeX className="h-3.5 w-3.5 shrink-0 text-[#667282]" />}
-                    <span className="truncate">{m.label}</span>
-                  </span>
-                  <input
-                    type="range"
-                    min={0}
-                    max={100}
-                    value={settings[m.k]}
-                    onChange={(e) => onUpdateSettings({ [m.k]: Number(e.target.value) })}
-                    className="signal-slider min-w-0 flex-1"
-                    aria-label={`${m.label} volume`}
-                  />
-                  <span className="w-9 shrink-0 text-right font-mono text-xs tabular-nums text-[#939fae]">{settings[m.k]}%</span>
-                </div>
-              ))}
+              ).map((m) => {
+                const val = settings[m.k] ?? 65;
+                return (
+                  <div key={m.k} className="flex items-center justify-between gap-2.5 sm:gap-4">
+                    <span className="flex w-28 shrink-0 items-center gap-1.5 truncate text-xs text-[#cbd5e1] sm:w-40 sm:gap-2">
+                      {settings.audioEnabled ? <Volume2 className="h-3.5 w-3.5 shrink-0 text-[#d99b43]" /> : <VolumeX className="h-3.5 w-3.5 shrink-0 text-[#667282]" />}
+                      <span className="truncate">{m.label}</span>
+                    </span>
+                    <input
+                      type="range"
+                      min={0}
+                      max={100}
+                      value={val}
+                      onChange={(e) => onUpdateSettings({ [m.k]: Number(e.target.value) })}
+                      className="signal-slider min-w-0 flex-1"
+                      aria-label={`${m.label} volume`}
+                    />
+                    <span className="w-9 shrink-0 text-right font-mono text-xs tabular-nums text-[#939fae]">{val}%</span>
+                  </div>
+                );
+              })}
             </div>
 
             <details className="mt-4 border border-[#3d2522] bg-[#140b0a] p-3.5">

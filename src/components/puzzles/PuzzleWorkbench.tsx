@@ -2240,7 +2240,7 @@ export function PuzzleWorkbench({
                   {stage === 1
                     ? isArchivist
                       ? 'Engage the 3 active tunnel seam years forward. Avoid half-cycle ghost harmonics (1936, 2002) and sealed 1920.'
-                      : 'Stabilise the 3 active tunnel years ascending (leave sealed 1920 unselected).'
+                      : 'Stabilize the 3 active tunnel years ascending (leave sealed 1920 unselected).'
                     : isArchivist
                     ? 'STAGE 02 · Reverse carrier sweep: descend through ALL 4 true seams from broadcast origin back to Emil’s coil.'
                     : 'STAGE 02 · Reverse echo lock: select the 3 active tunnel years in carrier transmission order (newest → oldest).'}
@@ -2296,7 +2296,7 @@ export function PuzzleWorkbench({
                       } else {
                         fail(
                           doorSeq.join('→') || 'none',
-                          'Stabilise the three active tunnel years: 1953 → 1986 → 2019.',
+                          'Stabilize the three active tunnel years: 1953 → 1986 → 2019.',
                           stage === 1
                             ? 'Tunnel 04 links three active 33-year seams starting in 1953. Ignore half-cycle traps.'
                             : 'Trace the 86.6 FM radio signal backward from 2019 in exact −33-year steps.'
@@ -2305,7 +2305,7 @@ export function PuzzleWorkbench({
                     }}
                     className="flex-1 border border-[#d99b43] bg-[#d99b43]/15 py-2.5 text-sm font-semibold text-[#f7dfad] hover:bg-[#d99b43] hover:text-[#07090d]"
                   >
-                    {stage < totalStages ? 'Lock Forward Phase (Stage 1/2)' : 'Stabilise Door'}
+                    {stage < totalStages ? 'Lock Forward Phase (Stage 1/2)' : 'Stabilize Door'}
                   </button>
                 </div>
               </>
@@ -2503,7 +2503,7 @@ export function PuzzleWorkbench({
                   } else {
                     fail(
                       photoPick || 'none',
-                      'Match facial scar and brass locket across both plates.',
+                      'Match collarbone scar and brass locket across both plates.',
                       'Inspect the neck and collar across Plate A (1953) and Plate B (1986) using the loupe.'
                     );
                   }
@@ -3466,7 +3466,7 @@ export function PuzzleWorkbench({
                 >
                   {stage < totalStages
                     ? `Lock Axis (Stage 1/${totalStages})`
-                    : 'Synchronise Years'}
+                    : 'Synchronize Years'}
                 </button>
               </div>
             </>
@@ -3538,7 +3538,7 @@ export function PuzzleWorkbench({
                 }}
                 className="w-full border border-[#d99b43] bg-[#d99b43]/15 py-2.5 text-sm font-semibold text-[#f7dfad] hover:bg-[#d99b43] hover:text-[#07090d]"
               >
-                {stage < totalStages ? 'Confirm Constants (Stage 2/3)' : 'Synchronise Years'}
+                {stage < totalStages ? 'Confirm Constants (Stage 2/3)' : 'Synchronize Years'}
               </button>
             </div>
           )}

@@ -1,5 +1,6 @@
 import { useId, useState } from 'react';
-import type { YearKey } from '../../types/game';
+import type { CharacterEmotionalState, YearKey } from '../../types/game';
+import { EMOTION_META } from '../../data/characterIntelligence';
 
 const PORTRAIT_ASSETS: Record<string, { src: string; alt: string }> = {
   daniel: {
@@ -32,6 +33,7 @@ interface PortraitProps {
   personId: string;
   size?: 'sm' | 'md' | 'lg';
   affinity?: number;
+  emotion?: CharacterEmotionalState;
   year?: YearKey;
   className?: string;
 }
@@ -50,19 +52,22 @@ export function CharacterPortrait({
   personId,
   size = 'md',
   affinity,
+  emotion,
   year,
   className = '',
 }: PortraitProps) {
   const uid = useId().replace(/:/g, '');
   const [imgFailed, setImgFailed] = useState(false);
-  const rim =
-    affinity === undefined
-      ? '#f2be63'
-      : affinity >= 65
-      ? '#8be0a9'
-      : affinity < 40
-      ? '#ee7d6d'
-      : '#f7cc7d';
+  const emotionMeta = emotion ? EMOTION_META[emotion] : undefined;
+  const rim = emotionMeta
+    ? emotionMeta.rimHex
+    : affinity === undefined
+    ? '#f2be63'
+    : affinity >= 65
+    ? '#8be0a9'
+    : affinity < 40
+    ? '#ee7d6d'
+    : '#f7cc7d';
 
   const photo = PORTRAIT_ASSETS[personId];
 
@@ -119,6 +124,13 @@ export function CharacterPortrait({
           className="pointer-events-none absolute inset-x-0 top-0 h-[1.5px]"
           style={{ backgroundColor: rim, opacity: 0.85 }}
         />
+        {emotionMeta && (
+          <span
+            title={`Mood: ${emotionMeta.label}`}
+            className="pointer-events-none absolute bottom-1 left-1 h-2 w-2 rounded-full border border-[#070a10]"
+            style={{ backgroundColor: emotionMeta.rimHex, boxShadow: `0 0 6px ${emotionMeta.rimHex}` }}
+          />
+        )}
         {year && size === 'lg' && (
           <span className="absolute right-1 bottom-0.5 border border-[#e8ac4e]/40 bg-[#090d14]/92 px-1 font-mono text-[10px] text-[#ffe2a6]">
             {year}

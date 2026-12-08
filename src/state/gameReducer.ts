@@ -9,10 +9,25 @@ import type {
   AccessibilitySettings,
   GameCheckpoint,
   GameState,
+  GraphicsPreset,
   RouteId,
   SaveSlot,
+  TransitionIntensity,
 } from '../types/game';
 import { mirrorSlotsToVault, mirrorStateToVault } from './durableStorage';
+import {
+  createInitialCharacterStates,
+  normalizeCharacterStates,
+} from '../logic/characterEngine';
+import {
+  createInitialSignalOsState,
+  normalizeSignalOsState,
+} from '../logic/signalOsEngine';
+import {
+  createInitialPsychologicalState,
+  normalizePsychologicalState,
+} from '../logic/atmosphereDirector';
+import { DEFAULT_PSYCH_EFFECTS } from '../data/psychologicalData';
 
 export const STORAGE_KEY_STATE = 'signal1986_state_v1';
 export const STORAGE_KEY_SETTINGS = 'signal1986_settings_v1';
@@ -32,10 +47,69 @@ export const DEFAULT_SETTINGS: AccessibilitySettings = {
   dyslexiaFont: false,
   voiceBroadcasts: false,
   masterVolume: 80,
-  ambienceVolume: 35,
+  ambienceVolume: 38,
+  cinematicVolume: 65,
   signalVolume: 70,
   sfxVolume: 55,
+  graphicsPreset: 'balanced',
+  cinematicCamera: true,
+  cameraShake: true,
+  filmGrain: true,
+  crtScanlines: true,
+  lightningEffects: true,
+  environmentalParticles: true,
+  transitionIntensity: 'normal',
+  letterboxing: true,
+  showDetailedRelationshipStats: false,
+  typewriterDialogue: true,
+  psychIntensity: 'atmospheric',
+  psychEffects: { ...DEFAULT_PSYCH_EFFECTS },
 };
+
+export function getGraphicsPresetPatch(
+  preset: GraphicsPreset
+): Partial<AccessibilitySettings> {
+  if (preset === 'performance') {
+    return {
+      graphicsPreset: 'performance',
+      cinematicCamera: false,
+      cameraShake: false,
+      filmGrain: false,
+      crtScanlines: false,
+      lightningEffects: false,
+      environmentalParticles: false,
+      transitionIntensity: 'fast',
+      letterboxing: false,
+      glitchEffects: false,
+    };
+  }
+  if (preset === 'cinematic') {
+    return {
+      graphicsPreset: 'cinematic',
+      cinematicCamera: true,
+      cameraShake: true,
+      filmGrain: true,
+      crtScanlines: true,
+      lightningEffects: true,
+      environmentalParticles: true,
+      transitionIntensity: 'cinematic',
+      letterboxing: true,
+      glitchEffects: true,
+    };
+  }
+  return {
+    graphicsPreset: 'balanced',
+    cinematicCamera: true,
+    cameraShake: true,
+    filmGrain: true,
+    crtScanlines: true,
+    lightningEffects: true,
+    environmentalParticles: true,
+    transitionIntensity: 'normal',
+    letterboxing: true,
+    glitchEffects: true,
+  };
+}
 
 export function createInitialGameState(playerName = ''): GameState {
   const relations: Record<string, number> = {};
@@ -89,6 +163,15 @@ export function createInitialGameState(playerName = ''): GameState {
     unlockedLocations: ['river_road', 'daniels_house', 'orbit_arcade'],
     unlockedPeople: ['daniel', 'voss', 'maren'],
     relations,
+    saveSchemaVersion: 2,
+    cycleCount: 1,
+    characterStates: createInitialCharacterStates(),
+    promises: [],
+    discoveredContradictions: [],
+    missedOptionalConvos: [],
+    relationshipLog: [],
+    signalOs: createInitialSignalOsState(),
+    psychological: createInitialPsychologicalState(),
     discoveries: [],
     consequences: [],
     playedCassettes: [],
@@ -134,11 +217,15 @@ export function createInitialGameState(playerName = ''): GameState {
         fisher: 0,
         defender: 0,
         nullascii: 0,
+        drive: 0,
       },
       lastGame: null,
       gamesPlayed: 0,
       badges: [],
       mazeMaxStage: 1,
+      cabinet09Unlocked: false,
+      cabinet09Symbols: [],
+      cabinet09FlickerCaptured: false,
     },
   };
 }
@@ -255,11 +342,35 @@ export function normalizeGameState(candidate: Partial<GameState>, forceStarted =
     },
     routeScores: { ...base.routeScores, ...(candidate.routeScores ?? {}) },
     relations: { ...base.relations, ...(candidate.relations ?? {}) },
+    saveSchemaVersion: 2,
+    cycleCount:
+      typeof candidate.cycleCount === 'number' && Number.isFinite(candidate.cycleCount)
+        ? Math.max(1, Math.floor(candidate.cycleCount))
+        : 1,
+    characterStates: normalizeCharacterStates(candidate.characterStates, {
+      ...base.relations,
+      ...(candidate.relations ?? {}),
+    }),
+    promises: Array.isArray(candidate.promises) ? candidate.promises : [],
+    discoveredContradictions: Array.isArray(candidate.discoveredContradictions)
+      ? candidate.discoveredContradictions
+      : [],
+    missedOptionalConvos: Array.isArray(candidate.missedOptionalConvos)
+      ? candidate.missedOptionalConvos
+      : [],
+    relationshipLog: Array.isArray(candidate.relationshipLog) ? candidate.relationshipLog : [],
+    signalOs: normalizeSignalOsState(candidate.signalOs),
+    psychological: normalizePsychologicalState(candidate.psychological),
     arcade: {
       ...base.arcade,
       ...(candidate.arcade ?? {}),
       badges: Array.isArray(candidate.arcade?.badges) ? candidate.arcade.badges : base.arcade.badges,
       scores: { ...base.arcade.scores, ...(candidate.arcade?.scores ?? {}) },
+      cabinet09Unlocked: Boolean(candidate.arcade?.cabinet09Unlocked),
+      cabinet09Symbols: Array.isArray(candidate.arcade?.cabinet09Symbols)
+        ? candidate.arcade.cabinet09Symbols
+        : [],
+      cabinet09FlickerCaptured: Boolean(candidate.arcade?.cabinet09FlickerCaptured),
     },
   };
 }
@@ -287,7 +398,14 @@ export function persistState(state: GameState) {
 export function loadSettings(): AccessibilitySettings {
   try {
     const raw = localStorage.getItem(STORAGE_KEY_SETTINGS);
-    if (!raw) return DEFAULT_SETTINGS;
+    if (!raw) {
+      const prefersReduced =
+        typeof window !== 'undefined' &&
+        Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
+      return prefersReduced
+        ? { ...DEFAULT_SETTINGS, reducedMotion: true, cinematicCamera: false, cameraShake: false }
+        : DEFAULT_SETTINGS;
+    }
     const parsed = JSON.parse(raw) as Partial<AccessibilitySettings>;
     const validDiff =
       parsed.puzzleDifficulty === 'story' ||
@@ -295,7 +413,32 @@ export function loadSettings(): AccessibilitySettings {
       parsed.puzzleDifficulty === 'archivist'
         ? parsed.puzzleDifficulty
         : 'standard';
-    return { ...DEFAULT_SETTINGS, ...parsed, puzzleDifficulty: validDiff };
+    const validPreset: GraphicsPreset =
+      parsed.graphicsPreset === 'performance' ||
+      parsed.graphicsPreset === 'balanced' ||
+      parsed.graphicsPreset === 'cinematic'
+        ? parsed.graphicsPreset
+        : 'balanced';
+    const validTrans: TransitionIntensity =
+      parsed.transitionIntensity === 'fast' ||
+      parsed.transitionIntensity === 'normal' ||
+      parsed.transitionIntensity === 'cinematic'
+        ? parsed.transitionIntensity
+        : 'normal';
+    const validCinVol =
+      typeof parsed.cinematicVolume === 'number' && Number.isFinite(parsed.cinematicVolume)
+        ? Math.max(0, Math.min(100, Math.round(parsed.cinematicVolume)))
+        : DEFAULT_SETTINGS.cinematicVolume;
+    return {
+      ...DEFAULT_SETTINGS,
+      ...parsed,
+      puzzleDifficulty: validDiff,
+      graphicsPreset: validPreset,
+      transitionIntensity: validTrans,
+      cinematicVolume: validCinVol,
+      showDetailedRelationshipStats: Boolean(parsed.showDetailedRelationshipStats ?? false),
+      typewriterDialogue: parsed.typewriterDialogue === undefined ? true : Boolean(parsed.typewriterDialogue),
+    };
   } catch {
     return DEFAULT_SETTINGS;
   }
@@ -341,6 +484,12 @@ export function applySettingsToDocument(settings: AccessibilitySettings) {
   root.setAttribute('data-glitch', String(settings.glitchEffects));
   root.setAttribute('data-puzzle-contrast', String(settings.puzzleContrast));
   root.setAttribute('data-dyslexia-font', String(settings.dyslexiaFont));
+  root.setAttribute('data-graphics-preset', settings.graphicsPreset ?? 'balanced');
+  root.setAttribute('data-film-grain', String(settings.filmGrain ?? true));
+  root.setAttribute('data-crt-scanlines', String(settings.crtScanlines ?? true));
+  root.setAttribute('data-camera-shake', String(settings.cameraShake ?? true));
+  root.setAttribute('data-cinematic-camera', String(settings.cinematicCamera ?? true));
+  root.setAttribute('data-letterbox', String(settings.letterboxing ?? true));
 }
 
 export function formatScore(n: number): string {
@@ -356,7 +505,7 @@ export function formatTimeMMSS(sec: number): string {
 export function exportSaveCode(state: GameState): string {
   const payload = {
     app: 'signal1986',
-    version: 1,
+    version: 2,
     exportedAt: new Date().toISOString(),
     state,
   };

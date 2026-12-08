@@ -139,14 +139,14 @@ export const EXTRA_DIALOGUE_OPTIONS: Record<string, DialogueOption[]> = {
       isPresentEvidence: true,
       requiresEvidenceId: 'ev_maren_photo',
       reply:
-        'The darkroom lamp hums between you. “The scar above the left brow,” Maren whispers. “You really brought the loupe. Yes. I stood in both photographs—thirty-three years apart, wearing the same winter wool.”',
+        'The darkroom lamp hums between you. “The scar along the collarbone,” Maren whispers. “You really brought the loupe. Yes. I stood in both photographs—thirty-three years apart, wearing the same winter wool.”',
       statDelta: { evidence: 6, trust: 5, paradox: 3 },
       relationDelta: { personId: 'maren', delta: 12 },
-      consequence: 'Confronted Maren with the matching brow scar across 1953 and 1986.',
+      consequence: 'Confronted Maren with the matching collarbone scar across 1953 and 1986.',
     },
     {
       id: 'x_s2e4_badge_maren',
-      label: 'Present the unaged Substation Tunnel #04 pass',
+      label: 'Present the unaged Substation Tunnel 04 pass',
       tag: 'PRESENT ITEM',
       isPresentEvidence: true,
       requiresItemId: 'item_tunnel_badge',
@@ -232,7 +232,7 @@ export const EXTRA_DIALOGUE_OPTIONS: Record<string, DialogueOption[]> = {
   's1e5:0': [
     {
       id: 'x_s1e5_badge_maren',
-      label: 'Show Maren the Substation Tunnel #04 pass from the relay box',
+      label: 'Show Maren the Substation Tunnel 04 pass from the relay box',
       tag: 'PRESENT ITEM',
       isPresentEvidence: true,
       requiresItemId: 'item_tunnel_badge',
@@ -420,7 +420,7 @@ export const ITEM_HOTSPOT_INTERACTIONS: ItemHotspotReaction[] = [
     itemId: 'item_photo_pair',
     actionLabel: 'Compare Locket in Emil’s Ledger',
     title: 'Heirloom Cross-Era Match',
-    text: 'The sketch pressed inside Emil’s 1920 ledger matches the exact cracked silver locket visible on Maren’s collar in the 1953 excavation portrait.',
+    text: 'The sketch pressed inside Emil’s 1920 ledger matches the exact cracked brass locket visible on Maren’s collar in the 1953 excavation portrait.',
     statDelta: { evidence: 5, paradox: 2 },
   },
   {
@@ -698,7 +698,7 @@ export function computeCharacterEpilogues(
             'Keeps the unredacted copy of Folder #33 beside his desk lamp. For the first time in thirty years, the Blackwood Police ledger tells the truth about River Road.';
         } else if (endingId === 'end_unwitnessed') {
           statusTag = 'SEALED RECORD';
-          outcome = 'Files your completed binder inside evidence locker 14—signing the seal himself with a hand that faintly trembles.';
+          outcome = 'Files your completed binder inside Evidence Locker 14—signing the seal himself with a hand that faintly trembles.';
         } else {
           statusTag = 'ON PATROL';
           outcome = 'Still pulls his cruiser onto the shoulder of River Road at 02:12, scanning 86.6 FM to make sure the band stays clear.';
@@ -774,18 +774,18 @@ export const ARCADE_MYSTERY_SECRETS: ArcadeMysterySecret[] = [
   {
     id: 'sec_arcade_maze',
     gameId: 'maze',
-    gameLabel: 'SIGNAL MAZE',
+    gameLabel: 'BLACKWOOD MAZE',
     threshold: 250,
     title: 'ROM Sector 04 · 1920 Sub-Carrier',
     terminalCmd: 'cipher 1920',
     terminalReply:
-      '[SECRET INTERCEPT // CABINET ROM-04]\nEMIL VANCE NOTE: "Copper remembers direction. If you walk the culvert backwards after 02:12, the hum drops an octave from 89.9 to 86.6."',
+      '[SECRET INTERCEPT // CABINET ROM-04]\nEMIL VANCE NOTE: "Copper remembers direction. If you walk the culvert backward after 02:12, the hum drops an octave from 89.9 to 86.6."',
     loreExcerpt: 'Unlocks hidden SignalOS command: cipher 1920',
   },
   {
     id: 'sec_arcade_any',
     gameId: 'snake',
-    gameLabel: 'WIRE SNAKE / ANY CABINET ≥ 150',
+    gameLabel: 'TEMPORAL SNAKE / ANY CABINET ≥ 150',
     threshold: 150,
     title: 'Ghost Reel · TAPE Z (02:12 Cabinet Bleed)',
     terminalCmd: 'ghost tape',
@@ -813,7 +813,7 @@ export const SECRET_ARCADE_CASSETTE: CassetteTape = {
   durationSec: 26,
   transcript: [
     '[00:00] Low coin-door buzz. A distant 8-bit attract melody slows down by half.',
-    '[00:06] ARTHUR HALVORSEN: “Testing the repeater chassis behind machine four. Hannah thinks it’s a voltage stabilizer.”',
+    '[00:06] ARTHUR HALVORSEN: “Testing the repeater chassis behind Cabinet 06. Hannah thinks it’s a voltage stabilizer.”',
     '[00:13] MAREN KELLER: “And if Daniel drops a brass token in the slot during the ’86 peak?”',
     '[00:19] HALVORSEN: “Then whoever comes looking for him will hear our numbers inside the static. 3… 6… 9… 86.6.”',
     '[00:24] [TAPE CUTS TO CLEAN 86.60 MHz SINE TONE]',

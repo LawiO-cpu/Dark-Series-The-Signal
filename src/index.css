@@ -281,8 +281,115 @@ html[data-reduced-motion="true"] *::after {
 }
 
 html[data-high-visibility="true"] .grain-overlay,
-html[data-high-visibility="true"] .scanline-overlay {
+html[data-high-visibility="true"] .scanline-overlay,
+html[data-film-grain="false"] .grain-overlay,
+html[data-crt-scanlines="false"] .scanline-overlay {
   display: none;
+}
+
+html[data-graphics-preset="cinematic"] .grain-overlay {
+  opacity: 0.048;
+}
+
+/* Cinematic Camera & Transition Engine animations */
+@keyframes cinEstablishDrift {
+  0% { transform: scale(1.035) translate3d(0px, 0px, 0); }
+  33% { transform: scale(1.062) translate3d(-6px, -3px, 0); }
+  66% { transform: scale(1.052) translate3d(5px, -2px, 0); }
+  100% { transform: scale(1.035) translate3d(0px, 0px, 0); }
+}
+
+@keyframes cinMicroShake {
+  0%, 100% { transform: translate3d(0, 0, 0); }
+  20% { transform: translate3d(-2.5px, 1.5px, 0); }
+  40% { transform: translate3d(2px, -1.5px, 0); }
+  60% { transform: translate3d(-1.5px, -1px, 0); }
+  80% { transform: translate3d(1px, 1px, 0); }
+}
+
+@keyframes cinQuickFade {
+  0% { opacity: 0; }
+  35% { opacity: 1; }
+  100% { opacity: 0; }
+}
+
+@keyframes cinExposureFade {
+  0% { opacity: 0; filter: brightness(0.7); }
+  40% { opacity: 1; filter: brightness(1.08); }
+  100% { opacity: 0; filter: brightness(1); }
+}
+
+@keyframes cinRoomWipe {
+  0% { opacity: 0; transform: translateX(8%); }
+  38% { opacity: 0.92; transform: translateX(0%); }
+  100% { opacity: 0; transform: translateX(-8%); }
+}
+
+@keyframes cinMistSweep {
+  0% { opacity: 0; transform: translateX(-28%); }
+  45% { opacity: 0.95; transform: translateX(0%); }
+  100% { opacity: 0; transform: translateX(28%); }
+}
+
+@keyframes cinCrtBeam {
+  0% { transform: scaleX(0.08) scaleY(36); opacity: 0.25; }
+  42% { transform: scaleX(1.02) scaleY(1.4); opacity: 1; }
+  75% { transform: scaleX(1) scaleY(0.8); opacity: 0.85; }
+  100% { transform: scaleX(0.05) scaleY(0.2); opacity: 0; }
+}
+
+@keyframes cinSlateIn {
+  0% { opacity: 0; transform: translateY(6px); }
+  14% { opacity: 1; transform: translateY(0); }
+  84% { opacity: 1; transform: translateY(0); }
+  100% { opacity: 0; transform: translateY(-4px); }
+}
+
+.cin-establish-active {
+  animation: cinEstablishDrift 26s ease-in-out infinite;
+  will-change: transform;
+}
+
+.cin-micro-shake {
+  animation: cinMicroShake 360ms ease-out;
+}
+
+html[data-camera-shake="false"] .cin-micro-shake,
+html[data-cinematic-camera="false"] .cin-establish-active {
+  animation: none !important;
+}
+
+.cin-quick-fade {
+  animation: cinQuickFade 340ms ease-in-out forwards;
+}
+
+.cin-exposure-fade {
+  animation: cinExposureFade 420ms ease-in-out forwards;
+}
+
+.cin-room-wipe {
+  animation: cinRoomWipe 280ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.cin-mist-sweep {
+  animation: cinMistSweep 460ms ease-in-out forwards;
+}
+
+.cin-crt-beam {
+  animation: cinCrtBeam 380ms cubic-bezier(0.2, 0.8, 0.2, 1) forwards;
+}
+
+.cin-slate-in {
+  animation: cinSlateIn 4.6s ease-in-out forwards;
+}
+
+@keyframes arcadeNeonBreath {
+  0%, 100% { opacity: 0.62; }
+  50% { opacity: 0.96; }
+}
+
+.arcade-neon-breath {
+  animation: arcadeNeonBreath 5.2s ease-in-out infinite;
 }
 
 @keyframes freqPulse {
@@ -429,6 +536,67 @@ html[data-high-visibility="true"] .loader-scan-beam {
   display: none;
 }
 
+/* Brass token coin insertion animation & Cabinet 09 CRT flicker */
+@keyframes coinDropSlot {
+  0% {
+    transform: translateY(-92px) scale(1.06) rotateY(0deg);
+    opacity: 0;
+  }
+  16% {
+    transform: translateY(-56px) scale(1.02) rotateY(150deg);
+    opacity: 1;
+  }
+  42% {
+    transform: translateY(-10px) scale(0.96) rotateY(360deg);
+    opacity: 1;
+  }
+  68% {
+    transform: translateY(42px) scaleX(0.32) scaleY(0.92);
+    opacity: 1;
+  }
+  84% {
+    transform: translateY(72px) scaleX(0.22) scaleY(0.5);
+    opacity: 0.25;
+  }
+  100% {
+    transform: translateY(84px) scaleX(0.18) scaleY(0.2);
+    opacity: 0;
+  }
+}
+
+@keyframes coinSlotFlash {
+  0%, 54% {
+    opacity: 0;
+    transform: scale(0.6);
+  }
+  66% {
+    opacity: 1;
+    transform: scale(1.22);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.55);
+  }
+}
+
+@keyframes cab09GhostRoll {
+  0% { transform: translateY(-100%); }
+  100% { transform: translateY(400%); }
+}
+
+.arcade-coin-drop {
+  animation: coinDropSlot 0.62s cubic-bezier(0.38, 0.02, 0.52, 0.98) forwards;
+  transform-style: preserve-3d;
+}
+
+.arcade-coin-flash {
+  animation: coinSlotFlash 0.66s ease-out forwards;
+}
+
+.cab09-scan-roll {
+  animation: cab09GhostRoll 0.9s linear infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .loader-coil-cw,
   .loader-coil-ccw,
@@ -436,7 +604,19 @@ html[data-high-visibility="true"] .loader-scan-beam {
   .loader-led-seg,
   .loader-scan-beam,
   .loader-line-in,
-  .loader-cursor {
+  .loader-cursor,
+  .arcade-coin-drop,
+  .arcade-coin-flash,
+  .cab09-scan-roll,
+  .cin-establish-active,
+  .cin-micro-shake,
+  .cin-quick-fade,
+  .cin-exposure-fade,
+  .cin-room-wipe,
+  .cin-mist-sweep,
+  .cin-crt-beam,
+  .cin-slate-in,
+  .arcade-neon-breath {
     animation: none !important;
   }
   .loader-dial-needle {

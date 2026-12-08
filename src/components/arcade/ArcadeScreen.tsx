@@ -1,5 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ARCADE_BADGES, ARCADE_CABINET_META } from '../../data/world';
+import {
+  ARCADE_BADGES,
+  ARCADE_CABINET_META,
+  CABINET_09_SYMBOLS,
+  CABINET_09_SYMBOL_THRESHOLD,
+} from '../../data/world';
 import { ARCADE_MYSTERY_SECRETS } from '../../data/benchmarkEnrichments';
 import type { ArcadeGameId, ArcadeStats } from '../../types/game';
 import { formatScore } from '../../state/gameReducer';
@@ -11,6 +16,12 @@ import {
   type ArcadeInputState,
 } from './arcadeEngines';
 import { soundEngine } from '../../audio/soundEngine';
+import {
+  ArcadeCabinetCard,
+  FlagshipMazeCabinet,
+  UnpluggedCabinet09Card,
+} from './ArcadeCabinetCard';
+import { Cabinet09Modal } from './Cabinet09Modal';
 import {
   ArrowLeft,
   Award,
@@ -28,9 +39,14 @@ import {
 interface ArcadeScreenProps {
   arcade: ArcadeStats;
   unlockedSecrets?: string[];
+  hasCab09Evidence?: boolean;
   playerName: string;
   returnLabel: string;
   onRecordScore: (gameId: ArcadeGameId, score: number, mazeStage?: number) => void;
+  onCaptureCab09Flicker?: () => void;
+  onUnlockCabinet09?: () => void;
+  onUnlockCab09Evidence?: () => void;
+  onObserveArcadeAnomaly?: (anomalyId: 'an_arcade_cab06_hum' | 'an_arcade_cab09_glow' | 'an_arcade_score_2052') => void;
   onReturnToStory: () => void;
 }
 
@@ -77,13 +93,13 @@ const CABINET_RIVALS: Record<ArcadeGameId, CabinetRivalConfig> = {
     gold: 780,
     rivalName: 'EMIL.V',
     rivalScore: 360,
-    touchTip: 'Drag up or down anywhere on screen to move paddle',
+    touchTip: 'Drag left or right anywhere on screen to slide paddle',
   },
   snake: {
     bronze: 175,
     silver: 420,
     gold: 800,
-    rivalName: 'TOBIAS.R',
+    rivalName: 'INSP. VOSS',
     rivalScore: 350,
     touchTip: 'Swipe in any direction to steer (rapid turns queued)',
   },
@@ -99,7 +115,7 @@ const CABINET_RIVALS: Record<ArcadeGameId, CabinetRivalConfig> = {
     bronze: 220,
     silver: 560,
     gold: 1100,
-    rivalName: 'CLARA.H',
+    rivalName: 'A. HALVORSEN',
     rivalScore: 480,
     touchTip: 'Drag anywhere to aim & auto-fire laser turret',
   },
@@ -110,6 +126,14 @@ const CABINET_RIVALS: Record<ArcadeGameId, CabinetRivalConfig> = {
     rivalName: 'OPERATOR',
     rivalScore: 330,
     touchTip: 'Tap the 4 era panels directly to echo the pattern',
+  },
+  drive: {
+    bronze: 180,
+    silver: 440,
+    gold: 866,
+    rivalName: 'DANIEL.L',
+    rivalScore: 520,
+    touchTip: 'Drag left/right to steer · Tap screen for High-Beam Boost',
   },
 };
 
@@ -162,7 +186,7 @@ const ALL_SWITCHABLE_CABINETS: { id: ArcadeGameId; num: string }[] = [
   ...CABINET_LIST,
 ];
 
-const DRAG_CABINETS = new Set<ArcadeGameId>(['breakout', 'pong', 'defender', 'fisher']);
+const DRAG_CABINETS = new Set<ArcadeGameId>(['breakout', 'pong', 'defender', 'fisher', 'drive']);
 const SWIPE_CABINETS = new Set<ArcadeGameId>(['maze', 'snake', 'runner']);
 
 const ARCADE_LORE_LOGS: {
@@ -217,16 +241,30 @@ interface RunBanner {
 export function ArcadeScreen({
   arcade,
   unlockedSecrets = [],
+  hasCab09Evidence = false,
   playerName,
   returnLabel,
   onRecordScore,
+  onCaptureCab09Flicker,
+  onUnlockCabinet09,
+  onUnlockCab09Evidence,
+  onObserveArcadeAnomaly,
   onReturnToStory,
 }: ArcadeScreenProps) {
   const [lobbyTab, setLobbyTab] = useState<LobbyTab>('cabinets');
+  const [idleAnomaly, setIdleAnomaly] = useState<{
+    id: 'an_arcade_cab06_hum' | 'an_arcade_cab09_glow' | 'an_arcade_score_2052';
+    tag: string;
+    text: string;
+    logged?: boolean;
+  } | null>(null);
   const [filter, setFilter] = useState<'all' | 'quick' | 'relax' | 'challenge' | 'ascii'>('all');
   const [activeGame, setActiveGame] = useState<ArcadeGameId | null>(null);
   const [running, setRunning] = useState(false);
   const [paused, setPaused] = useState(false);
+  const [coinInserting, setCoinInserting] = useState(false);
+  const [coinSeq, setCoinSeq] = useState(0);
+  const [showCab09Modal, setShowCab09Modal] = useState(false);
   const [resumeCountdown, setResumeCountdown] = useState<number | null>(null);
   const [crtOn, setCrtOn] = useState(true);
   const [synthOn, setSynthOn] = useState(true);
@@ -236,15 +274,61 @@ export function ArcadeScreen({
   const [runBanner, setRunBanner] = useState<RunBanner | null>(null);
   const [sessionAnomalies, setSessionAnomalies] = useState<ArcadeAnomalyEvent[]>([]);
 
+  // Subtle idle lobby-only psychological anomaly (strictly suspended during active cabinet gameplay)
+  useEffect(() => {
+    if (activeGame || running || showCab09Modal || coinInserting) {
+      setIdleAnomaly(null);
+      return;
+    }
+    const pool: {
+      id: 'an_arcade_cab06_hum' | 'an_arcade_cab09_glow' | 'an_arcade_score_2052';
+      tag: string;
+      text: string;
+      cue: 'arcade_hum' | 'elec_resonance' | 'clock_2333';
+    }[] = [
+      {
+        id: 'an_arcade_cab06_hum',
+        tag: 'CABINET 06 · 86.6 Hz HUM',
+        text: 'Between attract-mode chimes, Cabinet 06 vibrates with a warm sub-harmonic drone synced to the town carrier.',
+        cue: 'arcade_hum',
+      },
+      {
+        id: 'an_arcade_cab09_glow',
+        tag: 'UNPLUGGED CABINET 09 · FLICKER',
+        text: 'In the far alcove, Cabinet 09’s power lead sits coiled on the floor—yet its CRT briefly paints a single midnight road line.',
+        cue: 'elec_resonance',
+      },
+      {
+        id: 'an_arcade_score_2052',
+        tag: 'LEADERBOARD · IMPOSSIBLE TIMESTAMP',
+        text: 'An idle screen blinks across one refresh frame: “01. OBS — 033033 — 06 NOV 2052 · 23:33”, then restores local initials.',
+        cue: 'clock_2333',
+      },
+    ];
+    const t = window.setTimeout(() => {
+      if (document.visibilityState === 'hidden') return;
+      const pick = pool[Math.floor(Math.random() * pool.length)];
+      setIdleAnomaly({ id: pick.id, tag: pick.tag, text: pick.text });
+      soundEngine.playPsychologicalLayer(pick.cue, { intensity01: 0.55 });
+    }, 32000);
+    return () => window.clearTimeout(t);
+  }, [activeGame, coinInserting, running, showCab09Modal]);
+
   const prevScoreRef = useRef(0);
   const lastAnomalySeqRef = useRef(0);
   const passedRivalRef = useRef(false);
   const passedMedalRef = useRef<MedalTier | null>(null);
+  const cab09EvidenceSentRef = useRef(hasCab09Evidence);
   const bannerTimerRef = useRef<number | null>(null);
   const countdownTimerRef = useRef<number | null>(null);
+  const coinTimerRef = useRef<number | null>(null);
   const scoreFlashTimerRef = useRef<number | null>(null);
   const shakeTimerRef = useRef<number | null>(null);
   const shakeTimer2Ref = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (hasCab09Evidence) cab09EvidenceSentRef.current = true;
+  }, [hasCab09Evidence]);
 
   const [hud, setHud] = useState<ArcadeHudSnapshot>({
     score: 0,
@@ -310,12 +394,14 @@ export function ArcadeScreen({
       shakeTimer2Ref,
       bannerTimerRef,
       countdownTimerRef,
+      coinTimerRef,
     ]) {
       if (ref.current !== null) {
         window.clearTimeout(ref.current);
         ref.current = null;
       }
     }
+    setCoinInserting(false);
   }, []);
 
   useEffect(() => {
@@ -437,30 +523,56 @@ export function ArcadeScreen({
     [activeGame, recordMidRunIfNeeded, clearEffectTimers, resetHeldKeys]
   );
 
+  const finishCoinAndLaunch = useCallback(
+    (gameId: ArcadeGameId) => {
+      if (coinTimerRef.current !== null) {
+        window.clearTimeout(coinTimerRef.current);
+        coinTimerRef.current = null;
+      }
+      setCoinInserting(false);
+      resetHeldKeys();
+      inputRef.current.mouseX = null;
+      inputRef.current.mouseY = null;
+      touchRef.current.virtualX = 480;
+      touchRef.current.virtualY = 270;
+      prevScoreRef.current = 0;
+      lastAnomalySeqRef.current = 0;
+      passedRivalRef.current = false;
+      passedMedalRef.current = null;
+      setRunBanner(null);
+      setResumeCountdown(null);
+      setScoreFlash(false);
+      setShakePx({ x: 0, y: 0 });
+      const eng = createArcadeEngine(gameId);
+      engineRef.current = eng;
+      reportedRef.current = false;
+      setRunning(true);
+      setPaused(false);
+      setHud(eng.getHud());
+    },
+    [resetHeldKeys]
+  );
+
   const startCabinet = useCallback(() => {
     if (!activeGame) return;
-    soundEngine.playArcadeBlip(640, 0.08);
     clearEffectTimers();
-    resetHeldKeys();
-    inputRef.current.mouseX = null;
-    inputRef.current.mouseY = null;
-    touchRef.current.virtualX = 480;
-    touchRef.current.virtualY = 270;
-    prevScoreRef.current = 0;
-    lastAnomalySeqRef.current = 0;
-    passedRivalRef.current = false;
-    passedMedalRef.current = null;
-    setRunBanner(null);
-    setResumeCountdown(null);
-    setScoreFlash(false);
-    setShakePx({ x: 0, y: 0 });
-    const eng = createArcadeEngine(activeGame);
-    engineRef.current = eng;
-    reportedRef.current = false;
-    setRunning(true);
+    soundEngine.playArcadeCoinInsert();
+    const reduced =
+      document.documentElement.dataset.reducedMotion === 'true' ||
+      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    if (reduced) {
+      finishCoinAndLaunch(activeGame);
+      return;
+    }
+    setRunning(false);
     setPaused(false);
-    setHud(eng.getHud());
-  }, [activeGame, clearEffectTimers, resetHeldKeys]);
+    setCoinSeq((n) => n + 1);
+    setCoinInserting(true);
+    const targetId = activeGame;
+    coinTimerRef.current = window.setTimeout(() => {
+      finishCoinAndLaunch(targetId);
+    }, 680);
+  }, [activeGame, clearEffectTimers, finishCoinAndLaunch]);
 
   // Sync canvas backing store to devicePixelRatio (capped at 2x)
   useEffect(() => {
@@ -599,6 +711,21 @@ export function ArcadeScreen({
             );
           }
 
+          // Surface Cabinet 09 optional hidden narrative evidence once 5 radio fragments or 330+ pts are reached
+          if (
+            activeGame === 'drive' &&
+            !cab09EvidenceSentRef.current &&
+            ((snap.driveFragments ?? 0) >= 5 || snap.score >= 330)
+          ) {
+            cab09EvidenceSentRef.current = true;
+            onUnlockCab09Evidence?.();
+            showBanner(
+              'teal',
+              '★ HIDDEN EVIDENCE UNSEALED',
+              'River Road Dash-Tape · 02:09 logged to your Case File Evidence Board.'
+            );
+          }
+
           setHud(snap);
         }
         if (snap.gameOver && !reportedRef.current) {
@@ -626,7 +753,7 @@ export function ArcadeScreen({
 
     rafId = requestAnimationFrame(frame);
     return () => cancelAnimationFrame(rafId);
-  }, [activeGame, running, paused, resumeCountdown, onRecordScore, showBanner]);
+  }, [activeGame, running, paused, resumeCountdown, onRecordScore, onUnlockCab09Evidence, showBanner]);
 
   // Auto-pause active cabinet when browser tab hides or window loses focus
   useEffect(() => {
@@ -857,10 +984,38 @@ export function ArcadeScreen({
     ].sort((a, b) => b.score - a.score);
   }, [playerName, totalScore]);
 
+  const foundSymbolSet = useMemo(() => {
+    const set = new Set<string>(arcade.cabinet09Symbols ?? []);
+    for (const s of CABINET_09_SYMBOLS) {
+      if ((arcade.scores[s.gameId] ?? 0) >= CABINET_09_SYMBOL_THRESHOLD) {
+        set.add(s.gameId);
+      }
+    }
+    return set;
+  }, [arcade.cabinet09Symbols, arcade.scores]);
+
+  const cab09TxCount = useMemo(() => {
+    let n = 0;
+    if (arcade.cabinet09FlickerCaptured) n += 1;
+    if (arcade.gamesPlayed >= 1) n += 1;
+    if (totalScore >= 212) n += 1;
+    return n;
+  }, [arcade.cabinet09FlickerCaptured, arcade.gamesPlayed, totalScore]);
+
+  const switchableCabinets = useMemo(
+    () =>
+      arcade.cabinet09Unlocked
+        ? [...ALL_SWITCHABLE_CABINETS, { id: 'drive' as ArcadeGameId, num: '09' }]
+        : ALL_SWITCHABLE_CABINETS,
+    [arcade.cabinet09Unlocked]
+  );
+
   const visibleCabinets = CABINET_LIST.filter((c) => {
     if (filter === 'all') return true;
     return ARCADE_CABINET_META[c.id].tags.includes(filter);
   });
+
+  const showCab09InGrid = filter === 'all' || filter === 'challenge';
 
   const meta = activeGame ? ARCADE_CABINET_META[activeGame] : null;
   const rivalCfg = activeGame ? CABINET_RIVALS[activeGame] : null;
@@ -1020,20 +1175,38 @@ export function ArcadeScreen({
         {/* Split Playfield + Compact Sidebar */}
         <div className="grid min-h-0 flex-1 gap-2.5 lg:grid-cols-[minmax(0,1fr)_272px]">
           <div className="flex min-h-0 flex-col gap-2">
-            {/* Height- and width-fitted 16:9 CRT bezel */}
-            <div className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden border border-[#1f2733] bg-[#04060a] p-1 sm:p-2 lg:[container-type:size]">
+            {/* Slim 1986 Molded Arcade Bezel + Height/Width-Fitted 16:9 CRT */}
+            <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden rounded-t-sm border-2 border-[#313e50] bg-gradient-to-b from-[#131923] via-[#090c12] to-[#05070b] shadow-[inset_0_0_28px_rgba(0,0,0,0.88)]">
+              {/* Thin backlit marquee lip & speaker vents */}
               <div
-                className={`relative aspect-video w-full overflow-hidden border bg-[#07090d] transition-shadow duration-150 lg:w-[min(100cqw,calc(100cqh*16/9))] ${
-                  scoreFlash
-                    ? 'border-[#eab867] shadow-[0_0_24px_rgba(234,184,103,0.28)]'
-                    : crtOn
-                    ? 'border-[#2a3b45] shadow-[inset_0_0_40px_rgba(0,0,0,0.65)]'
-                    : 'border-[#2a3545]'
-                }`}
-                style={{
-                  transform: `translate3d(${shakePx.x}px, ${shakePx.y}px, 0)`,
-                }}
+                className="flex shrink-0 items-center justify-between gap-2 border-b border-[#253142] bg-gradient-to-r from-[#1a140a] via-[#101822] to-[#0b181b] px-3 py-1 font-mono text-[10px]"
+                aria-hidden="true"
               >
+                <div className="flex items-center gap-2">
+                  <span className="h-1.5 w-1.5 rounded-full bg-[#6bc497] shadow-[0_0_6px_#6bc497]" />
+                  <span className="tracking-[0.18em] text-[#e8c37c]">{meta.code}</span>
+                </div>
+                <div className="hidden items-center gap-[3px] sm:flex">
+                  {Array.from({ length: 14 }, (_, i) => (
+                    <span key={i} className="h-1 w-1.5 bg-[#05070b] shadow-[0_1px_0_rgba(255,255,255,0.06)]" />
+                  ))}
+                </div>
+                <span className="tracking-widest text-[#9ee0d8]">FREE PLAY · 25¢</span>
+              </div>
+
+              <div className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden bg-[#04060a] p-1.5 sm:p-2.5 lg:[container-type:size]">
+                <div
+                  className={`relative aspect-video w-full overflow-hidden rounded-[6px] border-2 bg-[#07090d] transition-shadow duration-150 lg:w-[min(100cqw,calc(100cqh*16/9))] ${
+                    scoreFlash
+                      ? 'border-[#eab867] shadow-[0_0_24px_rgba(234,184,103,0.32)]'
+                      : crtOn
+                      ? 'border-[#2f4250] shadow-[inset_0_0_40px_rgba(0,0,0,0.7),0_0_20px_rgba(91,164,164,0.08)]'
+                      : 'border-[#2c3849]'
+                  }`}
+                  style={{
+                    transform: `translate3d(${shakePx.x}px, ${shakePx.y}px, 0)`,
+                  }}
+                >
                 <canvas
                   ref={canvasRef}
                   width={960}
@@ -1108,8 +1281,63 @@ export function ArcadeScreen({
                   </div>
                 )}
 
+                {/* Brass Token Coin Insertion Animation Overlay (tap to skip straight into play) */}
+                {coinInserting && (
+                  <button
+                    type="button"
+                    key={coinSeq}
+                    onClick={() => activeGame && finishCoinAndLaunch(activeGame)}
+                    aria-label="Inserting arcade token — click to skip"
+                    className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-3 bg-[#05080d]/88 backdrop-blur-[2px]"
+                  >
+                    <span className="font-mono text-[10px] tracking-[0.26em] text-[#9ee0d8] sm:text-xs">
+                      INSERTING 1986 BRASS TOKEN
+                    </span>
+
+                    {/* Spinning coin dropping into illuminated vertical steel 25¢ slot */}
+                    <div className="relative flex h-36 w-32 items-center justify-center">
+                      {/* Ambient warm spark flash right as coin clears slot */}
+                      <div
+                        className="arcade-coin-flash pointer-events-none absolute bottom-6 h-16 w-16 rounded-full bg-[radial-gradient(circle,rgba(255,230,166,0.9)_0%,rgba(234,184,103,0.35)_45%,transparent_75%)]"
+                        aria-hidden="true"
+                      />
+
+                      {/* Stamped Brass Orbit Arcade Token */}
+                      <div
+                        className="arcade-coin-drop absolute top-6 z-10 flex h-14 w-14 items-center justify-center rounded-full border-2 border-[#fff0c4] bg-gradient-to-br from-[#f8d78e] via-[#d99b43] to-[#87591a] shadow-[0_0_20px_rgba(234,184,103,0.65),inset_0_0_8px_rgba(68,40,6,0.65)]"
+                        aria-hidden="true"
+                      >
+                        <div className="flex h-10 w-10 flex-col items-center justify-center rounded-full border border-[#fce3b2]/70 font-mono leading-none text-[#2c1a04]">
+                          <span className="text-sm font-black">∞</span>
+                          <span className="text-[10px] font-bold tracking-tighter">25¢</span>
+                        </div>
+                      </div>
+
+                      {/* Illuminated Steel 25¢ Coin Mechanism Faceplate */}
+                      <div
+                        className="absolute bottom-2 flex h-16 w-24 flex-col items-center justify-center gap-1.5 rounded-sm border-2 border-[#4d5e74] bg-gradient-to-b from-[#1e2633] via-[#121821] to-[#0a0e14] shadow-[inset_0_2px_6px_rgba(255,255,255,0.12),0_8px_20px_rgba(0,0,0,0.8)]"
+                        aria-hidden="true"
+                      >
+                        <div className="flex items-center gap-2">
+                          <span className="inline-flex h-5 w-7 items-center justify-center border border-[#f4cf8b] bg-[#3f190b] font-mono text-[10px] font-bold text-[#ffe2a8] shadow-[0_0_12px_rgba(234,160,72,0.7)]">
+                            25¢
+                          </span>
+                          {/* Vertical milled coin entry slot */}
+                          <div className="h-9 w-2.5 rounded-[1px] border border-[#6e819a] bg-[#020305] shadow-[inset_0_0_6px_rgba(234,184,103,0.45)]" />
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2 border border-[#d99b43]/70 bg-[#1a1308]/95 px-3 py-1 font-mono text-[11px] font-bold tracking-[0.22em] text-[#fce3b2]">
+                      <span>CREDIT 01</span>
+                      <span className="text-[#5ba4a4]">·</span>
+                      <span className="text-[#9ee0d8]">READY</span>
+                    </div>
+                  </button>
+                )}
+
                 {/* Start / Pause / Game Over Overlay (frosted so live attract-mode shines through) */}
-                {(!running || paused) && (
+                {(!running || paused) && !coinInserting && (
                   <div
                     className={`absolute inset-0 flex flex-col items-center justify-center gap-2 p-4 text-center backdrop-blur-[1.5px] sm:gap-3 sm:p-6 ${
                       paused || hud.gameOver ? 'bg-[#07090d]/82' : 'bg-[#07090d]/62'
@@ -1196,6 +1424,7 @@ export function ArcadeScreen({
                     </div>
                   </div>
                 )}
+                </div>
               </div>
             </div>
 
@@ -1396,7 +1625,7 @@ export function ArcadeScreen({
                 SWITCH CABINET
               </span>
               <div className="space-y-1">
-                {ALL_SWITCHABLE_CABINETS.map((c) => {
+                {switchableCabinets.map((c) => {
                   const cm = ARCADE_CABINET_META[c.id];
                   const isCur = c.id === activeGame;
                   const medal = getCabinetMedal(c.id, arcade.scores[c.id]);
@@ -1452,29 +1681,38 @@ export function ArcadeScreen({
   const mazeMedal = getCabinetMedal('maze', arcade.scores.maze);
 
   return (
-    <div className="mx-auto flex min-h-[calc(100dvh-56px)] max-w-[1360px] flex-col gap-3 px-3 py-3 sm:px-6 lg:h-[calc(100dvh-56px)] lg:overflow-hidden lg:py-3.5">
+    <div className="relative mx-auto flex min-h-[calc(100dvh-56px)] max-w-[1360px] flex-col gap-3 px-3 py-3 sm:px-6 lg:h-[calc(100dvh-56px)] lg:overflow-hidden lg:py-3.5">
+      {/* Subtle Orbit Arcade atmospheric phosphor floor glow */}
+      <div
+        aria-hidden="true"
+        className="arcade-neon-breath pointer-events-none fixed inset-x-0 top-14 -z-10 h-[340px] bg-[radial-gradient(ellipse_at_22%_18%,rgba(232,172,78,0.085),transparent_52%),radial-gradient(ellipse_at_78%_14%,rgba(112,199,196,0.075),transparent_50%)]"
+      />
       {/* Compact Atmospheric Hero Banner + Return CTA */}
-      <header className="relative shrink-0 overflow-hidden border border-[#2a3444] bg-[#0a0f17] px-4 py-3.5 sm:px-6 sm:py-4">
+      <header className="relative shrink-0 overflow-hidden border border-[#2a3444] bg-[#0a0f17] px-4 py-3.5 shadow-[0_8px_32px_rgba(0,0,0,0.45)] sm:px-6 sm:py-4">
         <img
           src="/src/assets/images/scene_orbit_arcade_1796638484470.jpg"
           alt="Stylized low-poly 3D interior of Orbit Arcade at night with glowing CRT cabinets"
           referrerPolicy="no-referrer"
-          className="pointer-events-none absolute inset-0 h-full w-full object-cover object-[50%_55%] opacity-40"
+          className="pointer-events-none absolute inset-0 h-full w-full object-cover object-[50%_55%] opacity-42"
         />
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute inset-0 bg-gradient-to-r from-[#070a10]/96 via-[#070a10]/78 to-[#070a10]/90"
+          className="pointer-events-none absolute inset-0 bg-gradient-to-r from-[#070a10]/96 via-[#070a10]/76 to-[#070a10]/90"
         />
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute inset-x-0 top-0 h-[2px] bg-gradient-to-r from-[#e8ac4e] via-[#70c7c4] to-[#8ab4f8]"
+          className="arcade-neon-breath pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_14%_50%,rgba(232,172,78,0.12),transparent_42%),radial-gradient(circle_at_88%_45%,rgba(112,199,196,0.1),transparent_40%)]"
+        />
+        <div
+          aria-hidden="true"
+          className="arcade-neon-breath pointer-events-none absolute inset-x-0 top-0 h-[2px] bg-gradient-to-r from-[#e8ac4e] via-[#70c7c4] to-[#8ab4f8] shadow-[0_0_14px_rgba(232,172,78,0.55)]"
         />
 
         <div className="relative flex flex-wrap items-center justify-between gap-3">
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2 font-mono text-[10px] tracking-[0.18em] text-[#e8ac4e]">
-              <span className="border border-[#d99b43]/70 bg-[#1a1308]/90 px-1.5 py-0.5 font-semibold">
-                ORBIT ARCADE
+              <span className="border border-[#d99b43]/75 bg-[#1a1308]/92 px-1.5 py-0.5 font-semibold shadow-[0_0_12px_rgba(232,172,78,0.28)]">
+                ORBIT ARCADE · 1986
               </span>
               <span className="text-[#9fb0c2]">BREAK MODE · STORY STATE SAFE</span>
             </div>
@@ -1517,12 +1755,56 @@ export function ArcadeScreen({
         </div>
       </header>
 
+      {/* Idle lobby-only atmospheric anomaly notice (never shown during active mini-game) */}
+      {idleAnomaly && !activeGame && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="flex flex-wrap items-center justify-between gap-2 border border-[#6bc2be]/45 bg-[#09121a]/92 px-3.5 py-2 text-xs"
+        >
+          <div className="min-w-0">
+            <span className="font-mono text-[10px] font-semibold tracking-[0.16em] text-[#6bc2be]">
+              IDLE FLOOR OBSERVATION · {idleAnomaly.tag}
+            </span>
+            <p className="text-[11px] text-[#cbd5e1]">{idleAnomaly.text}</p>
+          </div>
+          <div className="flex shrink-0 items-center gap-1.5 font-mono text-[10px]">
+            {onObserveArcadeAnomaly && !idleAnomaly.logged && (
+              <button
+                type="button"
+                onClick={() => {
+                  onObserveArcadeAnomaly(idleAnomaly.id);
+                  setIdleAnomaly((prev) => (prev ? { ...prev, logged: true } : null));
+                }}
+                className="border border-[#eab867]/70 bg-[#eab867]/15 px-2.5 py-1 text-[#f3e0b8] hover:bg-[#eab867]/25"
+              >
+                LOG TO JOURNAL
+              </button>
+            )}
+            {idleAnomaly.logged && (
+              <span className="px-2 py-1 text-[#8ad9a7]">LOGGED</span>
+            )}
+            <button
+              type="button"
+              onClick={() => setIdleAnomaly(null)}
+              className="border border-[#2b3847] px-2 py-1 text-[#93a4b8] hover:text-white"
+            >
+              DISMISS
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Primary Arcade Floor Tabs + Inline Filter */}
       <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border border-[#1f2733] bg-[#0a0e15] px-2 py-1.5 sm:px-3">
         <nav className="flex flex-wrap items-center gap-1" aria-label="Orbit Arcade sections">
           {(
             [
-              { id: 'cabinets', label: 'Cabinets (8)', icon: Gamepad2 },
+              {
+                id: 'cabinets',
+                label: arcade.cabinet09Unlocked ? 'Cabinets (9)' : 'Cabinets (8 + ?)',
+                icon: Gamepad2,
+              },
               { id: 'scores', label: 'Scores & Badges', icon: Trophy },
               {
                 id: 'transmissions',
@@ -1580,112 +1862,87 @@ export function ArcadeScreen({
       {/* Tab Body (fits neatly inside 100dvh on desktop with subtle internal scroll if needed) */}
       <div className="min-h-0 flex-1 lg:overflow-y-auto cockpit-scroll">
         {lobbyTab === 'cabinets' && (
-          <div className="flex h-full flex-col gap-3">
-            {/* Compact Flagship Blackwood Maze Banner */}
-            <section className="grid shrink-0 gap-4 border border-[#3a2f20] bg-[#0e1015] p-4 sm:p-5 lg:grid-cols-[1fr_250px] lg:items-center">
-              <div className="space-y-2">
-                <div className="flex flex-wrap items-center gap-2 font-mono text-[10px] tracking-[0.16em] text-[#d99b43]">
-                  <span>FLAGSHIP · BLACKWOOD PROTOCOL</span>
-                  <span className="text-[#667282]">· 7 STAGES · PROCEDURAL</span>
-                  {mazeMedal && (
-                    <span className={`border px-1.5 py-0.5 leading-none ${MEDAL_STYLE[mazeMedal]}`}>
-                      {mazeMedal}
-                    </span>
-                  )}
-                </div>
-                <div className="flex flex-wrap items-baseline justify-between gap-2">
-                  <h2 className="font-display text-2xl font-semibold text-[#f0f4f8] sm:text-3xl">
-                    BLACKWOOD MAZE
-                  </h2>
-                  <span className="font-mono text-[11px] tabular-nums text-[#939fae]">
-                    Best <strong className="text-[#f0f4f8]">{formatScore(arcade.scores.maze)}</strong>{' '}
-                    · Stage {arcade.mazeMaxStage}/7 · Rival {CABINET_RIVALS.maze.rivalScore}
-                  </span>
-                </div>
-                <p className="max-w-2xl text-xs leading-relaxed text-[#cbd5e1]">
-                  A seven-stage temporal run built around lantern fog, breadcrumb trails, false
-                  compass echoes, sonar pulse waves, shifting walls, and a heartbeat final pursuit.
-                </p>
-                <div className="pt-0.5">
-                  <button
-                    type="button"
-                    onClick={() => openCabinet('maze')}
-                    className="bg-[#d99b43] px-5 py-2 text-xs font-semibold tracking-widest text-[#07090d] transition-colors hover:bg-[#eab867]"
-                  >
-                    ENTER BLACKWOOD
-                  </button>
-                </div>
-              </div>
-              <pre className="hidden select-none overflow-hidden border border-[#1f2733] bg-[#06080b] p-3 font-mono text-[10px] leading-tight text-[#d99b43]/85 lg:block">
-{`BLACKWOOD · 1986
-████████████████
-█ P   ░░     ? █
-█ ███ ██ █████ █
-█   33     86.6█
-████████████████
-ECHO: ACTIVE`}
-              </pre>
-            </section>
+          <div className="flex flex-col gap-4 pb-3">
+            {/* Deluxe Wide-Body Flagship Cabinet (Cabinet 06 · Blackwood Maze) */}
+            <FlagshipMazeCabinet
+              bestScore={arcade.scores.maze}
+              mazeMaxStage={arcade.mazeMaxStage}
+              medal={mazeMedal}
+              rivalName={CABINET_RIVALS.maze.rivalName}
+              rivalScore={CABINET_RIVALS.maze.rivalScore}
+              formatScore={formatScore}
+              symbolFound={foundSymbolSet.has('maze')}
+              onPlay={() => openCabinet('maze')}
+            />
 
-            {/* 7 Arcade Cabinets Grid */}
-            <div className="grid flex-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
+            {/* Arcade Floor Row: 8 Authentic 1986 Upright CRT Cabinets (4×2 symmetry incl. Cabinet 09) */}
+            <div className="grid items-start gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
               {visibleCabinets.map((c) => {
                 const m = ARCADE_CABINET_META[c.id];
                 const best = arcade.scores[c.id];
                 const medal = getCabinetMedal(c.id, best);
                 const rCfg = CABINET_RIVALS[c.id];
-                const beatRival = best >= rCfg.rivalScore;
+                const symMeta = CABINET_09_SYMBOLS.find((s) => s.gameId === c.id);
                 return (
-                  <button
+                  <ArcadeCabinetCard
                     key={c.id}
-                    type="button"
-                    onClick={() => openCabinet(c.id)}
-                    className="group flex flex-col justify-between gap-2.5 border border-[#1f2733] bg-[#0c1118] p-3.5 text-left transition-colors hover:border-[#d99b43]"
-                  >
-                    <div className="space-y-1">
-                      <div className="flex items-center justify-between gap-1 font-mono text-[10px] text-[#939fae]">
-                        <span>
-                          {c.num} · {m.duration}
-                        </span>
-                        <span className="flex items-center gap-1.5">
-                          {medal && (
-                            <span className={`border px-1 leading-tight ${MEDAL_STYLE[medal]}`}>
-                              {medal[0]}
-                            </span>
-                          )}
-                          <span
-                            className={
-                              m.difficulty === 'HARD'
-                                ? 'text-[#e07b6b]'
-                                : m.difficulty === 'RELAX'
-                                ? 'text-[#5ba4a4]'
-                                : 'text-[#eab867]'
-                            }
-                          >
-                            {m.difficulty}
-                          </span>
-                        </span>
-                      </div>
-                      <strong className="block text-base font-semibold text-[#f0f4f8] group-hover:text-[#eab867]">
-                        {m.title}
-                      </strong>
-                      <p className="text-xs leading-snug text-[#939fae]">{m.blurb}</p>
-                    </div>
-                    <div className="space-y-1 border-t border-[#1a222d] pt-2 font-mono text-[10px] tabular-nums">
-                      <div className="flex items-center justify-between text-[11px]">
-                        <span className="text-[#9fb0c2]">BEST {formatScore(best)}</span>
-                        <span className="text-[#d99b43]">Play →</span>
-                      </div>
-                      <div className="flex items-center justify-between text-[#667282]">
-                        <span>Rival {rCfg.rivalName}</span>
-                        <span className={beatRival ? 'text-[#6bc497]' : 'text-[#7c8a9b]'}>
-                          {beatRival ? '✓ PASSED' : formatScore(rCfg.rivalScore)}
-                        </span>
-                      </div>
-                    </div>
-                  </button>
+                    id={c.id}
+                    num={c.num}
+                    title={m.title}
+                    difficulty={m.difficulty}
+                    duration={m.duration}
+                    blurb={m.blurb}
+                    controlHint={m.controlHint}
+                    bestScore={best}
+                    medal={medal}
+                    rivalName={rCfg.rivalName}
+                    rivalScore={rCfg.rivalScore}
+                    formatScore={formatScore}
+                    symbolGlyph={symMeta?.glyph}
+                    symbolFound={foundSymbolSet.has(c.id)}
+                    onPlay={() => openCabinet(c.id)}
+                  />
                 );
               })}
+
+              {showCab09InGrid &&
+                (arcade.cabinet09Unlocked ? (
+                  <ArcadeCabinetCard
+                    key="drive"
+                    id="drive"
+                    num="09"
+                    title={ARCADE_CABINET_META.drive.title}
+                    difficulty={ARCADE_CABINET_META.drive.difficulty}
+                    duration={ARCADE_CABINET_META.drive.duration}
+                    blurb={
+                      hasCab09Evidence
+                        ? '★ Dash-Tape · 02:09 recovered! Return to River Road to chase a higher signal score.'
+                        : ARCADE_CABINET_META.drive.blurb
+                    }
+                    controlHint={ARCADE_CABINET_META.drive.controlHint}
+                    bestScore={arcade.scores.drive ?? 0}
+                    medal={getCabinetMedal('drive', arcade.scores.drive ?? 0)}
+                    rivalName={CABINET_RIVALS.drive.rivalName}
+                    rivalScore={CABINET_RIVALS.drive.rivalScore}
+                    formatScore={formatScore}
+                    symbolGlyph="★"
+                    symbolFound={hasCab09Evidence}
+                    onPlay={() => openCabinet('drive')}
+                  />
+                ) : (
+                  <UnpluggedCabinet09Card
+                    key="cab09-locked"
+                    symbolsFound={foundSymbolSet.size}
+                    txFound={cab09TxCount}
+                    flickerCaptured={Boolean(arcade.cabinet09FlickerCaptured)}
+                    onInspect={(caughtLiveFlicker) => {
+                      if (caughtLiveFlicker && !arcade.cabinet09FlickerCaptured) {
+                        onCaptureCab09Flicker?.();
+                      }
+                      setShowCab09Modal(true);
+                    }}
+                  />
+                ))}
             </div>
           </div>
         )}
@@ -1860,6 +2117,21 @@ ECHO: ACTIVE`}
           </section>
         )}
       </div>
+
+      {showCab09Modal && !arcade.cabinet09Unlocked && (
+        <Cabinet09Modal
+          arcade={arcade}
+          totalScore={totalScore}
+          onClose={() => setShowCab09Modal(false)}
+          onCaptureFlicker={() => onCaptureCab09Flicker?.()}
+          onUnlock={() => {
+            onUnlockCabinet09?.();
+            setShowCab09Modal(false);
+            openCabinet('drive');
+          }}
+          onJumpToCabinet={(id) => openCabinet(id)}
+        />
+      )}
     </div>
   );
 }

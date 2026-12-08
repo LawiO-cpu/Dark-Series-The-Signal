@@ -1,5 +1,11 @@
 import { useMemo, useState } from 'react';
 import { EPISODES } from '../../data/episodes';
+import { AnomalyJournalSection } from '../psychological/AnomalyJournalSection';
+import type { PsychSequenceDef } from '../../data/psychologicalData';
+import type {
+  AccessibilitySettings,
+  AnomalyInvestigationStatus,
+} from '../../types/game';
 import {
   ACHIEVEMENTS,
   ENDINGS,
@@ -33,6 +39,12 @@ import {
 } from '../../data/immersiveSystems';
 import type { GameState, InvestigatorTag, PuzzleDifficulty, YearKey } from '../../types/game';
 import { computeRoute, computeSeriesCompletion } from '../../state/gameReducer';
+import { CHARACTER_PROFILES, EMOTION_META } from '../../data/characterIntelligence';
+import {
+  describeRelationship,
+  getCharacterState,
+  getEncounteredStatements,
+} from '../../logic/characterEngine';
 import { soundEngine } from '../../audio/soundEngine';
 import { CharacterPortrait } from '../visuals/CharacterPortraits';
 import { BranchingFlowchart } from '../screens/BranchingFlowchart';
@@ -569,10 +581,14 @@ export function TimelinePanel({ state }: { state: GameState }) {
 /* ========================= PEOPLE PANEL ========================= */
 export function PeoplePanel({
   state,
+  showDetailedStats = false,
   onSetPersonTag,
+  onUpdateHypothesis,
 }: {
   state: GameState;
+  showDetailedStats?: boolean;
   onSetPersonTag?: (personId: string, tag: InvestigatorTag | null) => void;
+  onUpdateHypothesis?: (personId: string, text: string) => void;
 }) {
   const known = PEOPLE.filter((p) => state.unlockedPeople.includes(p.id));
   const [viewMode, setViewMode] = useState<'cards' | 'web'>('web');
@@ -647,6 +663,9 @@ export function PeoplePanel({
             {PEOPLE.map((p) => {
               const unlocked = state.unlockedPeople.includes(p.id);
               const score = state.relations[p.id] ?? p.baseAffinity;
+              const cs = getCharacterState(state, p.id);
+              const rel = describeRelationship(cs);
+              const em = EMOTION_META[cs.emotion];
               const active = selected?.id === p.id;
               return (
                 <button
@@ -667,7 +686,7 @@ export function PeoplePanel({
                 >
                   <div className="flex items-center gap-3">
                     {unlocked ? (
-                      <CharacterPortrait personId={p.id} size="sm" affinity={score} />
+                      <CharacterPortrait personId={p.id} size="sm" affinity={score} emotion={cs.emotion} />
                     ) : (
                       <div className="flex h-11 w-11 shrink-0 items-center justify-center border border-[#2c3849] bg-[#070a0f] font-mono text-xs font-semibold text-[#556272]">
                         ?
@@ -694,14 +713,25 @@ export function PeoplePanel({
                     </div>
                   </div>
                   {unlocked && (
-                    <div className="mt-3 space-y-1">
-                      <div className="flex justify-between font-mono text-[10px] text-[#939fae] tabular-nums">
+                    <div className="mt-3 space-y-1.5">
+                      <div className="flex flex-wrap items-center justify-between gap-1.5 font-mono text-[10px]">
+                        <span className={`border px-1.5 py-0.5 leading-none ${rel.toneCls}`}>
+                          {rel.label}
+                        </span>
+                        <span className={em.color}>{em.label}</span>
+                      </div>
+                      <div className="flex justify-between font-mono text-[10px] text-[#7c8a9b] tabular-nums">
                         <span>{p.yearsKnown.join(' · ')}</span>
-                        <span>Trust {score}%</span>
+                        {showDetailedStats && <span className="text-[#eab867]">Trust {score}%</span>}
                       </div>
-                      <div className="h-1 w-full bg-[#151c26]">
-                        <div className="h-full bg-[#d99b43]" style={{ width: `${Math.min(100, Math.max(0, score))}%` }} />
-                      </div>
+                      {showDetailedStats && (
+                        <div className="h-1 w-full bg-[#151c26]">
+                          <div
+                            className="h-full bg-[#d99b43]"
+                            style={{ width: `${Math.min(100, Math.max(0, score))}%` }}
+                          />
+                        </div>
+                      )}
                     </div>
                   )}
                 </button>
@@ -851,7 +881,12 @@ export function PeoplePanel({
                       }`}
                     >
                       {unlocked ? (
-                        <CharacterPortrait personId={p.id} size="sm" affinity={score} />
+                        <CharacterPortrait
+                          personId={p.id}
+                          size="sm"
+                          affinity={score}
+                          emotion={getCharacterState(state, p.id).emotion}
+                        />
                       ) : (
                         <div className="flex h-11 w-11 items-center justify-center font-mono text-xs text-[#556272]">?</div>
                       )}
@@ -924,85 +959,330 @@ export function PeoplePanel({
               );
             })()
           ) : (
-            selected && (
-              <>
-                <div className="flex items-center gap-3.5">
-                  <CharacterPortrait
-                    personId={selected.id}
-                    size="md"
-                    affinity={state.relations[selected.id] ?? selected.baseAffinity}
-                  />
-                  <div>
-                    <h3 className="font-display text-2xl font-semibold text-[#f0f4f8]">{selected.name}</h3>
-                    <p className="text-xs text-[#939fae]">{selected.role}</p>
-                  </div>
-                </div>
-                <p className="font-mono text-xs text-[#d99b43]">
-                  KNOWN YEARS: {selected.yearsKnown.join(' · ')} · TRUST {state.relations[selected.id] ?? selected.baseAffinity}%
-                </p>
-                <p className="reading-copy-sm text-[#cbd5e1]">{selected.summary}</p>
-                {onSetPersonTag && (
-                  <div className="space-y-2 border-t border-[#1f2733] pt-3">
-                    <div className="flex items-center justify-between font-mono text-[10px] text-[#939fae]">
-                      <span className="inline-flex items-center gap-1">
-                        <Tag className="h-3 w-3 text-[#d99b43]" />
-                        YOUR HUNCH TAG
-                      </span>
-                      {personTags[selected.id] && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            soundEngine.playClick();
-                            onSetPersonTag(selected.id, null);
-                          }}
-                          className="text-[#7c8a9b] hover:text-[#e6eaef]"
-                        >
-                          Clear
-                        </button>
+            selected &&
+            (() => {
+              const cs = getCharacterState(state, selected.id);
+              const prof = CHARACTER_PROFILES[selected.id];
+              const rel = describeRelationship(cs);
+              const em = EMOTION_META[cs.emotion];
+              const stmts = getEncounteredStatements(selected.id, state, state.currentEpisodeIndex);
+              const promises = (state.promises ?? []).filter((p) => p.personId === selected.id);
+              const firstName = selected.name.split(' ')[0].toLowerCase();
+              const relatedEvidence = EVIDENCE_NODES.filter(
+                (e) =>
+                  state.discoveredEvidence.includes(e.id) &&
+                  (cs.presentedEvidenceIds.includes(e.id) ||
+                    e.title.toLowerCase().includes(firstName) ||
+                    e.summary.toLowerCase().includes(firstName))
+              ).slice(0, 5);
+              const visibleTies = (prof?.confirmedFamilyTies ?? []).filter(
+                (t) => !t.secretTheoryId || state.confirmedTheories.includes(t.secretTheoryId)
+              );
+              const hiddenObjOpen =
+                prof?.hiddenObjective &&
+                (!prof.hiddenObjectiveTheoryId ||
+                  state.confirmedTheories.includes(prof.hiddenObjectiveTheoryId));
+              const metricRows = [
+                { label: 'Trust', val: cs.trust, bar: 'bg-[#5aa878]' },
+                { label: 'Cooperation', val: cs.cooperation, bar: 'bg-[#5ba4a4]' },
+                { label: 'Attachment', val: cs.attachment, bar: 'bg-[#7cb5d9]' },
+                { label: 'Loyalty', val: cs.loyalty, bar: 'bg-[#eab867]' },
+                { label: 'Suspicion', val: cs.suspicion, bar: 'bg-[#d98a54]' },
+                { label: 'Hostility', val: cs.hostility, bar: 'bg-[#c75a4a]' },
+              ];
+              return (
+                <div className="max-h-[72vh] space-y-4 overflow-y-auto pr-1 cockpit-scroll">
+                  <div className="flex items-center gap-3.5">
+                    <CharacterPortrait
+                      personId={selected.id}
+                      size="md"
+                      affinity={state.relations[selected.id] ?? selected.baseAffinity}
+                      emotion={cs.emotion}
+                    />
+                    <div className="min-w-0">
+                      <h3 className="font-display text-2xl font-semibold leading-tight text-[#f0f4f8]">
+                        {selected.name}
+                      </h3>
+                      <p className="text-xs text-[#939fae]">{prof?.occupation ?? selected.role}</p>
+                      {prof?.archetype && (
+                        <p className="mt-0.5 font-mono text-[10px] text-[#7c8a9b]">
+                          {prof.archetype}
+                        </p>
                       )}
                     </div>
-                    <div className="grid grid-cols-2 gap-1.5">
-                      {INVESTIGATOR_TAG_ORDER.map((tagKey) => {
-                        const isCur = personTags[selected.id] === tagKey;
-                        const tm = INVESTIGATOR_TAG_META[tagKey];
+                  </div>
+
+                  {/* Narrative stance (default) + optional numeric breakdown */}
+                  <div className="space-y-2 border border-[#1f2937] bg-[#080c12] p-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className={`border px-2 py-0.5 font-mono text-[10px] ${rel.toneCls}`}>
+                        {rel.label}
+                      </span>
+                      <span className={`font-mono text-[10px] ${em.color}`}>
+                        Mood: {em.label}
+                      </span>
+                    </div>
+                    <p className="text-[11px] leading-snug text-[#a9b4c2]">{rel.detail}</p>
+                    {showDetailedStats && (
+                      <div className="space-y-1.5 border-t border-[#1a222d] pt-2">
+                        {metricRows.map((m) => (
+                          <div key={m.label} className="space-y-0.5">
+                            <div className="flex justify-between font-mono text-[10px] tabular-nums text-[#939fae]">
+                              <span>{m.label.toUpperCase()}</span>
+                              <span>{m.val}%</span>
+                            </div>
+                            <div className="h-1 w-full bg-[#141c27]">
+                              <div className={`h-full ${m.bar}`} style={{ width: `${m.val}%` }} />
+                            </div>
+                          </div>
+                        ))}
+                        <p className="pt-0.5 text-[10px] italic text-[#667282]">
+                          Concealed personal motives stay hidden until proven through evidence.
+                        </p>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* CONFIRMED FACTS */}
+                  <div className="space-y-2 border-t border-[#1f2733] pt-3">
+                    <span className="block font-mono text-[10px] tracking-widest text-[#5ba4a4]">
+                      CONFIRMED FACTS
+                    </span>
+                    <p className="reading-copy-sm text-[#cbd5e1]">{selected.summary}</p>
+                    <div className="space-y-1 text-[11px] text-[#a9b4c2]">
+                      <p className="font-mono text-[10px] text-[#d99b43]">
+                        KNOWN YEARS: {selected.yearsKnown.join(' · ')}
+                      </p>
+                      {prof &&
+                        Object.entries(prof.locationsByYear).map(([yr, loc]) => (
+                          <p key={yr}>
+                            <span className="font-mono text-[10px] text-[#7c8a9b]">{yr}: </span>
+                            {loc}
+                          </p>
+                        ))}
+                    </div>
+                    {visibleTies.length > 0 && (
+                      <div className="pt-1">
+                        <span className="block font-mono text-[10px] text-[#7c8a9b]">
+                          VERIFIED TIES
+                        </span>
+                        <ul className="mt-0.5 space-y-0.5 text-[11px] text-[#cbd5e1]">
+                          {visibleTies.map((t) => (
+                            <li key={t.label}>· {t.label}</li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+                    {cs.disclosedInfo.length > 0 && prof && (
+                      <div className="pt-1 space-y-1">
+                        <span className="block font-mono text-[10px] text-[#9be0b5]">
+                          DISCLOSED TO YOU ({cs.disclosedInfo.length})
+                        </span>
+                        {cs.disclosedInfo.map((id) => {
+                          const info = prof.disclosures[id];
+                          if (!info) return null;
+                          return (
+                            <div
+                              key={id}
+                              className="border border-[#243d30] bg-[#0a1711] px-2.5 py-1.5 text-[11px]"
+                            >
+                              <strong className="block text-[#b0e0c1]">{info.label}</strong>
+                              <span className="text-[#cbd5e1]">{info.detail}</span>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                    {relatedEvidence.length > 0 && (
+                      <div className="pt-1">
+                        <span className="block font-mono text-[10px] text-[#7c8a9b]">
+                          LINKED EVIDENCE ({relatedEvidence.length})
+                        </span>
+                        <ul className="mt-0.5 space-y-0.5 text-[11px] text-[#cbd5e1]">
+                          {relatedEvidence.map((e) => (
+                            <li key={e.id}>
+                              · {e.title}{' '}
+                              <span className="font-mono text-[10px] text-[#7c8a9b]">({e.year})</span>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* RECORDED STATEMENTS & CONTRADICTIONS */}
+                  {stmts.length > 0 && (
+                    <div className="space-y-1.5 border-t border-[#1f2733] pt-3">
+                      <span className="block font-mono text-[10px] tracking-widest text-[#939fae]">
+                        RECORDED STATEMENTS ({stmts.length})
+                      </span>
+                      {stmts.map((s) => {
+                        const found = (state.discoveredContradictions ?? []).includes(s.id);
                         return (
-                          <button
-                            key={tagKey}
-                            type="button"
-                            aria-pressed={isCur}
-                            onClick={() => {
-                              soundEngine.playClick();
-                              onSetPersonTag(selected.id, isCur ? null : tagKey);
-                            }}
-                            className={`flex items-center justify-center gap-1.5 border px-2 py-1.5 font-mono text-[10px] tracking-wider transition-colors ${
-                              isCur
-                                ? tm.activeCls
-                                : 'border-[#232d3b] bg-[#080c12] text-[#939fae] hover:border-[#3a485d] hover:text-[#e6eaef]'
+                          <div
+                            key={s.id}
+                            className={`border px-2.5 py-2 text-[11px] space-y-1 ${
+                              found
+                                ? 'border-[#5ba4a4]/50 bg-[#081619]'
+                                : 'border-[#1d2633] bg-[#080c12]'
                             }`}
                           >
-                            <span className={`h-1.5 w-1.5 rounded-full ${tm.dotCls}`} />
-                            {tm.label}
-                          </button>
+                            <div className="flex items-center justify-between gap-2 font-mono text-[10px]">
+                              <span className="text-[#d99b43]">
+                                {s.episodeCode} · {s.year}
+                              </span>
+                              {found && <span className="text-[#9ee0d8]">CONTRADICTION</span>}
+                            </div>
+                            <p className="italic text-[#cbd5e1]">“{s.quote}”</p>
+                            {found && <p className="text-[#9ee0d8]">{s.veracityNote}</p>}
+                          </div>
                         );
                       })}
                     </div>
-                    <p className="text-[11px] text-[#667282]">
-                      Echoes beside their name on the web and during live dialogue.
-                    </p>
-                  </div>
-                )}
-                <div className="border-t border-[#1f2733] pt-3">
-                  <span className="block font-mono text-[10px] text-[#939fae]">HIDDEN RECORD</span>
-                  {!selected.secretTheoryId || state.confirmedTheories.includes(selected.secretTheoryId) ? (
-                    <p className="mt-1 text-xs text-[#eab867]">{selected.secretNote}</p>
-                  ) : (
-                    <p className="mt-1 text-xs italic text-[#667282]">
-                      Confirm the related theory inside Case File to unseal this dossier note.
-                    </p>
                   )}
+
+                  {/* PROMISES & LAST INTERACTION */}
+                  {(promises.length > 0 || cs.lastInteraction) && (
+                    <div className="space-y-1.5 border-t border-[#1f2733] pt-3">
+                      <span className="block font-mono text-[10px] tracking-widest text-[#939fae]">
+                        HISTORY &amp; PROMISES
+                      </span>
+                      {cs.lastInteraction && (
+                        <p className="text-[11px] text-[#a9b4c2]">
+                          <span className="font-mono text-[10px] text-[#7c8a9b]">
+                            LAST ({cs.lastInteraction.episodeCode}):{' '}
+                          </span>
+                          {cs.lastInteraction.summary}
+                        </p>
+                      )}
+                      {promises.map((pr) => (
+                        <div
+                          key={pr.id}
+                          className="flex items-start justify-between gap-2 border border-[#1f2937] bg-[#080c12] px-2.5 py-1.5 text-[11px]"
+                        >
+                          <span className="text-[#cbd5e1]">{pr.summary}</span>
+                          <span
+                            className={`shrink-0 font-mono text-[10px] ${
+                              pr.status === 'fulfilled'
+                                ? 'text-[#8ad9a7]'
+                                : pr.status === 'broken'
+                                ? 'text-[#f29688]'
+                                : 'text-[#eab867]'
+                            }`}
+                          >
+                            {pr.status.toUpperCase()}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  {/* UNRESOLVED QUESTIONS */}
+                  {prof && prof.unresolvedQuestions.length > 0 && (
+                    <div className="space-y-1 border-t border-[#1f2733] pt-3">
+                      <span className="block font-mono text-[10px] tracking-widest text-[#eab867]">
+                        UNRESOLVED QUESTIONS
+                      </span>
+                      <ul className="space-y-1 text-[11px] text-[#cbd5e1]">
+                        {prof.unresolvedQuestions.map((q) => (
+                          <li key={q}>? {q}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+
+                  {/* PLAYER HYPOTHESES & NOTES (explicitly separate from confirmed facts) */}
+                  <div className="space-y-2 border-t border-[#1f2733] pt-3">
+                    <span className="block font-mono text-[10px] tracking-widest text-[#d99b43]">
+                      YOUR HYPOTHESES &amp; NOTES
+                    </span>
+                    {onSetPersonTag && (
+                      <>
+                        <div className="flex items-center justify-between font-mono text-[10px] text-[#939fae]">
+                          <span className="inline-flex items-center gap-1">
+                            <Tag className="h-3 w-3 text-[#d99b43]" />
+                            HUNCH TAG
+                          </span>
+                          {personTags[selected.id] && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                soundEngine.playClick();
+                                onSetPersonTag(selected.id, null);
+                              }}
+                              className="text-[#7c8a9b] hover:text-[#e6eaef]"
+                            >
+                              Clear
+                            </button>
+                          )}
+                        </div>
+                        <div className="grid grid-cols-2 gap-1.5">
+                          {INVESTIGATOR_TAG_ORDER.map((tagKey) => {
+                            const isCur = personTags[selected.id] === tagKey;
+                            const tm = INVESTIGATOR_TAG_META[tagKey];
+                            return (
+                              <button
+                                key={tagKey}
+                                type="button"
+                                aria-pressed={isCur}
+                                onClick={() => {
+                                  soundEngine.playClick();
+                                  onSetPersonTag(selected.id, isCur ? null : tagKey);
+                                }}
+                                className={`flex items-center justify-center gap-1.5 border px-2 py-1.5 font-mono text-[10px] tracking-wider transition-colors ${
+                                  isCur
+                                    ? tm.activeCls
+                                    : 'border-[#232d3b] bg-[#080c12] text-[#939fae] hover:border-[#3a485d] hover:text-[#e6eaef]'
+                                }`}
+                              >
+                                <span className={`h-1.5 w-1.5 rounded-full ${tm.dotCls}`} />
+                                {tm.label}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </>
+                    )}
+                    {onUpdateHypothesis && (
+                      <div className="space-y-1 pt-1">
+                        <label
+                          htmlFor={`hyp_${selected.id}`}
+                          className="block font-mono text-[10px] text-[#7c8a9b]"
+                        >
+                          PERSONAL THEORY (UNVERIFIED)
+                        </label>
+                        <textarea
+                          id={`hyp_${selected.id}`}
+                          rows={2}
+                          maxLength={400}
+                          value={cs.playerHypothesis}
+                          onChange={(e) => onUpdateHypothesis(selected.id, e.target.value)}
+                          placeholder={`Jot your own theory about ${selected.name.split(' ')[0]}…`}
+                          className="w-full resize-y border border-[#232d3b] bg-[#070a0f] px-2.5 py-1.5 text-xs text-[#e6eaef] placeholder:text-[#556272] focus:border-[#d99b43] focus:outline-none"
+                        />
+                      </div>
+                    )}
+                  </div>
+
+                  {/* HIDDEN RECORD (strictly theory-gated) */}
+                  <div className="border-t border-[#1f2733] pt-3 space-y-1.5">
+                    <span className="block font-mono text-[10px] text-[#939fae]">HIDDEN RECORD</span>
+                    {!selected.secretTheoryId || state.confirmedTheories.includes(selected.secretTheoryId) ? (
+                      <p className="text-xs text-[#eab867]">{selected.secretNote}</p>
+                    ) : (
+                      <p className="text-xs italic text-[#667282]">
+                        Confirm the related theory inside Case File to unseal this dossier note.
+                      </p>
+                    )}
+                    {hiddenObjOpen && prof && (
+                      <p className="border-l-2 border-[#d99b43]/60 pl-2 text-[11px] text-[#f7dfad]">
+                        Verified motive: {prof.hiddenObjective}
+                      </p>
+                    )}
+                  </div>
                 </div>
-              </>
-            )
+              );
+            })()
           )}
         </aside>
       </div>
@@ -1011,7 +1291,26 @@ export function PeoplePanel({
 }
 
 /* ========================= JOURNAL PANEL ========================= */
-export function JournalPanel({ state }: { state: GameState }) {
+export function JournalPanel({
+  state,
+  settings,
+  onUpdateAnomalyStatus,
+  onUpdateAnomalyNote,
+  onPinEvidence,
+  onUnlockObserverSynthesis,
+  onReplaySequence,
+  onOpenSignalOs,
+}: {
+  state: GameState;
+  settings?: Partial<AccessibilitySettings>;
+  onUpdateAnomalyStatus?: (anomalyId: string, status: AnomalyInvestigationStatus) => void;
+  onUpdateAnomalyNote?: (anomalyId: string, note: string) => void;
+  onPinEvidence?: (evidenceId: string) => void;
+  onUnlockObserverSynthesis?: () => void;
+  onReplaySequence?: (seq: PsychSequenceDef) => void;
+  onOpenSignalOs?: () => void;
+}) {
+  const [journalTab, setJournalTab] = useState<'leads' | 'anomalies'>('leads');
   const solvedQuestions = new Set<string>();
   state.discoveredLinks.forEach((lid) => {
     const l = EVIDENCE_LINKS.find((x) => x.id === lid);
@@ -1019,6 +1318,8 @@ export function JournalPanel({ state }: { state: GameState }) {
   });
   const ep = EPISODES[state.currentEpisodeIndex];
   const openQ = OPEN_QUESTIONS.filter((q) => !solvedQuestions.has(q));
+  const anomalyCount = Object.keys(state.psychological?.anomalyJournal ?? {}).length;
+  const observerCount = (state.psychological?.observerCluesFound ?? []).length;
 
   return (
     <div className="space-y-6">
@@ -1026,15 +1327,56 @@ export function JournalPanel({ state }: { state: GameState }) {
         <div>
           <p className="font-mono text-xs tracking-[0.18em] text-[#d99b43]">INVESTIGATION JOURNAL</p>
           <h2 className="mt-1 font-display text-3xl font-semibold text-[#f0f4f8] sm:text-4xl">
-            What matters right now.
+            {journalTab === 'leads' ? 'What matters right now.' : 'Temporal Anomaly Journal.'}
           </h2>
+          <div className="mt-4 flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={() => setJournalTab('leads')}
+              className={`border px-3.5 py-1.5 font-mono text-xs tracking-wider transition ${
+                journalTab === 'leads'
+                  ? 'border-[#d99b43] bg-[#d99b43]/15 text-[#f5e6c8]'
+                  : 'border-[#1f2733] bg-[#0c1118] text-[#939fae] hover:border-[#364457]'
+              }`}
+            >
+              FIELD LEADS ({state.discoveries.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setJournalTab('anomalies')}
+              className={`border px-3.5 py-1.5 font-mono text-xs tracking-wider transition ${
+                journalTab === 'anomalies'
+                  ? 'border-[#6bc2be] bg-[#6bc2be]/15 text-[#e2f6f5]'
+                  : 'border-[#1f2733] bg-[#0c1118] text-[#939fae] hover:border-[#364457]'
+              }`}
+            >
+              ANOMALIES &amp; OBSERVER ({anomalyCount}
+              {observerCount > 0 ? ` · OBS ${observerCount}` : ''})
+            </button>
+          </div>
         </div>
         <div className="text-right">
-          <strong className="font-mono text-2xl tabular-nums text-[#eab867]">{state.discoveries.length}</strong>
-          <span className="block font-mono text-[11px] text-[#939fae]">RECORDED LEADS</span>
+          <strong className="font-mono text-2xl tabular-nums text-[#eab867]">
+            {journalTab === 'leads' ? state.discoveries.length : anomalyCount}
+          </strong>
+          <span className="block font-mono text-[11px] text-[#939fae]">
+            {journalTab === 'leads' ? 'RECORDED LEADS' : 'LOGGED ANOMALIES'}
+          </span>
         </div>
       </header>
 
+      {journalTab === 'anomalies' ? (
+        <AnomalyJournalSection
+          state={state}
+          settings={settings}
+          onUpdateStatus={onUpdateAnomalyStatus}
+          onUpdateNote={onUpdateAnomalyNote}
+          onPinEvidence={onPinEvidence}
+          onUnlockObserverSynthesis={onUnlockObserverSynthesis}
+          onReplaySequence={onReplaySequence}
+          onOpenSignalOs={onOpenSignalOs}
+        />
+      ) : (
       <div className="grid gap-6 lg:grid-cols-[1.2fr_1fr]">
         <section className="space-y-3">
           <p className="font-mono text-xs tracking-widest text-[#939fae]">ACTIVE THREAD · {ep.code}</p>
@@ -1072,6 +1414,82 @@ export function JournalPanel({ state }: { state: GameState }) {
             </ul>
           </section>
 
+          <section className="border border-[#1f2733] bg-[#0c1118] p-4 space-y-2.5">
+            <p className="font-mono text-xs tracking-widest text-[#5ba4a4]">
+              RELATIONSHIP MILESTONES &amp; PROMISES
+            </p>
+            {(state.promises ?? []).length > 0 && (
+              <div className="space-y-1.5 border-b border-[#1a222d] pb-2.5">
+                {(state.promises ?? []).map((pr) => {
+                  const pName = PEOPLE.find((p) => p.id === pr.personId)?.name ?? pr.personId;
+                  return (
+                    <div
+                      key={pr.id}
+                      className="flex items-start justify-between gap-2 bg-[#080c12] px-2.5 py-1.5 text-xs"
+                    >
+                      <span className="text-[#cbd5e1]">
+                        <strong className="font-mono text-[10px] text-[#eab867]">
+                          {pr.madeInEpisode} · {pName.split(' ')[0]}:{' '}
+                        </strong>
+                        {pr.summary}
+                      </span>
+                      <span
+                        className={`shrink-0 font-mono text-[10px] ${
+                          pr.status === 'fulfilled'
+                            ? 'text-[#8ad9a7]'
+                            : pr.status === 'broken'
+                            ? 'text-[#f29688]'
+                            : 'text-[#eab867]'
+                        }`}
+                      >
+                        {pr.status === 'fulfilled'
+                          ? 'KEPT'
+                          : pr.status === 'broken'
+                          ? 'BROKEN'
+                          : 'OPEN'}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+            {(state.relationshipLog ?? []).length === 0 ? (
+              <p className="text-xs text-[#667282]">
+                Meaningful shifts—disclosures, contradictions, alliances, and promises—will log here.
+              </p>
+            ) : (
+              <div className="space-y-2">
+                {(state.relationshipLog ?? []).slice(0, 10).map((entry) => (
+                  <div key={entry.id} className="border-b border-[#1a222d] pb-1.5 last:border-0 text-xs">
+                    <span className="font-mono text-[10px] text-[#5ba4a4]">
+                      {entry.episodeCode} · {entry.kind.replace('_', ' ').toUpperCase()} ·{' '}
+                    </span>
+                    <span className="text-[#cbd5e1]">{entry.text}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+
+          {(state.missedOptionalConvos ?? []).length > 0 && (
+            <details className="border border-[#1f2733] bg-[#0a0e15] p-4 text-xs">
+              <summary className="cursor-pointer font-mono text-[11px] tracking-widest text-[#939fae] hover:text-[#eab867]">
+                MISSED OPTIONAL THREADS ({(state.missedOptionalConvos ?? []).length}) · SPOILER-SAFE
+              </summary>
+              <p className="mt-2 text-[11px] text-[#667282]">
+                Optional conversations you passed by—none of these block story completion, and all remain available via chapter replay or a Second Cycle.
+              </p>
+              <ul className="mt-2 space-y-1.5 text-[#a9b4c2]">
+                {(state.missedOptionalConvos ?? []).map((m) => (
+                  <li key={m.id} className="border-l border-[#2c3849] pl-2">
+                    <span className="font-mono text-[10px] text-[#d99b43]">{m.episodeCode}: </span>
+                    {m.hint}
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
+
           <section className="border border-[#1f2733] bg-[#0c1118] p-4 space-y-2">
             <p className="font-mono text-xs tracking-widest text-[#939fae]">CONSEQUENCES</p>
             {state.consequences.length === 0 ? (
@@ -1089,6 +1507,7 @@ export function JournalPanel({ state }: { state: GameState }) {
           </section>
         </aside>
       </div>
+      )}
     </div>
   );
 }

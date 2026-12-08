@@ -31,6 +31,79 @@ import {
   higherDifficulty,
 } from '../src/data/benchmarkEnrichments';
 import {
+  CHARACTER_PROFILES,
+  CHARACTER_PROPAGATION_RULES,
+  EVIDENCE_REACTIONS,
+  OPTIONAL_CONVERSATIONS,
+  WITNESS_STATEMENTS,
+} from '../src/data/characterIntelligence';
+import {
+  applyDecisionToCharacters,
+  applyDialogueInteraction,
+  applyOptionalConversation,
+  applyStatementChallenge,
+  canCharacterKnowEvent,
+  describeRelationship,
+  evaluateAndApplyEvidencePresentation,
+  getAvailableOptionalConvos,
+  getCharacterState,
+  getMemoryGreeting,
+  isSecondCycleActive,
+} from '../src/logic/characterEngine';
+import {
+  AUDIO_LAB_TRACKS,
+  CLASSIFIED_ARCHIVE_RECORDS,
+  NETWORK_NODES,
+  PHOTO_LAB_CASES,
+  RECOVERY_CASES,
+  SCANNER_FREQUENCIES,
+  SIGNAL_OS_APPS,
+  SIGNAL_OS_FILES,
+  SIGNAL_OS_MESSAGES,
+  SURVEILLANCE_FEEDS,
+  VFS_DIRECTORIES,
+} from '../src/data/signalOsData';
+import {
+  checkAudioTrackSolution,
+  computeClearanceLevel,
+  getAvailableMessages,
+  getSignalOsState,
+  getTemporalLogEntries,
+  getVisibleFiles,
+  resolveOsTheme,
+  validateFictionalAuthCode,
+} from '../src/logic/signalOsEngine';
+import {
+  getTerminalAutocomplete,
+} from '../src/logic/terminalCommands';
+import {
+  ANOMALY_REGISTRY,
+  CHARACTER_PSYCH_MOMENTS,
+  LOCATION_MEMORY_SHIFTS,
+  MOTIF_REGISTRY,
+  OBSERVER_EFFECT_STEPS,
+  PSYCH_SEQUENCES,
+  TEMPORAL_ECHO_REGISTRY,
+  UNRELIABLE_RECORDS,
+} from '../src/data/psychologicalData';
+import {
+  applyAnomalyInvestigationAction,
+  canUnlockObserverSynthesis,
+  computePsychologicalTension,
+  createInitialPsychologicalState,
+  deterministicRand,
+  evaluateSafetyGate,
+  getAnomalyEligibilityList,
+  getCharacterReactionToAnomaly,
+  getEffectivePsychSettings,
+  getMotifProgressionStage,
+  getPsychologicalState,
+  recordLocationVisit,
+  recordTriggeredAnomaly,
+  registerSignalOsKernelAnomaly,
+  selectNextAtmosphericEvent,
+} from '../src/logic/atmosphereDirector';
+import {
   computeCaseResolution,
   computeRoute,
   createInitialGameState,
@@ -266,6 +339,7 @@ test('evaluateArcadeSecrets unlocks all 3 cabinet secrets at threshold scores', 
     fisher: 0,
     defender: 0,
     nullascii: 0,
+    drive: 0,
   };
   assert.deepEqual(evaluateArcadeSecrets(zeroScores, []), []);
   const s1 = evaluateArcadeSecrets({ ...zeroScores, snake: 150 }, []);
@@ -312,6 +386,667 @@ test('Character epilogues and exportable dossier report generate cleanly for all
     assert.ok(report.includes(end.code));
     assert.ok(report.includes('Martha'));
   });
+});
+
+test('Character Intelligence data integrity: profiles, statements, reactions, propagation, and optional threads', () => {
+  const personIds = new Set(PEOPLE.map((p) => p.id));
+  const episodeIds = new Set(EPISODES.map((e) => e.id));
+  const evidenceIds = new Set(EVIDENCE_NODES.map((e) => e.id));
+  const itemIds = new Set(INVENTORY_ITEMS.map((i) => i.id));
+  const theoryIds = new Set(THEORIES.map((t) => t.id));
+  const validTargets = new Set([...evidenceIds, ...itemIds]);
+
+  // Every canonical cast member has a complete behavioral profile
+  PEOPLE.forEach((p) => {
+    const prof = CHARACTER_PROFILES[p.id];
+    assert.ok(prof, `Missing CHARACTER_PROFILES entry for ${p.id}`);
+    assert.ok(prof.motivations.length >= 1);
+    assert.ok(prof.unresolvedQuestions.length >= 1);
+    assert.ok(prof.silenceReply.length > 10);
+    assert.ok(prof.earlyExitReply.length > 10);
+    assert.ok(prof.secondCycleEcho.length > 10);
+    if (prof.hiddenObjectiveTheoryId) {
+      assert.ok(theoryIds.has(prof.hiddenObjectiveTheoryId), `Bad hiddenObjectiveTheoryId on ${p.id}`);
+    }
+    prof.confirmedFamilyTies.forEach((t) => {
+      if (t.secretTheoryId) {
+        assert.ok(theoryIds.has(t.secretTheoryId), `Bad family tie theoryId on ${p.id}`);
+      }
+    });
+  });
+
+  // Propagation rules reference valid cast members
+  CHARACTER_PROPAGATION_RULES.forEach((r) => {
+    assert.ok(personIds.has(r.sourcePersonId), `Bad sourcePersonId: ${r.sourcePersonId}`);
+    assert.ok(personIds.has(r.targetPersonId), `Bad targetPersonId: ${r.targetPersonId}`);
+    assert.notEqual(r.sourcePersonId, r.targetPersonId);
+  });
+
+  // Witness statements reference valid cast, episodes, and contradicting targets
+  const stmtIds = new Set<string>();
+  WITNESS_STATEMENTS.forEach((s) => {
+    assert.ok(!stmtIds.has(s.id), `Duplicate statement id: ${s.id}`);
+    stmtIds.add(s.id);
+    assert.ok(personIds.has(s.personId), `Bad statement personId: ${s.personId}`);
+    assert.ok(episodeIds.has(s.episodeId), `Bad statement episodeId: ${s.episodeId}`);
+    if (s.contradictsEvidenceId) {
+      assert.ok(
+        validTargets.has(s.contradictsEvidenceId),
+        `Bad statement contradictsEvidenceId: ${s.contradictsEvidenceId}`
+      );
+    }
+  });
+
+  // Evidence reactions reference valid cast, targets, disclosures, and contradictions
+  EVIDENCE_REACTIONS.forEach((rx) => {
+    assert.ok(personIds.has(rx.personId), `Bad reaction personId: ${rx.personId}`);
+    assert.ok(validTargets.has(rx.targetId), `Bad reaction targetId: ${rx.targetId}`);
+    if (rx.unlocksContradictionId) {
+      assert.ok(stmtIds.has(rx.unlocksContradictionId), `Bad reaction contradictionId: ${rx.unlocksContradictionId}`);
+    }
+    if (rx.disclosesId) {
+      assert.ok(
+        CHARACTER_PROFILES[rx.personId].disclosures[rx.disclosesId],
+        `Missing disclosure ${rx.disclosesId} on ${rx.personId}`
+      );
+    }
+  });
+
+  // Optional conversations reference valid cast, episodes, evidence, and disclosures
+  const optIds = new Set<string>();
+  OPTIONAL_CONVERSATIONS.forEach((oc) => {
+    assert.ok(!optIds.has(oc.id), `Duplicate optional convo id: ${oc.id}`);
+    optIds.add(oc.id);
+    assert.ok(personIds.has(oc.personId), `Bad optional personId: ${oc.personId}`);
+    assert.ok(episodeIds.has(oc.episodeId), `Bad optional episodeId: ${oc.episodeId}`);
+    if (oc.requiresEvidenceId) {
+      assert.ok(evidenceIds.has(oc.requiresEvidenceId), `Bad optional requiresEvidenceId: ${oc.requiresEvidenceId}`);
+    }
+    if (oc.disclosesId) {
+      assert.ok(
+        CHARACTER_PROFILES[oc.personId].disclosures[oc.disclosesId],
+        `Missing optional disclosure ${oc.disclosesId} on ${oc.personId}`
+      );
+    }
+  });
+});
+
+test('Character engine: multi-dimensional state, narrative descriptors, gradual deltas & duplicate-safe memory', () => {
+  const s0 = createInitialGameState('Jonas');
+  const ep1 = EPISODES[0]; // s1e1 with Inspector Voss
+  const node = ep1.dialogue![0];
+  const opt = node.options[0];
+
+  const first = applyDialogueInteraction(s0, ep1, node, opt);
+  const vossAfter1 = first.characterStates[node.personId];
+  assert.ok(vossAfter1.memories.length >= 1);
+  assert.equal(first.relations[node.personId], vossAfter1.trust);
+  assert.ok(describeRelationship(vossAfter1).label.length > 0);
+
+  // Repeating the exact same option must NOT double-apply memory or metric drift
+  const s1 = { ...s0, characterStates: first.characterStates, relations: first.relations, relationshipLog: first.relationshipLog };
+  const second = applyDialogueInteraction(s1, ep1, node, opt);
+  assert.equal(second.characterStates[node.personId].memories.length, vossAfter1.memories.length);
+  assert.equal(second.characterStates[node.personId].trust, vossAfter1.trust);
+
+  // Narrative descriptors cover distinct relationship bands
+  assert.equal(describeRelationship({ ...vossAfter1, hostility: 75 }).label, 'Actively hostile');
+  assert.equal(
+    describeRelationship({ ...vossAfter1, hostility: 5, trust: 76, attachment: 80 }).label,
+    'Unexpectedly protective'
+  );
+  assert.equal(
+    describeRelationship({ ...vossAfter1, hostility: 5, trust: 75, suspicion: 20, cooperation: 70, attachment: 40 }).label,
+    'Open and cooperative'
+  );
+});
+
+test('Evidence presentation: strong match, duplicate guard, weak rejection & temporal anachronism safeguard', () => {
+  assert.equal(canCharacterKnowEvent('emil', 1920, 2019), false);
+  assert.equal(canCharacterKnowEvent('emil', 1920, 1986), false);
+  assert.equal(canCharacterKnowEvent('emil', 1920, 1920), true);
+  assert.equal(canCharacterKnowEvent('hannah', 1986, 2019), false);
+  assert.equal(canCharacterKnowEvent('voss', 1986, 2019), false);
+  assert.equal(canCharacterKnowEvent('maren', 1953, 2019), false);
+  assert.equal(canCharacterKnowEvent('operator', 1920, 2019), true);
+
+  const s0 = createInitialGameState('Martha');
+  const firstRx = EVIDENCE_REACTIONS[0];
+  const ep = EPISODES.find((e) => e.year >= (firstRx.minYear ?? 1986)) ?? EPISODES[0];
+
+  // Strong match
+  const strong = evaluateAndApplyEvidencePresentation(s0, ep, firstRx.personId, firstRx.targetId);
+  assert.equal(strong.matched, true);
+  assert.equal(strong.alreadyPresented, false);
+
+  // Duplicate guard
+  const sAfterStrong = {
+    ...s0,
+    characterStates: strong.characterStates,
+    relations: strong.relations,
+    discoveredContradictions: strong.discoveredContradictions,
+    relationshipLog: strong.relationshipLog,
+  };
+  const dup = evaluateAndApplyEvidencePresentation(sAfterStrong, ep, firstRx.personId, firstRx.targetId);
+  assert.equal(dup.alreadyPresented, true);
+  assert.equal(
+    dup.characterStates[firstRx.personId].trust,
+    strong.characterStates[firstRx.personId].trust
+  );
+
+  // Weak/irrelevant item raises suspicion without giving free confession
+  const ep1986 = EPISODES[0];
+  const vossBefore = getCharacterState(s0, 'voss');
+  const weak = evaluateAndApplyEvidencePresentation(s0, ep1986, 'voss', 'item_flashlight');
+  assert.equal(weak.matched, false);
+  assert.equal(weak.alreadyPresented, false);
+  assert.ok(weak.characterStates.voss.suspicion > vossBefore.suspicion);
+
+  // Future artifact presented in 1920 triggers explicit temporal anachronism
+  const ep1920 = EPISODES.find((e) => e.year === 1920)!;
+  const ev2019 = EVIDENCE_NODES.find((e) => e.year === 2019)!;
+  const ana = evaluateAndApplyEvidencePresentation(s0, ep1920, 'emil', ev2019.id);
+  assert.equal(ana.anachronism, true);
+});
+
+test('Promises, statement challenges, Second Cycle echoes & v1->v2 save compatibility', () => {
+  let st = createInitialGameState('Noah');
+  assert.equal(isSecondCycleActive(st), false);
+
+  // Second Cycle echoes stay hidden during first cycle
+  const scDef = OPTIONAL_CONVERSATIONS.find((c) => c.requiresSecondCycle)!;
+  const epSc = EPISODES.find((e) => e.id === scDef.episodeId)!;
+  assert.equal(
+    getAvailableOptionalConvos(epSc.id, scDef.personId, st).some((x) => x.def.id === scDef.id),
+    false
+  );
+  const stCycle2 = { ...st, cycleCount: 2, unlockedEndings: ['end_loop'] };
+  assert.equal(isSecondCycleActive(stCycle2), true);
+  assert.equal(
+    getAvailableOptionalConvos(epSc.id, scDef.personId, stCycle2).some((x) => x.def.id === scDef.id),
+    true
+  );
+
+  // Create & verify a promise lifecycle + memory greeting
+  const promDef = OPTIONAL_CONVERSATIONS.find((c) => c.createsPromise?.id === 'prom_maren_archive')!;
+  const promEp = EPISODES.find((e) => e.id === promDef.episodeId)!;
+  const optRes = applyOptionalConversation(st, promEp, promDef);
+  assert.equal(optRes.applied, true);
+  assert.equal(optRes.promises.some((p) => p.id === 'prom_maren_archive' && p.status === 'active'), true);
+  st = { ...st, ...optRes };
+
+  // Resolving s2e4 decision updates promise and logs missed optional threads
+  const s2e4 = EPISODES.find((e) => e.id === 's2e4')!;
+  const decRes = applyDecisionToCharacters(st, s2e4, s2e4.choices[0]);
+  const resolved = decRes.promises.find((p) => p.id === 'prom_maren_archive');
+  assert.ok(resolved && (resolved.status === 'fulfilled' || resolved.status === 'broken'));
+  const stAfterDec = { ...st, ...decRes };
+  const greeting = getMemoryGreeting('maren', EPISODES[9], stAfterDec);
+  assert.ok(greeting && greeting.kind === 'promise');
+
+  // Statement challenge records contradiction cleanly and is duplicate-safe
+  const stmt = WITNESS_STATEMENTS.find((s) => Boolean(s.contradictsEvidenceId))!;
+  const ch1 = applyStatementChallenge(st, EPISODES[0], stmt);
+  assert.equal(ch1.applied, true);
+  assert.ok(ch1.discoveredContradictions.includes(stmt.id));
+  const ch2 = applyStatementChallenge({ ...st, ...ch1 }, EPISODES[0], stmt);
+  assert.equal(ch2.applied, false);
+
+  // Legacy v1 save migration backfills saveSchemaVersion: 2 and characterStates from relations
+  const migrated = normalizeGameState({
+    playerName: 'Claudia',
+    currentEpisodeIndex: 2,
+    relations: { voss: 72, maren: 41 },
+  });
+  assert.equal(migrated.saveSchemaVersion, 2);
+  assert.equal(migrated.cycleCount, 1);
+  assert.equal(migrated.characterStates?.voss.trust, 72);
+  assert.equal(migrated.characterStates?.maren.trust, 41);
+  const exported = exportSaveCode({ ...stAfterDec, discoveredContradictions: ch1.discoveredContradictions });
+  assert.ok(exported.includes('"version": 2'));
+  const reimported = parseImportedSave(exported);
+  assert.equal(reimported.ok, true);
+  if (reimported.ok) {
+    assert.ok(reimported.state.discoveredContradictions?.includes(stmt.id));
+    assert.equal(reimported.state.promises?.length, stAfterDec.promises?.length);
+  }
+});
+
+test('SignalOS 2.0 data integrity & canonical cross-references', () => {
+  const evIds = new Set(EVIDENCE_NODES.map((e) => e.id));
+  const tlIds = new Set(TIMELINE_EVENTS.map((t) => t.id));
+  const personIds = new Set(PEOPLE.map((p) => p.id));
+  const dirSet = new Set<string>(VFS_DIRECTORIES);
+
+  assert.equal(SIGNAL_OS_APPS.length, 13);
+  assert.equal(new Set(SIGNAL_OS_APPS.map((a) => a.id)).size, 13);
+
+  const fileIds = new Set<string>();
+  for (const f of SIGNAL_OS_FILES) {
+    assert.equal(fileIds.has(f.id), false, `Duplicate virtual file id: ${f.id}`);
+    fileIds.add(f.id);
+    assert.equal(dirSet.has(f.dir), true, `Unknown VFS dir ${f.dir} on ${f.id}`);
+    if (f.linkedEvidenceId) {
+      assert.equal(evIds.has(f.linkedEvidenceId), true, `Bad linkedEvidenceId ${f.linkedEvidenceId} on ${f.id}`);
+    }
+    if (f.linkedTimelineId) {
+      assert.equal(tlIds.has(f.linkedTimelineId), true, `Bad linkedTimelineId ${f.linkedTimelineId} on ${f.id}`);
+    }
+  }
+
+  assert.equal(new Set(CLASSIFIED_ARCHIVE_RECORDS.map((r) => r.id)).size, CLASSIFIED_ARCHIVE_RECORDS.length);
+  for (const r of CLASSIFIED_ARCHIVE_RECORDS) {
+    if (r.linkedEvidenceId) {
+      assert.equal(evIds.has(r.linkedEvidenceId), true, `Bad archive evidence ${r.linkedEvidenceId}`);
+    }
+  }
+
+  assert.equal(new Set(SIGNAL_OS_MESSAGES.map((m) => m.id)).size, SIGNAL_OS_MESSAGES.length);
+  for (const m of SIGNAL_OS_MESSAGES) {
+    assert.ok(
+      personIds.has(m.fromId) || m.fromId === 'anonymous' || m.fromId === 'system',
+      `Unknown message sender ${m.fromId}`
+    );
+  }
+
+  assert.equal(AUDIO_LAB_TRACKS.length, 5);
+  assert.equal(PHOTO_LAB_CASES.length, 4);
+  assert.ok(SCANNER_FREQUENCIES.some((s) => s.freq === 86.6));
+  assert.equal(NETWORK_NODES.length, 9);
+  assert.equal(RECOVERY_CASES.length, 4);
+  assert.equal(SURVEILLANCE_FEEDS.length, 5);
+});
+
+test('SignalOS 2.0 clearance progression, fictional auth codes & era themes', () => {
+  const s0 = createInitialGameState('Jonas');
+  assert.equal(computeClearanceLevel(s0), 'guest');
+
+  // Fictional auth codes validate cleanly and reject unknown inputs
+  assert.equal(validateFictionalAuthCode('0212-IRON').grants, 'investigator');
+  assert.equal(validateFictionalAuthCode('warden 33').grants, 'operator');
+  assert.equal(validateFictionalAuthCode('zero-beat').grants, 'admin');
+  assert.equal(validateFictionalAuthCode('ORIGIN-1920').grants, 'classified');
+  assert.equal(validateFictionalAuthCode('not-a-real-key').ok, false);
+
+  const sInv = {
+    ...s0,
+    signalOs: { ...getSignalOsState(s0), unlockedClearanceCodes: ['0212-IRON'] },
+  };
+  assert.equal(computeClearanceLevel(sInv), 'investigator');
+
+  const sCls = {
+    ...s0,
+    signalOs: { ...getSignalOsState(s0), unlockedClearanceCodes: ['ORIGIN-1920'] },
+  };
+  assert.equal(computeClearanceLevel(sCls), 'classified');
+
+  // Auto theme adapts to episode year / echo state
+  const ep1986 = EPISODES.find((e) => e.year === 1986)!;
+  const ep2019 = EPISODES.find((e) => e.year === 2019)!;
+  assert.equal(resolveOsTheme(s0, ep1986), '1986_classic');
+  assert.equal(resolveOsTheme(s0, ep2019), '2019_archive');
+  const sForced2052 = {
+    ...s0,
+    signalOs: {
+      ...getSignalOsState(s0),
+      settings: { ...getSignalOsState(s0).settings, theme: '2052_recovery' as const },
+    },
+  };
+  assert.equal(resolveOsTheme(sForced2052, ep1986), '2052_recovery');
+});
+
+test('SignalOS 2.0 VFS filtering, Terminal 2.0 commands & autocomplete', () => {
+  const s0 = createInitialGameState('Martha');
+  const ep0 = EPISODES[0];
+
+  // Hidden .ECHO_000 files stay hidden without showHidden / Second Cycle
+  const defaultFiles = getVisibleFiles(s0);
+  assert.equal(defaultFiles.some((x) => x.file.dir === '/SIGNAL_OS/.ECHO_000'), false);
+
+  // Deleted trash files appear in TRASH filter
+  const trashFiles = getVisibleFiles(s0, { dir: 'TRASH' });
+  assert.ok(trashFiles.length > 0);
+  assert.ok(trashFiles.every((x) => x.deleted));
+
+  // Terminal 2.0 navigation, auth, app launch, legacy compatibility & autocomplete
+  const pwdRes = evaluateTerminalCommand({
+    raw: 'pwd',
+    state: s0,
+    episode: ep0,
+    routeId: 'OBSERVER',
+    puzzleDifficulty: 'standard',
+    cwd: '/SIGNAL_OS',
+  });
+  assert.ok(pwdRes.reply.includes('/SIGNAL_OS'));
+
+  const cdRes = evaluateTerminalCommand({
+    raw: 'cd SYSTEM',
+    state: s0,
+    episode: ep0,
+    routeId: 'OBSERVER',
+    puzzleDifficulty: 'standard',
+    cwd: '/SIGNAL_OS',
+  });
+  assert.equal(cdRes.newCwd, '/SIGNAL_OS/SYSTEM');
+
+  const authRes = evaluateTerminalCommand({
+    raw: 'auth 0212-IRON',
+    state: s0,
+    episode: ep0,
+    routeId: 'OBSERVER',
+    puzzleDifficulty: 'standard',
+  });
+  assert.equal(authRes.grantAuthCode, '0212-IRON');
+
+  const openRes = evaluateTerminalCommand({
+    raw: 'open photo',
+    state: s0,
+    episode: ep0,
+    routeId: 'OBSERVER',
+    puzzleDifficulty: 'standard',
+  });
+  assert.equal(openRes.action, 'open_app');
+  assert.equal(openRes.openAppId, 'photo');
+
+  const freqRes = evaluateTerminalCommand({
+    raw: 'freq 86.6',
+    state: s0,
+    episode: ep0,
+    routeId: 'OBSERVER',
+    puzzleDifficulty: 'standard',
+  });
+  assert.ok(freqRes.reply.length > 10);
+
+  const ac = getTerminalAutocomplete('open ph', s0, '/SIGNAL_OS');
+  assert.ok(ac.some((c) => c.toLowerCase().includes('photo')));
+});
+
+test('SignalOS 2.0 Audio Lab solver, Temporal Logbook spoiler safety & legacy save migration', () => {
+  // All 5 Audio Forensics tracks solve cleanly with their canonical target settings
+  for (const track of AUDIO_LAB_TRACKS) {
+    const ok = checkAudioTrackSolution(track, {
+      reversed: Boolean(track.solution.reverse),
+      band: track.solution.band ?? 'all',
+      channel: track.solution.channel ?? 'stereo',
+      noiseReduction: track.solution.minNoiseReduction ?? 0,
+      speed: track.solution.speedMax ?? 1,
+    });
+    assert.equal(ok, true, `Canonical solution failed for audio track ${track.id}`);
+  }
+
+  // Temporal Logbook never leaks uncollected future timeline entries
+  const fresh = createInitialGameState('Ulrich');
+  const freshLog = getTemporalLogEntries(fresh);
+  const unlockedSet = new Set(fresh.unlockedTimeline);
+  for (const row of freshLog) {
+    if (row.id.startsWith('tl_')) {
+      assert.equal(unlockedSet.has(row.id.slice(3)), true, `Leaked locked timeline entry ${row.id}`);
+    }
+  }
+
+  // Second Cycle GhostMail messages stay hidden on first cycle
+  const cycle1Msgs = getAvailableMessages(fresh);
+  assert.equal(cycle1Msgs.some((m) => Boolean(m.requiresSecondCycle)), false);
+
+  // Legacy v1 save migration backfills valid signalOs state & survives export/import
+  const migrated = normalizeGameState({
+    playerName: 'Hannah',
+    currentEpisodeIndex: 1,
+    relations: { voss: 50 },
+  });
+  assert.ok(migrated.signalOs);
+  assert.equal(migrated.signalOs?.cwd, '/SIGNAL_OS');
+  assert.equal(migrated.signalOs?.settings.theme, 'auto');
+
+  const customState = {
+    ...migrated,
+    signalOs: {
+      ...getSignalOsState(migrated),
+      unlockedClearanceCodes: ['0212-IRON'],
+      recoveredFileIds: ['rec_01'],
+      loggedAnomalies: ['anom_clock_2333'],
+    },
+  };
+  const code = exportSaveCode(customState);
+  const parsed = parseImportedSave(code);
+  assert.equal(parsed.ok, true);
+  if (parsed.ok) {
+    assert.ok(parsed.state.signalOs?.unlockedClearanceCodes.includes('0212-IRON'));
+    assert.ok(parsed.state.signalOs?.recoveredFileIds.includes('rec_01'));
+    assert.ok(parsed.state.signalOs?.loggedAnomalies.includes('anom_clock_2333'));
+  }
+});
+
+test('Psychological Immersion data integrity: anomalies, echoes, motifs, Observer Effect & dreams', () => {
+  const evIds = new Set(EVIDENCE_NODES.map((e) => e.id));
+  const personIds = new Set(PEOPLE.map((p) => p.id));
+  const motifIds = new Set(MOTIF_REGISTRY.map((m) => m.id));
+  const obsIds = new Set(OBSERVER_EFFECT_STEPS.map((o) => o.id));
+
+  assert.ok(ANOMALY_REGISTRY.length >= 20);
+  const anomIds = new Set<string>();
+  const coveredArchetypes = new Set<string>();
+  for (const a of ANOMALY_REGISTRY) {
+    assert.equal(anomIds.has(a.id), false, `Duplicate anomaly id ${a.id}`);
+    anomIds.add(a.id);
+    a.archetypes.forEach((arch) => coveredArchetypes.add(arch));
+    if (a.linkedEvidenceId) {
+      assert.equal(evIds.has(a.linkedEvidenceId), true, `Bad linkedEvidenceId on ${a.id}`);
+    }
+    for (const pid of a.relatedPeople) {
+      assert.equal(personIds.has(pid), true, `Bad personId ${pid} on ${a.id}`);
+    }
+    for (const mid of a.motifIds ?? []) {
+      assert.equal(motifIds.has(mid), true, `Bad motifId ${mid} on ${a.id}`);
+    }
+    if (a.observerClueId) {
+      assert.equal(obsIds.has(a.observerClueId), true, `Bad observerClueId on ${a.id}`);
+    }
+    assert.ok(a.accessibleAltText.length > 8);
+    assert.ok(a.audioCaption.length > 5);
+  }
+  for (const arch of ['forest', 'bunker', 'residential', 'powerplant', 'cave', 'hq', 'arcade']) {
+    assert.equal(coveredArchetypes.has(arch), true, `Missing anomaly coverage for ${arch}`);
+  }
+
+  assert.equal(new Set(LOCATION_MEMORY_SHIFTS.map((m) => m.id)).size, LOCATION_MEMORY_SHIFTS.length);
+  assert.equal(new Set(TEMPORAL_ECHO_REGISTRY.map((e) => e.id)).size, TEMPORAL_ECHO_REGISTRY.length);
+  assert.equal(OBSERVER_EFFECT_STEPS.length, 8);
+  assert.equal(PSYCH_SEQUENCES.length, 4);
+  assert.ok(UNRELIABLE_RECORDS.length >= 5);
+  for (const cm of CHARACTER_PSYCH_MOMENTS) {
+    assert.equal(personIds.has(cm.personId), true);
+  }
+});
+
+test('Psychological tension pacing (0..4), season escalation & accessibility preset caps', () => {
+  const s1State = createInitialGameState('Jonas');
+  const s1e1 = EPISODES[0];
+  const tS1 = computePsychologicalTension(s1State, s1e1, 0, { psychIntensity: 'atmospheric' });
+  assert.ok(tS1.level >= 0 && tS1.level <= 2, 'Season 1 must cap ambient tension <= 2');
+
+  const s1Min = computePsychologicalTension(
+    { ...s1State, stats: { ...s1State.stats, paradox: 80 } },
+    s1e1,
+    120,
+    { psychIntensity: 'minimal' }
+  );
+  assert.ok(s1Min.level <= 1, 'Minimal intensity preset must cap tension <= 1');
+
+  const s3e5 = EPISODES[14];
+  const s3High = computePsychologicalTension(
+    {
+      ...s1State,
+      currentEpisodeIndex: 14,
+      stats: { ...s1State.stats, paradox: 70, fear: 40 },
+      discoveredEvidence: EVIDENCE_NODES.slice(0, 10).map((e) => e.id),
+      cycleCount: 2,
+    },
+    s3e5,
+    60,
+    { psychIntensity: 'intense' }
+  );
+  assert.ok(s3High.level >= 3 && s3High.level <= 4);
+
+  // Reduced motion strictly disables shake, distortion & screen interference
+  const effRm = getEffectivePsychSettings({
+    psychIntensity: 'intense',
+    reducedMotion: true,
+    audioEnabled: true,
+  });
+  assert.equal(effRm.toggles.cameraShake, false);
+  assert.equal(effRm.toggles.environmentalDistortions, false);
+  assert.equal(effRm.toggles.screenInterference, false);
+});
+
+test('Atmosphere Director safety gate, cooldowns, one-time persistence & deterministic PRNG', () => {
+  const baseGate = {
+    activePuzzle: false,
+    evidenceInspection: false,
+    mandatoryDialogueChoice: false,
+    activeArcadeGameplay: false,
+    saving: false,
+    loading: false,
+    settingsOpen: false,
+    transitioning: false,
+    tabHidden: false,
+    paused: false,
+    sequenceActive: false,
+  };
+  assert.equal(evaluateSafetyGate(baseGate).allowed, true);
+  assert.equal(evaluateSafetyGate({ ...baseGate, activePuzzle: true }).allowed, false);
+  assert.equal(evaluateSafetyGate({ ...baseGate, activeArcadeGameplay: true }).allowed, false);
+  assert.equal(evaluateSafetyGate({ ...baseGate, evidenceInspection: true }).allowed, false);
+  assert.equal(evaluateSafetyGate({ ...baseGate, mandatoryDialogueChoice: true }).allowed, false);
+  assert.equal(evaluateSafetyGate({ ...baseGate, tabHidden: true }).allowed, false);
+  assert.equal(evaluateSafetyGate({ ...baseGate, saving: true }).allowed, false);
+
+  // One-time anomaly cannot re-trigger after firing; repeatable respects cooldown
+  const epS2 = EPISODES[6];
+  const st = {
+    ...createInitialGameState('Martha'),
+    currentEpisodeIndex: 6,
+    stats: { trust: 50, fear: 25, evidence: 30, paradox: 30 },
+  };
+  const oneTime = ANOMALY_REGISTRY.find((a) => !a.repeatable && a.id === 'an_bunker_observer_reel')!;
+  const now = 1_000_000;
+  const afterOne = {
+    ...st,
+    psychological: recordTriggeredAnomaly(
+      getPsychologicalState(st),
+      oneTime,
+      epS2,
+      'bunker',
+      now
+    ),
+  };
+  const eligAfter = getAnomalyEligibilityList(afterOne, epS2, 'bunker', {}, now + 999_999);
+  const oneRow = eligAfter.find((r) => r.anomaly.id === oneTime.id)!;
+  assert.equal(oneRow.eligible, false);
+  assert.ok(oneRow.reason?.includes('One-time'));
+
+  const rep = ANOMALY_REGISTRY.find((a) => a.repeatable && a.id === 'an_forest_silhouette')!;
+  const afterRep = {
+    ...st,
+    psychological: recordTriggeredAnomaly(getPsychologicalState(st), rep, EPISODES[0], 'forest', now),
+  };
+  const duringCd = getAnomalyEligibilityList(afterRep, EPISODES[0], 'forest', {}, now + 10_000)
+    .find((r) => r.anomaly.id === rep.id)!;
+  assert.equal(duringCd.eligible, false);
+  assert.ok(duringCd.cooldownRemainingMs > 0);
+
+  // Deterministic PRNG produces reproducible sequence & selection
+  assert.equal(deterministicRand(198633, 7), deterministicRand(198633, 7));
+  const pickA = selectNextAtmosphericEvent({
+    state: st,
+    episode: epS2,
+    archetype: 'bunker',
+    nowMs: now,
+    seedStep: 4,
+  });
+  const pickB = selectNextAtmosphericEvent({
+    state: st,
+    episode: epS2,
+    archetype: 'bunker',
+    nowMs: now,
+    seedStep: 4,
+  });
+  assert.deepEqual(pickA?.kind, pickB?.kind);
+});
+
+test('Environmental memory return visits, Observer Effect progression, SignalOS sync & motifs', () => {
+  let psych = createInitialPsychologicalState();
+  const ep = EPISODES[0];
+  const v1 = recordLocationVisit(psych, 'loc_forest', 'forest', ep);
+  assert.equal(v1.next.locationMemory.loc_forest.visits, 1);
+  assert.equal(v1.surfacedShift, null, 'First visit should not report a return-visit shift');
+
+  const v2 = recordLocationVisit(v1.next, 'loc_forest', 'forest', ep);
+  assert.equal(v2.next.locationMemory.loc_forest.visits, 2);
+  assert.ok(v2.surfacedShift !== null, 'Second visit should surface an authored shift');
+  psych = v2.next;
+
+  // Investigate anomalies & cross-sync SignalOS phantom UID 0000 to unlock Observer synthesis
+  const aForest = ANOMALY_REGISTRY.find((a) => a.id === 'an_forest_silhouette')!;
+  const aPhoto = ANOMALY_REGISTRY.find((a) => a.id === 'an_res_photo_figure')!;
+  const aReel = ANOMALY_REGISTRY.find((a) => a.id === 'an_bunker_observer_reel')!;
+  psych = applyAnomalyInvestigationAction(psych, aForest, 'photograph', ep, 'forest').next;
+  psych = applyAnomalyInvestigationAction(psych, aPhoto, 'observe', ep, 'residential').next;
+  psych = applyAnomalyInvestigationAction(psych, aReel, 'record', EPISODES[6], 'bunker').next;
+  const sosSync = registerSignalOsKernelAnomaly(
+    psych,
+    'anom_old_user',
+    'Phantom Account Flicker',
+    'UID 0000 active',
+    ep
+  );
+  assert.equal(sosSync.unlockedObserver, true);
+  psych = sosSync.next;
+  assert.equal(canUnlockObserverSynthesis(psych), true);
+
+  // Motifs escalate smoothly across stages without premature revelation
+  const m33 = MOTIF_REGISTRY.find((m) => m.id === 'motif_33')!;
+  const earlyState = createInitialGameState('Claudia');
+  assert.equal(getMotifProgressionStage(m33, earlyState), 1);
+  const lateState = {
+    ...earlyState,
+    currentEpisodeIndex: 12,
+    discoveredEvidence: ['ev_tunnel_log'],
+  };
+  assert.equal(getMotifProgressionStage(m33, lateState), 3);
+
+  // Character Intelligence timeline boundary respected on 2052 anomaly reaction
+  const voss1986 = getCharacterReactionToAnomaly('voss', 'an_bunker_timestamp_2052', 1986);
+  assert.ok(voss1986 && voss1986.skeptical === true);
+});
+
+test('Psychological Immersion legacy save migration & export/import round-trip', () => {
+  const migrated = normalizeGameState({
+    playerName: 'Noah',
+    currentEpisodeIndex: 3,
+    relations: { maren: 64 },
+  });
+  assert.ok(migrated.psychological);
+  assert.equal(migrated.psychological?.observerStage, 0);
+  assert.equal(migrated.psychological?.debugSeed, 198633);
+
+  const enriched = {
+    ...migrated,
+    psychological: {
+      ...getPsychologicalState(migrated),
+      observerCluesFound: ['obs_1_forest', 'obs_4_signalos_uid0'],
+      seenSequenceIds: ['seq_familiar_room'],
+      debugSeed: 4242,
+    },
+  };
+  const exported = exportSaveCode(enriched);
+  const parsed = parseImportedSave(exported);
+  assert.equal(parsed.ok, true);
+  if (parsed.ok) {
+    assert.equal(parsed.state.psychological?.observerStage, 2);
+    assert.ok(parsed.state.psychological?.seenSequenceIds.includes('seq_familiar_room'));
+    assert.equal(parsed.state.psychological?.debugSeed, 4242);
+  }
 });
 
 console.log(`\nAll ${passed} integrity & logic suites passed.`);

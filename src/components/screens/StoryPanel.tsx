@@ -28,6 +28,8 @@ import {
 } from '../../data/guidanceSystems';
 import type { CaseFileTab } from '../panels/CaseFilePanel';
 import type {
+  AccessibilitySettings,
+  AnomalyInvestigationAction,
   DialogueOption,
   DiscoveryEntry,
   EpisodeChoice,
@@ -36,12 +38,51 @@ import type {
   Hotspot,
   InvestigatorTag,
   LayoutMode,
+  LocationArchetype,
   PuzzleDifficulty,
   YearKey,
 } from '../../types/game';
+import {
+  ERA_TREATMENTS,
+  getAmbientPropsForEpisode,
+  getEnvironmentProfile,
+  type AmbientPropDef,
+} from '../../data/environmentConfig';
+import type {
+  EnvironmentalAnomalyDef,
+  LocationMemoryShiftDef,
+  PsychSequenceDef,
+  TemporalEchoDef,
+} from '../../data/psychologicalData';
+import {
+  computePsychologicalTension,
+  evaluateSafetyGate,
+  getAvailableSequenceForEpisode,
+  getCharacterPsychMoment,
+  getCharacterReactionToAnomaly,
+  getEffectivePsychSettings,
+  getNextAtmosphereIntervalMs,
+  getPsychologicalState,
+  selectNextAtmosphericEvent,
+} from '../../logic/atmosphereDirector';
+import { PerceptionOverlay } from '../psychological/PerceptionOverlay';
 import { computeCaseResolution, computeRoute } from '../../state/gameReducer';
+import {
+  APPROACH_META,
+  CHARACTER_PROFILES,
+  EMOTION_META,
+} from '../../data/characterIntelligence';
+import {
+  describeRelationship,
+  getAvailableOptionalConvos,
+  getCharacterState,
+  getEncounteredStatements,
+  getMemoryGreeting,
+  inferDialogueApproach,
+} from '../../logic/characterEngine';
 import { SceneArt } from '../visuals/SceneArt';
-import { SceneAtmosphere } from '../visuals/SceneAtmosphere';
+import { SceneAtmosphere, type ScenePropStates } from '../visuals/SceneAtmosphere';
+import { LocationIntroSlate } from '../visuals/CinematicTransitionOverlay';
 import { CharacterPortrait } from '../visuals/CharacterPortraits';
 import { OscilloscopeCanvas } from '../visuals/SignalVisualizers';
 import { PuzzleWorkbench, type PuzzleAssistRequest } from '../puzzles/PuzzleWorkbench';
@@ -83,6 +124,7 @@ type HudPopover = 'objectives' | 'guide' | 'paradox' | 'pinned' | null;
 interface StoryPanelProps {
   state: GameState;
   episode: EpisodeDef;
+  settings?: AccessibilitySettings;
   hintDetail: 'standard' | 'guided';
   puzzleDifficulty: PuzzleDifficulty;
   voiceBroadcasts: boolean;
@@ -125,6 +167,21 @@ interface StoryPanelProps {
   onInspectHotspot: (hs: Hotspot) => void;
   onItemHotspotReaction: (reactionId: string) => void;
   onDialogueOption: (option: DialogueOption) => void;
+  onPresentEvidence?: (
+    personId: string,
+    targetId: string
+  ) =>
+    | {
+        reply: string;
+        matched: boolean;
+        alreadyPresented: boolean;
+        anachronism: boolean;
+        contradictionTitle?: string;
+      }
+    | void;
+  onAskOptionalConvo?: (defId: string) => void;
+  onChallengeStatement?: (statementId: string) => void;
+  onRemainSilent?: (personId: string) => void;
   onSetPersonTag?: (personId: string, tag: InvestigatorTag | null) => void;
   onPuzzleAttempt: (label: string, isCorrect?: boolean) => void;
   onPuzzleSolve: () => void;
@@ -134,11 +191,35 @@ interface StoryPanelProps {
   onMakeDecision: (choice: EpisodeChoice) => void;
   onContinueNextEpisode: () => void;
   onMessage: (type: 'UPDATE' | 'ERROR' | 'SOLVED', title: string, body: string) => void;
+  externalPreviewEvent?:
+    | { kind: 'anomaly'; anomaly: EnvironmentalAnomalyDef }
+    | { kind: 'echo'; echo: TemporalEchoDef }
+    | { kind: 'silence' }
+    | null;
+  onConsumeExternalPreview?: () => void;
+  memoryShift?: LocationMemoryShiftDef | null;
+  onDismissMemoryShift?: () => void;
+  onAnomalyTriggered?: (anomaly: EnvironmentalAnomalyDef, archetype: LocationArchetype) => void;
+  onEchoTriggered?: (echo: TemporalEchoDef, archetype: LocationArchetype) => void;
+  onSilenceTriggered?: (archetype: LocationArchetype) => void;
+  onAnomalyAction?: (
+    anomaly: EnvironmentalAnomalyDef,
+    action: AnomalyInvestigationAction,
+    archetype: LocationArchetype,
+    personId?: string
+  ) => void;
+  onOpenDreamSequence?: (seq: PsychSequenceDef) => void;
+  onDwellChange?: (
+    sec: number,
+    archetype: LocationArchetype,
+    safety: { activePuzzle: boolean; evidenceInspection: boolean; mandatoryDialogueChoice: boolean }
+  ) => void;
 }
 
 function checkDialogueOption(
   opt: DialogueOption,
-  state: GameState
+  state: GameState,
+  showDetailedStats = false
 ): { unlocked: boolean; isSpecial: boolean; badge?: string; lockReason?: string } {
   const isSpecial = !!(
     opt.requiresStat ||
@@ -193,14 +274,18 @@ function checkDialogueOption(
       return {
         unlocked: false,
         isSpecial: true,
-        badge: `${shortName} TRUST ≥ ${opt.requiresRelation.min}`,
-        lockReason: `Requires ${person?.name ?? shortName} trust ${opt.requiresRelation.min}+ (current: ${cur})`,
+        badge: showDetailedStats
+          ? `${shortName} TRUST ≥ ${opt.requiresRelation.min}`
+          : `${shortName} · STRONGER TRUST`,
+        lockReason: showDetailedStats
+          ? `Requires ${person?.name ?? shortName} trust ${opt.requiresRelation.min}+ (current: ${cur})`
+          : `${person?.name ?? shortName} is not comfortable opening up about this yet.`,
       };
     }
     return {
       unlocked: true,
       isSpecial: true,
-      badge: `${shortName} TRUST ${cur}`,
+      badge: showDetailedStats ? `${shortName} TRUST ${cur}` : `${shortName} · TRUSTED`,
     };
   }
   return {
@@ -213,6 +298,7 @@ function checkDialogueOption(
 export function StoryPanel({
   state,
   episode,
+  settings,
   hintDetail,
   puzzleDifficulty,
   voiceBroadcasts,
@@ -255,6 +341,10 @@ export function StoryPanel({
   onInspectHotspot,
   onItemHotspotReaction,
   onDialogueOption,
+  onPresentEvidence,
+  onAskOptionalConvo,
+  onChallengeStatement,
+  onRemainSilent,
   onSetPersonTag,
   onPuzzleAttempt,
   onPuzzleSolve,
@@ -264,6 +354,16 @@ export function StoryPanel({
   onMakeDecision,
   onContinueNextEpisode,
   onMessage,
+  externalPreviewEvent = null,
+  onConsumeExternalPreview,
+  memoryShift = null,
+  onDismissMemoryShift,
+  onAnomalyTriggered,
+  onEchoTriggered,
+  onSilenceTriggered,
+  onAnomalyAction,
+  onOpenDreamSequence,
+  onDwellChange,
 }: StoryPanelProps) {
   const isCockpit = layoutMode !== 'feed';
 
@@ -278,8 +378,39 @@ export function StoryPanel({
   const [activeTab, setActiveTab] = useState<CockpitTab>('scene');
   const [hudPopover, setHudPopover] = useState<HudPopover>(null);
   const [tagPickerOpen, setTagPickerOpen] = useState(false);
+  const [evidenceDrawerOpen, setEvidenceDrawerOpen] = useState(false);
+  const [conversationPaused, setConversationPaused] = useState(false);
+  const [liveFeedback, setLiveFeedback] = useState<{
+    speaker: string;
+    badge: string;
+    text: string;
+    note?: string;
+    tone: 'neutral' | 'match' | 'warn' | 'anachronism';
+  } | null>(null);
+  const [typedLen, setTypedLen] = useState<number>(9999);
+
+  // Cinematic camera, interactive ambient props, location intro slate & rare anomalies
+  const [cameraFocus, setCameraFocus] = useState<{ x: number; y: number } | null>(null);
+  const [cameraShaking, setCameraShaking] = useState(false);
+  const [showLocationSlate, setShowLocationSlate] = useState(true);
+  const [propStates, setPropStates] = useState<ScenePropStates>({});
+  const [activePropNote, setActivePropNote] = useState<{ prop: AmbientPropDef; toggledOn: boolean } | null>(null);
+  const [activeAnomaly, setActiveAnomaly] = useState<EnvironmentalAnomalyDef | null>(null);
+  const [activeEcho, setActiveEcho] = useState<TemporalEchoDef | null>(null);
+  const [activeSilenceCaption, setActiveSilenceCaption] = useState<string | null>(null);
+  const [previewEventMode, setPreviewEventMode] = useState<boolean>(false);
+  const [dwellSeconds, setDwellSeconds] = useState<number>(0);
+  const [tabHidden, setTabHidden] = useState<boolean>(
+    () => typeof document !== 'undefined' && document.visibilityState === 'hidden'
+  );
+  const [silhouetteDismissed, setSilhouetteDismissed] = useState(false);
 
   const sceneToastTimerRef = useRef<number | null>(null);
+  const cameraFocusTimerRef = useRef<number | null>(null);
+  const shakeTimerRef = useRef<number | null>(null);
+  const slateTimerRef = useRef<number | null>(null);
+  const anomalyTimerRef = useRef<number | null>(null);
+  const lastEventRefId = useRef<string | null>(null);
   const swipeStartXRef = useRef<number | null>(null);
   const swipeStartYRef = useRef<number | null>(null);
 
@@ -290,25 +421,322 @@ export function StoryPanel({
 
   const pendingOutcome = state.pendingOutcomeEpisodeId === episode.id;
 
+  const cinematicCameraOn = (settings?.cinematicCamera ?? true) && !(settings?.reducedMotion ?? false);
+  const cameraShakeOn = (settings?.cameraShake ?? true) && !(settings?.reducedMotion ?? false);
+  const letterboxOn = settings?.letterboxing ?? true;
+  const captionsOn = settings?.audioCaptions ?? true;
+
+  // Lock camera completely during puzzle solving, dialogue, reading modals, or reduced motion
+  const cameraLocked =
+    modalBlocked ||
+    puzzleFocus ||
+    !cinematicCameraOn ||
+    (isCockpit && (activeTab === 'talk' || activeTab === 'puzzle'));
+
+  const triggerMicroShake = () => {
+    if (!cameraShakeOn || cameraLocked) return;
+    setCameraShaking(true);
+    if (shakeTimerRef.current !== null) window.clearTimeout(shakeTimerRef.current);
+    shakeTimerRef.current = window.setTimeout(() => {
+      setCameraShaking(false);
+      shakeTimerRef.current = null;
+    }, 390);
+  };
+
   // Reset transient visual & cockpit tab state when changing episodes
   useEffect(() => {
     setActiveDiscovery(null);
     setShowRecent(false);
     setLastReply(null);
+    setLiveFeedback(null);
+    setEvidenceDrawerOpen(false);
+    setConversationPaused(false);
     setSceneToast(null);
     setActiveTab('scene');
     setHudPopover(null);
+    setCameraFocus(null);
+    setActivePropNote(null);
+    setPropStates({});
+    setActiveAnomaly(null);
+    setSilhouetteDismissed(false);
     if (sceneToastTimerRef.current !== null) {
       window.clearTimeout(sceneToastTimerRef.current);
       sceneToastTimerRef.current = null;
     }
+    if (cameraFocusTimerRef.current !== null) {
+      window.clearTimeout(cameraFocusTimerRef.current);
+      cameraFocusTimerRef.current = null;
+    }
   }, [episode.id]);
+
+  // Show crisp LocationIntroSlate briefly when arriving in a new episode or sub-room
+  const activeRoomKey = state.currentRoomByEpisode[episode.id] ?? episode.rooms[0]?.id ?? '';
+  useEffect(() => {
+    setActivePropNote(null);
+    setActiveAnomaly(null);
+    setShowLocationSlate(true);
+    if (slateTimerRef.current !== null) window.clearTimeout(slateTimerRef.current);
+    slateTimerRef.current = window.setTimeout(() => {
+      setShowLocationSlate(false);
+      slateTimerRef.current = null;
+    }, 4550);
+  }, [episode.id, activeRoomKey]);
+
+  const envProfile = useMemo(
+    () =>
+      getEnvironmentProfile(
+        episode.id,
+        episode.locationId,
+        episode.year,
+        activeRoomKey,
+        activeAnomaly?.visualKind === 'era_bleed_2052' ? 2052 : null
+      ),
+    [episode.id, episode.locationId, episode.year, activeRoomKey, activeAnomaly?.visualKind]
+  );
+
+  const eraTreatment = ERA_TREATMENTS[envProfile.era];
+  const ambientProps = useMemo(
+    () => getAmbientPropsForEpisode(episode.id, activeRoomKey),
+    [episode.id, activeRoomKey]
+  );
+
+  const psychState = useMemo(() => getPsychologicalState(state), [state]);
+  const currentTension = useMemo(
+    () => computePsychologicalTension(state, episode, dwellSeconds, settings),
+    [dwellSeconds, episode, settings, state]
+  );
+  const milestoneSequence = useMemo(
+    () => getAvailableSequenceForEpisode(state, episode, settings),
+    [episode, settings, state]
+  );
+
+  // Suspend atmospheric processing when browser tab is inactive
+  useEffect(() => {
+    const onVis = () => setTabHidden(document.visibilityState === 'hidden');
+    document.addEventListener('visibilitychange', onVis);
+    return () => document.removeEventListener('visibilitychange', onVis);
+  }, []);
+
+  // Reset dwell timer & transient overlays on episode/room change
+  useEffect(() => {
+    setDwellSeconds(0);
+    setActiveAnomaly(null);
+    setActiveEcho(null);
+    setActiveSilenceCaption(null);
+    setPreviewEventMode(false);
+  }, [episode.id, activeRoomKey]);
+
+  // Increment dwell counter while actively exploring (every 5s to keep renders light)
+  useEffect(() => {
+    if (tabHidden || modalBlocked) return;
+    const id = window.setInterval(() => {
+      setDwellSeconds((s) => s + 5);
+    }, 5000);
+    return () => window.clearInterval(id);
+  }, [modalBlocked, tabHidden]);
+
+  const activePuzzleGate = puzzleFocus || (isCockpit && activeTab === 'puzzle');
+  const evidenceInspectGate = Boolean(activeDiscovery || activePropNote);
+  const mandatoryChoiceGate = isCockpit && activeTab === 'decide';
+
+  useEffect(() => {
+    onDwellChange?.(dwellSeconds, envProfile.archetype, {
+      activePuzzle: activePuzzleGate,
+      evidenceInspection: evidenceInspectGate,
+      mandatoryDialogueChoice: mandatoryChoiceGate,
+    });
+  }, [
+    activePuzzleGate,
+    dwellSeconds,
+    envProfile.archetype,
+    evidenceInspectGate,
+    mandatoryChoiceGate,
+    onDwellChange,
+  ]);
+
+  // Consume isolated debug-panel previews without modifying production saves/evidence
+  useEffect(() => {
+    if (!externalPreviewEvent) return;
+    const eff = getEffectivePsychSettings(settings);
+    if (anomalyTimerRef.current !== null) window.clearTimeout(anomalyTimerRef.current);
+    setPreviewEventMode(true);
+    setActiveAnomaly(null);
+    setActiveEcho(null);
+    setActiveSilenceCaption(null);
+    if (externalPreviewEvent.kind === 'anomaly') {
+      const a = externalPreviewEvent.anomaly;
+      setSilhouetteDismissed(false);
+      setActiveAnomaly(a);
+      if (a.silenceDipMs) soundEngine.triggerAtmosphericSilence(a.silenceDipMs, 1100);
+      soundEngine.playPsychologicalLayer(a.audioCue, {
+        pan: a.stereoPan,
+        intensity01: eff.audioGainScale,
+        caption: eff.audioCaptions ? a.audioCaption : undefined,
+        allowSudden: eff.toggles.suddenSounds,
+        allowLowFreq: eff.toggles.lowFrequencyAudio,
+      });
+      anomalyTimerRef.current = window.setTimeout(() => {
+        setActiveAnomaly(null);
+        setPreviewEventMode(false);
+      }, Math.max(a.durationMs, 9000));
+    } else if (externalPreviewEvent.kind === 'echo') {
+      const ec = externalPreviewEvent.echo;
+      setActiveEcho(ec);
+      soundEngine.playPsychologicalLayer(ec.audioCue, {
+        intensity01: eff.audioGainScale * 0.85,
+        caption: eff.audioCaptions ? ec.audioCaption : undefined,
+        allowLowFreq: eff.toggles.lowFrequencyAudio,
+      });
+      anomalyTimerRef.current = window.setTimeout(() => {
+        setActiveEcho(null);
+        setPreviewEventMode(false);
+      }, ec.durationMs + 2500);
+    } else if (externalPreviewEvent.kind === 'silence') {
+      const cap = 'Ambient sound drops into deliberate stillness—nothing follows.';
+      setActiveSilenceCaption(cap);
+      soundEngine.triggerAtmosphericSilence(3400, 1400, eff.audioCaptions ? cap : undefined);
+      anomalyTimerRef.current = window.setTimeout(() => {
+        setActiveSilenceCaption(null);
+        setPreviewEventMode(false);
+      }, 4600);
+    }
+    onConsumeExternalPreview?.();
+  }, [externalPreviewEvent, onConsumeExternalPreview, settings]);
+
+  // Central Atmosphere Director: schedules contextual anomalies, temporal echoes, or pure silence
+  useEffect(() => {
+    const gate = evaluateSafetyGate({
+      activePuzzle: activePuzzleGate,
+      evidenceInspection: evidenceInspectGate,
+      mandatoryDialogueChoice: mandatoryChoiceGate,
+      activeArcadeGameplay: false,
+      saving: false,
+      loading: false,
+      settingsOpen: modalBlocked,
+      transitioning: false,
+      tabHidden,
+      paused: modalBlocked,
+      sequenceActive: false,
+    });
+
+    if (!gate.allowed || (isCockpit && activeTab !== 'scene')) {
+      if (!previewEventMode) {
+        setActiveAnomaly(null);
+        setActiveEcho(null);
+        setActiveSilenceCaption(null);
+      }
+      return;
+    }
+
+    if (activeAnomaly || activeEcho || activeSilenceCaption) return;
+
+    const eff = getEffectivePsychSettings(settings);
+    if (!eff.toggles.optionalAnomalies) return;
+
+    const baseDelay = getNextAtmosphereIntervalMs(currentTension.level, settings);
+    const delayMs = baseDelay + Math.floor(Math.random() * 14000);
+
+    const schedule = window.setTimeout(() => {
+      const picked = selectNextAtmosphericEvent({
+        state,
+        episode,
+        archetype: envProfile.archetype,
+        settings,
+        dwellSeconds,
+        lastRefId: lastEventRefId.current,
+      });
+      if (!picked) return;
+      setPreviewEventMode(false);
+      if (anomalyTimerRef.current !== null) window.clearTimeout(anomalyTimerRef.current);
+
+      if (picked.kind === 'silence') {
+        lastEventRefId.current = 'pure_silence';
+        setActiveSilenceCaption(eff.audioCaptions ? picked.caption : null);
+        soundEngine.triggerAtmosphericSilence(
+          picked.holdMs,
+          1400,
+          eff.audioCaptions ? picked.caption : undefined
+        );
+        onSilenceTriggered?.(envProfile.archetype);
+        anomalyTimerRef.current = window.setTimeout(() => {
+          setActiveSilenceCaption(null);
+          anomalyTimerRef.current = null;
+        }, picked.holdMs + 1000);
+        return;
+      }
+
+      if (picked.kind === 'echo') {
+        lastEventRefId.current = picked.echo.id;
+        setActiveEcho(picked.echo);
+        soundEngine.playPsychologicalLayer(picked.echo.audioCue, {
+          intensity01: eff.audioGainScale * 0.85,
+          caption: eff.audioCaptions ? picked.echo.audioCaption : undefined,
+          allowLowFreq: eff.toggles.lowFrequencyAudio,
+        });
+        onEchoTriggered?.(picked.echo, envProfile.archetype);
+        anomalyTimerRef.current = window.setTimeout(() => {
+          setActiveEcho(null);
+          anomalyTimerRef.current = null;
+        }, picked.echo.durationMs + 2200);
+        return;
+      }
+
+      const anom = picked.anomaly;
+      lastEventRefId.current = anom.id;
+      setSilhouetteDismissed(false);
+      setActiveAnomaly(anom);
+      if (anom.silenceDipMs) {
+        soundEngine.triggerAtmosphericSilence(anom.silenceDipMs, 1200);
+      }
+      soundEngine.playPsychologicalLayer(anom.audioCue, {
+        pan: anom.stereoPan,
+        intensity01: eff.audioGainScale,
+        caption: eff.audioCaptions ? anom.audioCaption : undefined,
+        allowSudden: eff.toggles.suddenSounds,
+        allowLowFreq: eff.toggles.lowFrequencyAudio,
+      });
+      onAnomalyTriggered?.(anom, envProfile.archetype);
+      // Give players comfortable time to read/click investigation buttons on investigable anomalies
+      const stayMs = anom.investigable ? Math.max(anom.durationMs, 11500) : anom.durationMs;
+      anomalyTimerRef.current = window.setTimeout(() => {
+        setActiveAnomaly(null);
+        anomalyTimerRef.current = null;
+      }, stayMs);
+    }, delayMs);
+
+    return () => {
+      window.clearTimeout(schedule);
+    };
+  }, [
+    activeAnomaly,
+    activeEcho,
+    activePuzzleGate,
+    activeSilenceCaption,
+    activeTab,
+    currentTension.level,
+    dwellSeconds,
+    envProfile.archetype,
+    episode,
+    evidenceInspectGate,
+    isCockpit,
+    mandatoryChoiceGate,
+    modalBlocked,
+    onAnomalyTriggered,
+    onEchoTriggered,
+    onSilenceTriggered,
+    previewEventMode,
+    settings,
+    state,
+    tabHidden,
+  ]);
 
   useEffect(() => {
     return () => {
-      if (sceneToastTimerRef.current !== null) {
-        window.clearTimeout(sceneToastTimerRef.current);
-      }
+      if (sceneToastTimerRef.current !== null) window.clearTimeout(sceneToastTimerRef.current);
+      if (cameraFocusTimerRef.current !== null) window.clearTimeout(cameraFocusTimerRef.current);
+      if (shakeTimerRef.current !== null) window.clearTimeout(shakeTimerRef.current);
+      if (slateTimerRef.current !== null) window.clearTimeout(slateTimerRef.current);
+      if (anomalyTimerRef.current !== null) window.clearTimeout(anomalyTimerRef.current);
     };
   }, []);
 
@@ -449,6 +877,33 @@ export function StoryPanel({
     return [...activeDialogueNode.options, ...extras];
   }, [activeDialogueNode, episode.id, dialogueIdx]);
   const transcript = state.dialogueTranscripts[episode.id] ?? [];
+  const typewriterEnabled =
+    (settings?.typewriterDialogue ?? true) && !(settings?.reducedMotion ?? false);
+  const showDetailedRelStats = settings?.showDetailedRelationshipStats ?? false;
+
+  useEffect(() => {
+    setConversationPaused(false);
+    if (!activeDialogueNode) {
+      setTypedLen(9999);
+      return;
+    }
+    const total = activeDialogueNode.text.length;
+    if (!typewriterEnabled) {
+      setTypedLen(total);
+      return;
+    }
+    setTypedLen(0);
+    const id = window.setInterval(() => {
+      setTypedLen((prev) => {
+        if (prev >= total) {
+          window.clearInterval(id);
+          return total;
+        }
+        return Math.min(total, prev + 3);
+      });
+    }, 18);
+    return () => window.clearInterval(id);
+  }, [activeDialogueNode?.id, activeDialogueNode?.text, typewriterEnabled]);
 
   const resolvedTab: CockpitTab = !hasDialogue && activeTab === 'talk' ? 'scene' : activeTab;
 
@@ -609,6 +1064,21 @@ export function StoryPanel({
     if (highlightedHotspotId === hs.id) {
       onClearHighlight?.();
     }
+    setActivePropNote(null);
+    setShowLocationSlate(false);
+    // Gentle camera push-in toward discovered evidence/hotspot
+    if (!cameraLocked) {
+      setCameraFocus({
+        x: ((Math.max(15, Math.min(85, hs.x)) - 50) / 50) * -18,
+        y: ((Math.max(20, Math.min(80, hs.y)) - 50) / 50) * -11,
+      });
+      if (cameraFocusTimerRef.current !== null) window.clearTimeout(cameraFocusTimerRef.current);
+      cameraFocusTimerRef.current = window.setTimeout(() => {
+        setCameraFocus(null);
+        cameraFocusTimerRef.current = null;
+      }, 2800);
+      if (hs.evidenceId) triggerMicroShake();
+    }
     onInspectHotspot(hs);
     setActiveDiscovery({
       id: hs.id,
@@ -626,6 +1096,29 @@ export function StoryPanel({
       setSceneToast(null);
       sceneToastTimerRef.current = null;
     }, 2600);
+  };
+
+  const handleInteractProp = (prop: AmbientPropDef) => {
+    setActiveDiscovery(null);
+    setShowLocationSlate(false);
+    let nextToggle = false;
+    if (prop.toggleKey) {
+      nextToggle = !propStates[prop.toggleKey];
+      setPropStates((prev) => ({ ...prev, [prop.toggleKey!]: nextToggle }));
+    }
+    soundEngine.playPropSfx(prop.kind, prop.caption);
+    setActivePropNote({ prop, toggledOn: nextToggle });
+    if (!cameraLocked) {
+      setCameraFocus({
+        x: ((Math.max(12, Math.min(88, prop.x)) - 50) / 50) * -12,
+        y: ((Math.max(18, Math.min(82, prop.y)) - 50) / 50) * -8,
+      });
+      if (cameraFocusTimerRef.current !== null) window.clearTimeout(cameraFocusTimerRef.current);
+      cameraFocusTimerRef.current = window.setTimeout(() => {
+        setCameraFocus(null);
+        cameraFocusTimerRef.current = null;
+      }, 2200);
+    }
   };
 
   const pinnedNodes = state.pinnedEvidence
@@ -874,20 +1367,61 @@ export function StoryPanel({
         const nx = Math.max(0, Math.min(100, ((e.clientX - r.left) / r.width) * 100));
         const ny = Math.max(0, Math.min(100, ((e.clientY - r.top) / r.height) * 100));
         if (flashlightOn) setBeam({ x: nx, y: ny });
-        if (e.pointerType === 'mouse' && document.documentElement.dataset.reducedMotion !== 'true') {
-          setParallax({ x: ((nx - 50) / 50) * -5, y: ((ny - 50) / 50) * -3.5 });
+        if (
+          activeAnomaly?.visualKind === 'silhouette_vanish' &&
+          !silhouetteDismissed &&
+          Math.hypot(nx - 62, ny - 58) < 13
+        ) {
+          setSilhouetteDismissed(true);
+        }
+        if (e.pointerType === 'mouse' && !cameraLocked) {
+          setParallax({ x: ((nx - 50) / 50) * -5.5, y: ((ny - 50) / 50) * -3.5 });
         }
       }}
       onPointerLeave={() => setParallax({ x: 0, y: 0 })}
     >
+      {/* Low-Poly 3D SceneArt inside Cinematic Camera Wrapper */}
       <div
-        className="h-full w-full transition-transform duration-300 ease-out"
-        style={{ transform: `scale(1.03) translate3d(${parallax.x}px, ${parallax.y}px, 0)` }}
+        className={`h-full w-full ${cameraShaking ? 'cin-micro-shake' : ''}`}
       >
-        <SceneArt theme={episode.artTheme} year={episode.year} roomId={currentRoomId} />
+        <div
+          className={`h-full w-full transition-transform duration-700 ease-out ${
+            !cameraLocked && !cameraFocus ? 'cin-establish-active' : ''
+          }`}
+          style={{
+            transform: cameraLocked
+              ? 'scale(1.01) translate3d(0px, 0px, 0)'
+              : cameraFocus
+              ? `scale(1.085) translate3d(${cameraFocus.x}px, ${cameraFocus.y}px, 0)`
+              : `scale(1.035) translate3d(${parallax.x}px, ${parallax.y}px, 0)`,
+            filter:
+              settings?.highVisibility
+                ? undefined
+                : activeAnomaly?.visualKind === 'era_bleed_2052'
+                ? ERA_TREATMENTS[2052].cssFilter
+                : eraTreatment.cssFilter,
+            transition: 'transform 650ms cubic-bezier(0.22, 1, 0.36, 1), filter 750ms ease',
+          }}
+        >
+          <SceneArt theme={episode.artTheme} year={episode.year} roomId={currentRoomId} />
+        </div>
       </div>
 
-      <SceneAtmosphere year={episode.year} flashlightOn={flashlightOn} beam={beam} />
+      <SceneAtmosphere
+        year={episode.year}
+        flashlightOn={flashlightOn}
+        beam={beam}
+        profile={envProfile}
+        settings={settings}
+        paused={modalBlocked || tabHidden}
+        activeAnomaly={activeAnomaly?.visualKind ?? null}
+        silhouetteDismissed={silhouetteDismissed}
+        propStates={propStates}
+        onThunderStrike={() => {
+          soundEngine.playThunder();
+          triggerMicroShake();
+        }}
+      />
 
       {/* Hidden-Ink / UV Lamp Decals (strictly revealed inside flashlight beam) */}
       {flashlightOn && hiddenInkDecals.length > 0 && (
@@ -923,16 +1457,51 @@ export function StoryPanel({
         />
       )}
 
-      <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#0b1017]/90 via-transparent to-[#07090d]/40" />
+      <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#0b1017]/90 via-transparent to-[#07090d]/42" />
 
-      {/* Top-left overlay cue */}
-      <div className="pointer-events-none absolute top-2.5 left-2.5 flex items-center gap-1.5">
+      {/* Subtle optional cinematic letterboxing during Dialogue / Decision focus */}
+      {letterboxOn && isCockpit && (activeTab === 'talk' || activeTab === 'decide') && (
+        <>
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-x-0 top-0 z-10 h-3 bg-[#030508]/90 transition-all duration-500"
+          />
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-x-0 bottom-0 z-10 h-3 bg-[#030508]/90 transition-all duration-500"
+          />
+        </>
+      )}
+
+      {/* Top-left overlay cues: clue counter + clear mode separation tag */}
+      <div className="pointer-events-none absolute top-2.5 left-2.5 z-10 flex flex-wrap items-center gap-1.5">
         {mode === 'cockpit' && (
-          <span className="border border-[#2c3849]/80 bg-[#07090d]/82 px-2 py-0.5 font-mono text-[10px] tabular-nums text-[#cbd5e1]">
+          <span className="border border-[#2c3849]/80 bg-[#07090d]/84 px-2 py-0.5 font-mono text-[10px] tabular-nums text-[#cbd5e1]">
             <span className={inspected.length >= episode.minInspectToDecide ? 'text-[#77c294]' : 'text-[#eab867]'}>
               {inspected.length}/{totalHotspots}
             </span>{' '}
             CLUES
+          </span>
+        )}
+        {mode === 'cockpit' && (
+          <span
+            className={`hidden border px-2 py-0.5 font-mono text-[10px] tracking-wider sm:inline-block ${
+              activeTab === 'puzzle'
+                ? 'border-[#5ba4a4]/65 bg-[#09181b]/84 text-[#9ee0d8]'
+                : activeTab === 'talk'
+                ? 'border-[#d99b43]/55 bg-[#19130a]/84 text-[#f7dfad]'
+                : activeTab === 'decide'
+                ? 'border-[#c75a4a]/65 bg-[#1b0e0d]/84 text-[#f5b4a9]'
+                : 'border-[#273244]/80 bg-[#07090d]/78 text-[#9fb0c2]'
+            }`}
+          >
+            {activeTab === 'puzzle'
+              ? 'PUZZLE · CAM LOCKED'
+              : activeTab === 'talk'
+              ? 'DIALOGUE · STEADY'
+              : activeTab === 'decide'
+              ? 'DECISION'
+              : `EXPLORE · ${episode.year}`}
           </span>
         )}
         {episode.rooms.length > 1 && !flashlightOn && (
@@ -953,11 +1522,47 @@ export function StoryPanel({
         </div>
       )}
 
-      <span className="pointer-events-none absolute top-2.5 right-2.5 border border-[#2c3849] bg-[#07090d]/85 px-2.5 py-0.5 font-mono text-[10px] tracking-widest text-[#eab867]">
+      <span className="pointer-events-none absolute top-2.5 right-2.5 z-10 border border-[#2c3849] bg-[#07090d]/85 px-2.5 py-0.5 font-mono text-[10px] tracking-widest text-[#eab867]">
         {episode.frequencyCode}
       </span>
 
-      {/* Interactive Scene Hotspots (compact numbered pins on narrow mobile so labels never collide) */}
+      {/* Subtle Interactive Environmental Objects (distinct from primary narrative evidence hotspots) */}
+      {ambientProps.map((prop) => {
+        const isToggled = prop.toggleKey ? Boolean(propStates[prop.toggleKey]) : false;
+        const isActive = activePropNote?.prop.id === prop.id;
+        return (
+          <button
+            key={prop.id}
+            type="button"
+            title={`${prop.label} (${prop.category.toLowerCase()})`}
+            aria-label={`Inspect ${prop.label} — ${prop.category.toLowerCase()} object`}
+            onClick={() => handleInteractProp(prop)}
+            style={{ left: `${prop.x}%`, top: `${prop.y}%` }}
+            className={`group absolute z-10 -translate-x-1/2 -translate-y-1/2 flex items-center gap-1 rounded-full border px-1.5 py-0.5 font-mono text-[10px] transition-all duration-200 ${
+              isActive
+                ? 'border-[#70c7c4] bg-[#0a1d20]/94 text-[#d2faf5] opacity-100'
+                : isToggled
+                ? 'border-[#eab867]/65 bg-[#171209]/85 text-[#f7dfad] opacity-85 hover:opacity-100'
+                : 'border-[#475569]/65 bg-[#070a0f]/62 text-[#b4c0cf] opacity-55 hover:border-[#70c7c4]/75 hover:bg-[#091518]/90 hover:text-[#e2e8f0] hover:opacity-100'
+            }`}
+          >
+            <span
+              className={`inline-block h-1.5 w-1.5 rounded-full ${
+                prop.category === 'EQUIPMENT'
+                  ? 'bg-[#eab867]'
+                  : prop.category === 'STORYTELLING'
+                  ? 'bg-[#70c7c4]'
+                  : 'bg-[#94a3b8]'
+              }`}
+            />
+            <span className="hidden max-w-0 overflow-hidden whitespace-nowrap transition-all duration-200 group-hover:max-w-[116px] group-hover:pr-1 group-focus-visible:max-w-[116px] group-focus-visible:pr-1 sm:inline">
+              {prop.label}
+            </span>
+          </button>
+        );
+      })}
+
+      {/* Interactive Scene Hotspots (primary evidence & narrative clues) */}
       {roomHotspots.map((hs, hsIdx) => {
         const done = inspected.includes(hs.id);
         const hiddenDark = hs.requiresFlashlight && !flashlightOn && !done;
@@ -973,7 +1578,7 @@ export function StoryPanel({
             aria-label={fullLabel}
             onClick={() => handleInspect(hs)}
             style={{ left: `${clampedX}%`, top: `${clampedY}%` }}
-            className={`group absolute -translate-x-1/2 -translate-y-1/2 flex items-center gap-1 border px-2 py-1 font-mono text-[10px] shadow-[0_6px_18px_rgba(0,0,0,0.65)] transition-all duration-150 sm:gap-1.5 sm:px-2.5 sm:py-1.5 sm:text-[11px] ${
+            className={`group absolute z-15 -translate-x-1/2 -translate-y-1/2 flex items-center gap-1 border px-2 py-1 font-mono text-[10px] shadow-[0_6px_18px_rgba(0,0,0,0.65)] transition-all duration-150 sm:gap-1.5 sm:px-2.5 sm:py-1.5 sm:text-[11px] ${
               isSpotlit
                 ? 'z-20 scale-105 border-[#70d6d1] bg-[#0a2326]/96 text-[#d2faf5] ring-2 ring-[#70d6d1]/70 shadow-[0_0_24px_rgba(91,164,164,0.85)]'
                 : done
@@ -1000,12 +1605,141 @@ export function StoryPanel({
         );
       })}
 
+      {/* Compact Ambient Object Inspection Note */}
+      {activePropNote && !activeDiscovery && (
+        <div
+          role="region"
+          aria-label={activePropNote.prop.title}
+          className="absolute right-3 bottom-3 left-3 z-25 max-w-md border border-[#3a4f52] bg-[#070c11]/95 px-3.5 py-2.5 shadow-xl backdrop-blur-xs sm:left-3 sm:right-auto"
+        >
+          <div className="flex items-start justify-between gap-2">
+            <div>
+              <span className="font-mono text-[10px] tracking-[0.18em] text-[#70c7c4]">
+                {activePropNote.prop.category} · OBJECT
+              </span>
+              <strong className="block text-xs font-semibold text-[#f1f5f9]">
+                {activePropNote.prop.title}
+              </strong>
+            </div>
+            <button
+              type="button"
+              aria-label="Close object note"
+              onClick={() => setActivePropNote(null)}
+              className="p-0.5 text-[#939fae] hover:text-[#f1f5f9]"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+          <p className="mt-1 text-xs leading-relaxed text-[#cbd5e1]">
+            {activePropNote.toggledOn || !activePropNote.prop.alternateNote
+              ? activePropNote.prop.note
+              : activePropNote.prop.alternateNote}
+          </p>
+          {activePropNote.prop.eraEchoNote && state.highestEpisodeIndex >= 5 && (
+            <p className="mt-1 font-mono text-[10px] text-[#eab867]">
+              ↳ {activePropNote.prop.eraEchoNote}
+            </p>
+          )}
+        </div>
+      )}
+
       {/* Floating discovery card in cockpit mode */}
       {mode === 'cockpit' && renderDiscoveryCard(true)}
 
+      {/* Cinematic Location Introduction Slate (fades out automatically) */}
+      <LocationIntroSlate
+        year={envProfile.era}
+        locationLabel={episode.locationLabel}
+        roomName={
+          episode.rooms.length > 1
+            ? episode.rooms.find((rm) => rm.id === currentRoomId)?.name
+            : undefined
+        }
+        atmosphereSubtitle={envProfile.atmosphereSubtitle}
+        continuityNote={envProfile.continuityNote}
+        visible={
+          showLocationSlate &&
+          !activeDiscovery &&
+          !activePropNote &&
+          !sceneToast &&
+          (!isCockpit || activeTab === 'scene')
+        }
+      />
+
+      {/* Optional Milestone Temporal Dream Prompt */}
+      {milestoneSequence &&
+        onOpenDreamSequence &&
+        !activeAnomaly &&
+        !activeEcho &&
+        !activeDiscovery &&
+        !activePropNote && (
+          <button
+            type="button"
+            onClick={() => onOpenDreamSequence(milestoneSequence)}
+            className="absolute right-3 bottom-3 z-20 inline-flex items-center gap-1.5 border border-[#eab867]/60 bg-[#0b0f16]/90 px-3 py-1.5 font-mono text-[10px] font-semibold tracking-[0.14em] text-[#f3dfb7] shadow-lg backdrop-blur-sm transition hover:bg-[#eab867]/20"
+            title={milestoneSequence.subtitle}
+          >
+            <Sparkles className="h-3 w-3 text-[#eab867]" />
+            <span>TEMPORAL DREAM READY</span>
+          </button>
+        )}
+
+      {/* Restrained Psychological Perception, Echo, Silence & Anomaly Investigation Overlay */}
+      {!activeDiscovery && !activePropNote && (
+        <PerceptionOverlay
+          settings={settings}
+          activeAnomaly={activeAnomaly}
+          activeEcho={activeEcho}
+          activeSilenceCaption={activeSilenceCaption}
+          memoryShift={memoryShift}
+          previewOnly={previewEventMode}
+          actionsTaken={
+            activeAnomaly
+              ? psychState.anomalyJournal[activeAnomaly.id]?.actionsTaken ?? []
+              : []
+          }
+          onAction={(anom, act) => {
+            if (act === 'ask_char') {
+              if (isCockpit) setActiveTab('talk');
+              const primaryPerson = episode.dialogue?.[0]?.personId ?? anom.relatedPeople[0];
+              onAnomalyAction?.(anom, act, envProfile.archetype, primaryPerson);
+              if (primaryPerson) {
+                const rx = getCharacterReactionToAnomaly(primaryPerson, anom.id, episode.year);
+                const pName = PEOPLE.find((p) => p.id === primaryPerson)?.name ?? primaryPerson;
+                if (rx) {
+                  setLiveFeedback({
+                    speaker: pName,
+                    badge: rx.skeptical ? 'SKEPTICAL REACTION' : 'ANOMALY REACTION',
+                    text: rx.quote,
+                    note: `Logged in Anomaly Journal under "${anom.title}".`,
+                    tone: rx.skeptical ? 'warn' : 'match',
+                  });
+                }
+              }
+              return;
+            }
+            if (act === 'signalos') {
+              onAnomalyAction?.(anom, act, envProfile.archetype);
+              onOpenTerminal?.();
+              return;
+            }
+            onAnomalyAction?.(anom, act, envProfile.archetype);
+          }}
+          onDismissAnomaly={() => {
+            setActiveAnomaly(null);
+            setPreviewEventMode(false);
+          }}
+          onDismissEcho={() => {
+            setActiveEcho(null);
+            setPreviewEventMode(false);
+          }}
+          onDismissMemoryShift={() => onDismissMemoryShift?.()}
+        />
+      )}
+
       {/* Inline discovery toast (suppressed in cockpit when discovery overlay is open) */}
       {sceneToast && !(mode === 'cockpit' && activeDiscovery) && (
-        <div className="pointer-events-none absolute bottom-3 left-3 border border-[#d99b43] bg-[#070a0f]/95 px-3.5 py-2 font-mono">
+        <div className="pointer-events-none absolute bottom-3 left-3 z-25 border-l-2 border-[#d99b43] bg-[#070a0f]/95 px-3.5 py-2 font-mono shadow-lg">
           <span className="block text-[10px] tracking-widest text-[#d99b43]">{sceneToast.type}</span>
           <strong className="text-xs text-[#f0f4f8]">{sceneToast.title}</strong>
         </div>
@@ -1191,14 +1925,341 @@ export function StoryPanel({
 
   const renderDialogueContent = (compact: boolean) => {
     if (!hasDialogue) return null;
-    if (!activeDialogueNode && !lastReply && transcript.length === 0) return null;
+    const fallbackNode = episode.dialogue?.[0] ?? null;
+    const speakerId = activeDialogueNode?.personId ?? fallbackNode?.personId ?? null;
+    if (!activeDialogueNode && !lastReply && !liveFeedback && transcript.length === 0 && !speakerId) {
+      return null;
+    }
+
+    const cs = speakerId ? getCharacterState(state, speakerId) : null;
+    const relDesc = cs ? describeRelationship(cs) : null;
+    const emMeta = cs ? EMOTION_META[cs.emotion] : null;
+    const prof = speakerId ? CHARACTER_PROFILES[speakerId] : undefined;
+    const memGreeting = speakerId ? getMemoryGreeting(speakerId, episode, state) : null;
+    const optConvos = speakerId ? getAvailableOptionalConvos(episode.id, speakerId, state) : [];
+    const witnessStmts = speakerId
+      ? getEncounteredStatements(speakerId, state, episode.index).filter(
+          (s) => Boolean(s.contradictsEvidenceId)
+        )
+      : [];
+    const speakerName =
+      activeDialogueNode?.speaker ??
+      fallbackNode?.speaker ??
+      PEOPLE.find((p) => p.id === speakerId)?.name ??
+      'Contact';
+
+    const presentableItems = [
+      ...state.discoveredEvidence
+        .map((id) => {
+          const ev = EVIDENCE_NODES.find((x) => x.id === id);
+          return ev ? { id: ev.id, title: ev.title, year: ev.year, kind: 'EVIDENCE' as const } : null;
+        })
+        .filter((x): x is NonNullable<typeof x> => Boolean(x)),
+      ...state.inventory
+        .map((id) => {
+          const it = INVENTORY_ITEMS.find((x) => x.id === id);
+          return it ? { id: it.id, title: it.name, year: it.yearOrigin, kind: 'ITEM' as const } : null;
+        })
+        .filter((x): x is NonNullable<typeof x> => Boolean(x)),
+    ];
+
+    const isTyping =
+      Boolean(activeDialogueNode) && typedLen < (activeDialogueNode?.text.length ?? 0);
+    const displayedQuote = activeDialogueNode
+      ? activeDialogueNode.text.slice(0, typedLen)
+      : '';
+
+    const renderFeedbackBanner = () => {
+      if (!liveFeedback) return null;
+      const toneCls =
+        liveFeedback.tone === 'match'
+          ? 'border-[#5ba4a4]/65 bg-[#08171a] text-[#dff7f4]'
+          : liveFeedback.tone === 'anachronism'
+          ? 'border-[#eab867]/75 bg-[#1b1509] text-[#fbe6ba]'
+          : liveFeedback.tone === 'warn'
+          ? 'border-[#b86d42]/65 bg-[#1a110b] text-[#f5ceb4]'
+          : 'border-[#2c3849] bg-[#0b1018] text-[#dbe4ee]';
+      return (
+        <div className={`border p-3 text-xs space-y-1 ${toneCls}`}>
+          <div className="flex items-center justify-between gap-2 font-mono text-[10px]">
+            <span className="tracking-wider uppercase opacity-90">
+              {liveFeedback.badge} · {liveFeedback.speaker}
+            </span>
+            <button
+              type="button"
+              onClick={() => setLiveFeedback(null)}
+              className="opacity-70 hover:opacity-100"
+              aria-label="Dismiss response"
+            >
+              <X className="h-3 w-3" />
+            </button>
+          </div>
+          <p className="leading-relaxed italic">{liveFeedback.text}</p>
+          {liveFeedback.note && (
+            <p className="pt-1 font-mono text-[10px] leading-snug text-[#cbd5e1]">
+              ◇ {liveFeedback.note}
+            </p>
+          )}
+        </div>
+      );
+    };
+
+    const renderEvidenceDrawer = () => {
+      if (!evidenceDrawerOpen || !speakerId || !onPresentEvidence) return null;
+      return (
+        <div className="border border-[#2b394c] bg-[#060a10] p-3 space-y-2.5">
+          <div className="flex items-center justify-between gap-2 border-b border-[#192230] pb-1.5 font-mono text-[10px]">
+            <span className="inline-flex items-center gap-1.5 text-[#eab867]">
+              <Briefcase className="h-3 w-3" />
+              PRESENT EVIDENCE OR ITEM TO {speakerName.toUpperCase()}
+            </span>
+            <button
+              type="button"
+              onClick={() => setEvidenceDrawerOpen(false)}
+              className="text-[#939fae] hover:text-[#f0f4f8]"
+            >
+              Close
+            </button>
+          </div>
+          {presentableItems.length === 0 ? (
+            <p className="text-xs text-[#7c8a9b]">
+              Inspect clues in the scene first to build evidence you can show witnesses.
+            </p>
+          ) : (
+            <div className="grid max-h-48 gap-1.5 overflow-y-auto cockpit-scroll sm:grid-cols-2">
+              {presentableItems.map((entry) => {
+                const shown = cs?.presentedEvidenceIds.includes(entry.id) ?? false;
+                return (
+                  <button
+                    key={entry.id}
+                    type="button"
+                    onClick={() => {
+                      soundEngine.playClick();
+                      const res = onPresentEvidence(speakerId, entry.id);
+                      if (res) {
+                        setLiveFeedback({
+                          speaker: speakerName,
+                          badge: res.anachronism
+                            ? 'TEMPORAL ANACHRONISM'
+                            : res.contradictionTitle
+                            ? `CONTRADICTION · ${res.contradictionTitle}`
+                            : res.matched
+                            ? 'EVIDENCE REACTION'
+                            : res.alreadyPresented
+                            ? 'ALREADY SHOWN'
+                            : 'SKEPTICAL REACTION',
+                          text: res.reply,
+                          tone: res.anachronism
+                            ? 'anachronism'
+                            : res.matched
+                            ? 'match'
+                            : res.alreadyPresented
+                            ? 'neutral'
+                            : 'warn',
+                        });
+                      }
+                    }}
+                    className={`flex items-center justify-between gap-2 border px-2.5 py-2 text-left text-xs transition-colors ${
+                      shown
+                        ? 'border-[#1d2633] bg-[#080c12] text-[#7c8a9b]'
+                        : 'border-[#263244] bg-[#0c121b] text-[#e6eaef] hover:border-[#d99b43] hover:bg-[#17130c]'
+                    }`}
+                  >
+                    <span className="min-w-0 truncate">
+                      <span className="block truncate font-medium">{entry.title}</span>
+                      <span className="font-mono text-[10px] text-[#7c8a9b]">
+                        {entry.kind} · {entry.year}
+                      </span>
+                    </span>
+                    {shown ? (
+                      <Check className="h-3.5 w-3.5 shrink-0 text-[#5aa878]" />
+                    ) : (
+                      <ArrowRight className="h-3 w-3 shrink-0 text-[#d99b43]" />
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+          <p className="font-mono text-[10px] text-[#667282]">
+            Strong matches unlock disclosures or expose contradictions. Weak or unrelated items raise suspicion.
+          </p>
+        </div>
+      );
+    };
+
+    const renderOptionalAndContradictions = () => {
+      if (!speakerId) return null;
+      if (optConvos.length === 0 && witnessStmts.length === 0) return null;
+      return (
+        <div className="space-y-3 border-t border-[#1a222d] pt-3">
+          {optConvos.length > 0 && (
+            <div className="space-y-1.5">
+              <p className="font-mono text-[10px] tracking-[0.16em] text-[#939fae]">
+                OPTIONAL THREADS · {speakerName.toUpperCase()}
+              </p>
+              <div className="space-y-1.5">
+                {optConvos.map(({ def, asked, lockedReason }) => {
+                  const am = APPROACH_META[def.approach];
+                  if (lockedReason) {
+                    return (
+                      <div
+                        key={def.id}
+                        aria-disabled="true"
+                        className="flex items-start justify-between gap-2 border border-dashed border-[#242e3c] bg-[#070a0f] px-3 py-2 text-xs opacity-65"
+                      >
+                        <div className="flex items-start gap-2 min-w-0">
+                          <Lock className="mt-0.5 h-3 w-3 shrink-0 text-[#64748b]" />
+                          <div className="min-w-0">
+                            <span className="block text-[#8c9bae]">{def.label}</span>
+                            <span className="block font-mono text-[10px] text-[#667282]">
+                              {lockedReason}
+                            </span>
+                          </div>
+                        </div>
+                        <span className={`shrink-0 border px-1.5 py-0.5 font-mono text-[10px] ${am.cls}`}>
+                          {am.label}
+                        </span>
+                      </div>
+                    );
+                  }
+                  return (
+                    <button
+                      key={def.id}
+                      type="button"
+                      onClick={() => {
+                        soundEngine.playClick();
+                        if (!asked) onAskOptionalConvo?.(def.id);
+                        setLiveFeedback({
+                          speaker: speakerName,
+                          badge: def.requiresSecondCycle
+                            ? 'SECOND CYCLE ECHO'
+                            : def.createsPromise
+                            ? 'PROMISE RECORDED'
+                            : am.label,
+                          text: def.reply,
+                          note: def.consequenceNote ?? def.createsPromise?.summary,
+                          tone: def.requiresSecondCycle ? 'anachronism' : 'match',
+                        });
+                      }}
+                      className={`flex w-full items-start justify-between gap-2 border px-3 py-2 text-left text-xs transition-colors ${
+                        asked
+                          ? 'border-[#1d2633] bg-[#080c12] text-[#8c9bae] hover:border-[#324052]'
+                          : def.requiresSecondCycle
+                          ? 'border-[#d99b43]/60 bg-[#171209] text-[#fbe3b0] hover:border-[#eab867]'
+                          : 'border-[#253244] bg-[#0b1119] text-[#dce5ef] hover:border-[#5ba4a4] hover:bg-[#0c1a1f]'
+                      }`}
+                    >
+                      <span className="flex items-start gap-2 min-w-0">
+                        {asked ? (
+                          <Check className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#5aa878]" />
+                        ) : def.requiresSecondCycle ? (
+                          <Sparkles className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#eab867]" />
+                        ) : (
+                          <MessageSquare className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#5ba4a4]" />
+                        )}
+                        <span className="min-w-0">
+                          <span className="block">{def.label}</span>
+                          {def.createsPromise && !asked && (
+                            <span className="block font-mono text-[10px] text-[#eab867]">
+                              Commits to a promise · remembered in later episodes
+                            </span>
+                          )}
+                        </span>
+                      </span>
+                      <span className="flex shrink-0 items-center gap-1">
+                        {def.requiresSecondCycle && (
+                          <span className="border border-[#d99b43]/60 bg-[#21180a] px-1.5 py-0.5 font-mono text-[10px] text-[#f7cf80]">
+                            2ND CYCLE
+                          </span>
+                        )}
+                        <span className={`border px-1.5 py-0.5 font-mono text-[10px] ${am.cls}`}>
+                          {asked ? 'RECALL' : am.label}
+                        </span>
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {witnessStmts.length > 0 && (
+            <div className="space-y-1.5">
+              <p className="font-mono text-[10px] tracking-[0.16em] text-[#5ba4a4]">
+                STATEMENT CROSS-CHECK ({witnessStmts.length})
+              </p>
+              {witnessStmts.map((stmt) => {
+                const discovered = (state.discoveredContradictions ?? []).includes(stmt.id);
+                const reqId = stmt.contradictsEvidenceId!;
+                const hasProof =
+                  state.discoveredEvidence.includes(reqId) || state.inventory.includes(reqId);
+                const proofLabel =
+                  EVIDENCE_NODES.find((e) => e.id === reqId)?.title ??
+                  INVENTORY_ITEMS.find((i) => i.id === reqId)?.name ??
+                  reqId;
+                return (
+                  <div
+                    key={stmt.id}
+                    className={`border px-3 py-2 text-xs space-y-1.5 ${
+                      discovered
+                        ? 'border-[#5ba4a4]/45 bg-[#081518]'
+                        : 'border-[#1f2937] bg-[#080c12]'
+                    }`}
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2 font-mono text-[10px]">
+                      <span className="text-[#939fae]">
+                        {stmt.episodeCode} · {stmt.year} STATEMENT
+                      </span>
+                      {discovered && (
+                        <span className="border border-[#5ba4a4]/60 px-1.5 py-0.5 text-[#9ee0d8]">
+                          DISCREPANCY RESOLVED
+                        </span>
+                      )}
+                    </div>
+                    <p className="italic text-[#cbd5e1]">“{stmt.quote}”</p>
+                    {discovered ? (
+                      <p className="text-[11px] leading-snug text-[#9ee0d8]">{stmt.veracityNote}</p>
+                    ) : hasProof ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          soundEngine.playClick();
+                          onChallengeStatement?.(stmt.id);
+                          setLiveFeedback({
+                            speaker: speakerName,
+                            badge: `CONTRADICTION · ${stmt.contradictionTitle ?? stmt.episodeCode}`,
+                            text: stmt.followUpReply ?? stmt.contradictionExplanation ?? stmt.veracityNote,
+                            note: stmt.veracityNote,
+                            tone: 'match',
+                          });
+                        }}
+                        className="inline-flex items-center gap-1.5 border border-[#d99b43]/70 bg-[#1a140a] px-2.5 py-1 font-mono text-[10px] text-[#f7dfad] hover:border-[#eab867]"
+                      >
+                        <ScrollText className="h-3 w-3" />
+                        Challenge with {proofLabel}
+                      </button>
+                    ) : (
+                      <p className="font-mono text-[10px] text-[#667282]">
+                        Requires corroborating record to verify or challenge.
+                      </p>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      );
+    };
+
     return (
       <section
-        className={
+        className={`relative overflow-hidden ${
           compact
             ? 'space-y-3.5'
             : 'border border-[#2b3647] bg-[#090d14] p-5 space-y-4'
-        }
+        } ${emMeta ? `bg-gradient-to-br ${emMeta.bgTint}` : ''}`}
         aria-label="Active conversation"
       >
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#1a222d] pb-2 font-mono text-[10px]">
@@ -1216,7 +2277,9 @@ export function StoryPanel({
                 {showTranscript ? 'Hide Transcript' : `Transcript (${transcript.length})`}
               </button>
             )}
-            {activeDialogueNode && <span>1–{effectiveDialogueOptions.length} keys</span>}
+            {activeDialogueNode && !conversationPaused && (
+              <span>1–{effectiveDialogueOptions.length} keys</span>
+            )}
           </div>
         </div>
 
@@ -1225,13 +2288,13 @@ export function StoryPanel({
             className={
               compact
                 ? 'space-y-3'
-                : 'grid gap-4 sm:grid-cols-[156px_1fr]'
+                : 'grid gap-4 sm:grid-cols-[172px_1fr]'
             }
           >
             <div
               className={
                 compact
-                  ? 'flex items-center gap-3 border border-[#1f2836] bg-[#080c12] p-2.5'
+                  ? 'flex flex-wrap items-center gap-3 border border-[#1f2836] bg-[#080c12]/90 p-2.5'
                   : 'flex items-center gap-3 sm:flex-col sm:items-start'
               }
             >
@@ -1239,13 +2302,17 @@ export function StoryPanel({
                 personId={activeDialogueNode.personId}
                 size={compact ? 'sm' : 'md'}
                 affinity={state.relations[activeDialogueNode.personId]}
+                emotion={cs?.emotion}
                 year={episode.year}
               />
-              <div className="min-w-0 flex-1">
+              <div className="min-w-0 flex-1 space-y-1">
                 <div className="flex flex-wrap items-center gap-1.5">
                   <strong className="truncate text-sm text-[#f0f4f8]">
                     {activeDialogueNode.speaker}
                   </strong>
+                  <span className="border border-[#263244] bg-[#070a0f] px-1 py-0.5 font-mono text-[10px] leading-none text-[#939fae]">
+                    {episode.year}
+                  </span>
                   {(() => {
                     const activeTag = (state.personTags ?? {})[activeDialogueNode.personId];
                     if (activeTag) {
@@ -1283,6 +2350,27 @@ export function StoryPanel({
                   })()}
                 </div>
                 <small className="block text-xs text-[#939fae]">{activeDialogueNode.role}</small>
+                {relDesc && emMeta && (
+                  <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                    <span
+                      title={relDesc.detail}
+                      className={`border px-1.5 py-0.5 font-mono text-[10px] leading-none ${relDesc.toneCls}`}
+                    >
+                      {relDesc.label}
+                    </span>
+                    <span className={`font-mono text-[10px] ${emMeta.color}`}>
+                      · {emMeta.label}
+                    </span>
+                  </div>
+                )}
+                {showDetailedRelStats && cs && (
+                  <div className="mt-1.5 grid grid-cols-2 gap-x-2.5 gap-y-1 border-t border-[#1a222d] pt-1.5 font-mono text-[10px] tabular-nums text-[#939fae]">
+                    <span>TRUST {cs.trust}</span>
+                    <span>SUSP {cs.suspicion}</span>
+                    <span>COOP {cs.cooperation}</span>
+                    <span>BOND {cs.attachment}</span>
+                  </div>
+                )}
                 {tagPickerOpen && onSetPersonTag && (
                   <div className="mt-1.5 flex flex-wrap items-center gap-1">
                     {INVESTIGATOR_TAG_ORDER.map((tagKey) => {
@@ -1318,98 +2406,259 @@ export function StoryPanel({
               </div>
             </div>
             <div className="space-y-3">
+              {memGreeting && (
+                <p
+                  className={`border-l-2 pl-2.5 font-mono text-[10px] leading-snug ${
+                    memGreeting.kind === 'promise'
+                      ? 'border-[#d99b43] text-[#f7cf80]'
+                      : memGreeting.kind === 'temporal'
+                      ? 'border-[#5ba4a4] text-[#9ee0d8]'
+                      : memGreeting.kind === 'second_cycle'
+                      ? 'border-[#eab867] text-[#fbe3b0]'
+                      : 'border-[#475569] text-[#a9b4c2]'
+                  }`}
+                >
+                  {memGreeting.text}
+                </p>
+              )}
+              {(() => {
+                if (!speakerId) return null;
+                const moment = getCharacterPsychMoment(
+                  speakerId,
+                  episode,
+                  state,
+                  currentTension.level
+                );
+                if (!moment) return null;
+                return (
+                  <div className="border-l-2 border-[#e38d66]/65 bg-[#120d0c]/75 px-2.5 py-1.5 text-[11px]">
+                    <span className="block font-mono text-[10px] tracking-[0.14em] text-[#e38d66]">
+                      {moment.label}
+                    </span>
+                    <p className="italic text-[#dfd2cc]">{moment.quote}</p>
+                  </div>
+                );
+              })()}
               {activeDialogueNode.echoText && !compact && (
                 <p className="font-mono text-[11px] text-[#5ba4a4]">◇ {activeDialogueNode.echoText}</p>
               )}
-              <p className={compact ? 'reading-copy-sm text-[#f0f4f8]' : 'reading-copy text-[#f0f4f8]'}>
-                “{activeDialogueNode.text}”
-              </p>
-              <div className="space-y-2 pt-0.5">
-                {effectiveDialogueOptions.map((opt, idx) => {
-                  const status = checkDialogueOption(opt, state);
-                  if (!status.unlocked) {
-                    return (
-                      <div
-                        key={opt.id}
-                        aria-disabled="true"
-                        className="flex w-full items-start justify-between gap-3 border border-dashed border-[#26303d] bg-[#080b10] px-3.5 py-2 text-left opacity-65"
-                      >
-                        <div className="flex items-start gap-2.5 min-w-0">
-                          <Lock className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#5e6a7a]" />
-                          <div className="min-w-0">
-                            <span className="block text-xs text-[#7d8a9a] line-through decoration-[#3e4a59]">
-                              {opt.label}
-                            </span>
-                            <span className="block pt-0.5 font-mono text-[10px] text-[#667282]">
-                              {status.lockReason}
-                            </span>
+              {conversationPaused ? (
+                <div className="space-y-3 border border-[#2c3849] bg-[#070b11] p-4">
+                  <p className="font-mono text-[10px] tracking-widest text-[#939fae]">
+                    CONVERSATION PAUSED · YOU STEPPED BACK
+                  </p>
+                  <p className="text-xs italic leading-relaxed text-[#cbd5e1]">
+                    {prof?.earlyExitReply ?? `${activeDialogueNode.speaker} waits quietly while you gather your thoughts.`}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      soundEngine.playClick();
+                      setConversationPaused(false);
+                    }}
+                    className="bg-[#d99b43] px-4 py-2 font-mono text-[11px] font-semibold tracking-wider text-[#070a0f] hover:bg-[#eab867]"
+                  >
+                    RESUME CONVERSATION
+                  </button>
+                </div>
+              ) : (
+                <>
+                  <p
+                    onClick={() => {
+                      if (isTyping) setTypedLen(activeDialogueNode.text.length);
+                    }}
+                    title={isTyping ? 'Click to reveal full line immediately' : undefined}
+                    className={`${
+                      compact ? 'reading-copy-sm text-[#f0f4f8]' : 'reading-copy text-[#f0f4f8]'
+                    } ${isTyping ? 'cursor-pointer' : ''}`}
+                  >
+                    “{displayedQuote}
+                    {isTyping ? <span className="ml-0.5 inline-block animate-pulse text-[#d99b43]">▍</span> : '”'}
+                  </p>
+                  {renderFeedbackBanner()}
+                  <div className="space-y-2 pt-0.5">
+                    {effectiveDialogueOptions.map((opt, idx) => {
+                      const status = checkDialogueOption(opt, state, showDetailedRelStats);
+                      const approach = inferDialogueApproach(opt);
+                      const am = APPROACH_META[approach];
+                      if (!status.unlocked) {
+                        return (
+                          <div
+                            key={opt.id}
+                            aria-disabled="true"
+                            className="flex w-full items-start justify-between gap-3 border border-dashed border-[#26303d] bg-[#080b10] px-3.5 py-2 text-left opacity-65"
+                          >
+                            <div className="flex items-start gap-2.5 min-w-0">
+                              <Lock className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#5e6a7a]" />
+                              <div className="min-w-0">
+                                <span className="block text-xs text-[#7d8a9a] line-through decoration-[#3e4a59]">
+                                  {opt.label}
+                                </span>
+                                <span className="block pt-0.5 font-mono text-[10px] text-[#667282]">
+                                  {status.lockReason}
+                                </span>
+                              </div>
+                            </div>
+                            {status.badge && (
+                              <span className="shrink-0 border border-[#2a3442] px-1.5 py-0.5 font-mono text-[10px] text-[#8c9bae]">
+                                {status.badge}
+                              </span>
+                            )}
                           </div>
-                        </div>
-                        {status.badge && (
-                          <span className="shrink-0 border border-[#2a3442] px-1.5 py-0.5 font-mono text-[10px] text-[#8c9bae]">
-                            {status.badge}
+                        );
+                      }
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => {
+                            soundEngine.playClick();
+                            setLiveFeedback(null);
+                            setLastReply(`${activeDialogueNode.speaker}: ${opt.reply}`);
+                            onDialogueOption(opt);
+                          }}
+                          className={`flex w-full items-start justify-between gap-3 border px-3.5 py-2.5 text-left text-xs sm:text-sm transition-colors ${
+                            status.isSpecial
+                              ? opt.isPresentEvidence
+                                ? 'border-[#d99b43]/70 bg-[#17120a] text-[#f7dfad] hover:border-[#eab867] hover:bg-[#22190c]'
+                                : 'border-[#447c7c]/80 bg-[#091619] text-[#d6f0ed] hover:border-[#5ba4a4] hover:bg-[#0e2226]'
+                              : 'border-[#253040] bg-[#0e141d] text-[#e6eaef] hover:border-[#d99b43] hover:bg-[#17130d]'
+                          }`}
+                        >
+                          <span className="flex items-start gap-2.5 min-w-0">
+                            <span
+                              className={`mt-0.5 font-mono text-xs ${
+                                status.isSpecial && !opt.isPresentEvidence
+                                  ? 'text-[#5ba4a4]'
+                                  : 'text-[#d99b43]'
+                              }`}
+                            >
+                              {idx + 1}
+                            </span>
+                            <span>{opt.label}</span>
                           </span>
-                        )}
-                      </div>
-                    );
-                  }
-                  return (
+                          <span className="mt-0.5 flex shrink-0 items-center gap-1.5">
+                            <span className={`border px-1.5 py-0.5 font-mono text-[10px] tracking-wider ${am.cls}`}>
+                              {am.label}
+                            </span>
+                            {status.badge && !opt.isPresentEvidence && (
+                              <span className="border border-[#5ba4a4]/60 px-1.5 py-0.5 font-mono text-[10px] tracking-wider text-[#7cc2be]">
+                                {status.badge}
+                              </span>
+                            )}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {/* Secondary contextual conversation actions */}
+                  <div className="flex flex-wrap items-center gap-2 pt-1 font-mono text-[10px]">
+                    {onPresentEvidence && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          soundEngine.playClick();
+                          setEvidenceDrawerOpen((v) => !v);
+                        }}
+                        className={`inline-flex items-center gap-1.5 border px-2.5 py-1.5 transition-colors ${
+                          evidenceDrawerOpen
+                            ? 'border-[#d99b43] bg-[#1a140a] text-[#f7dfad]'
+                            : 'border-[#263244] bg-[#080c12] text-[#cbd5e1] hover:border-[#d99b43] hover:text-[#eab867]'
+                        }`}
+                      >
+                        <Briefcase className="h-3 w-3" />
+                        Present Evidence ({presentableItems.length})
+                      </button>
+                    )}
                     <button
-                      key={opt.id}
                       type="button"
                       onClick={() => {
                         soundEngine.playClick();
-                        setLastReply(`${activeDialogueNode.speaker}: ${opt.reply}`);
-                        onDialogueOption(opt);
+                        if (speakerId) onRemainSilent?.(speakerId);
+                        setLiveFeedback({
+                          speaker: activeDialogueNode.speaker,
+                          badge: 'SILENCE',
+                          text:
+                            prof?.silenceReply ??
+                            `${activeDialogueNode.speaker} studies the quiet between you before waiting for your answer.`,
+                          tone: 'neutral',
+                        });
                       }}
-                      className={`flex w-full items-start justify-between gap-3 border px-3.5 py-2.5 text-left text-xs sm:text-sm transition-colors ${
-                        status.isSpecial
-                          ? opt.isPresentEvidence
-                            ? 'border-[#d99b43]/70 bg-[#17120a] text-[#f7dfad] hover:border-[#eab867] hover:bg-[#22190c]'
-                            : 'border-[#447c7c]/80 bg-[#091619] text-[#d6f0ed] hover:border-[#5ba4a4] hover:bg-[#0e2226]'
-                          : 'border-[#253040] bg-[#0e141d] text-[#e6eaef] hover:border-[#d99b43] hover:bg-[#17130d]'
-                      }`}
+                      className="border border-[#263244] bg-[#080c12] px-2.5 py-1.5 text-[#a9b4c2] hover:border-[#475569] hover:text-[#f0f4f8]"
                     >
-                      <span className="flex items-start gap-2.5">
-                        <span
-                          className={`mt-0.5 font-mono text-xs ${
-                            status.isSpecial && !opt.isPresentEvidence
-                              ? 'text-[#5ba4a4]'
-                              : 'text-[#d99b43]'
-                          }`}
-                        >
-                          {idx + 1}
-                        </span>
-                        <span>{opt.label}</span>
-                      </span>
-                      {status.badge && (
-                        <span
-                          className={`mt-0.5 shrink-0 border px-1.5 py-0.5 font-mono text-[10px] tracking-wider ${
-                            opt.isPresentEvidence
-                              ? 'border-[#d99b43]/60 text-[#eab867]'
-                              : 'border-[#5ba4a4]/60 text-[#7cc2be]'
-                          }`}
-                        >
-                          {status.badge}
-                        </span>
-                      )}
+                      Remain silent
                     </button>
-                  );
-                })}
-              </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        soundEngine.playClick();
+                        setEvidenceDrawerOpen(false);
+                        setConversationPaused(true);
+                      }}
+                      className="border border-[#202938] bg-[#070a0f] px-2.5 py-1.5 text-[#7c8a9b] hover:border-[#3a485d] hover:text-[#cbd5e1]"
+                    >
+                      Step back
+                    </button>
+                  </div>
+                </>
+              )}
+              {renderEvidenceDrawer()}
             </div>
           </div>
         ) : (
           <div className="space-y-3">
+            {speakerId && relDesc && emMeta && (
+              <div className="flex flex-wrap items-center justify-between gap-2 border border-[#1a222d] bg-[#080c12]/85 px-3 py-2">
+                <div className="flex items-center gap-2.5">
+                  <CharacterPortrait
+                    personId={speakerId}
+                    size="sm"
+                    affinity={state.relations[speakerId]}
+                    emotion={cs?.emotion}
+                  />
+                  <div>
+                    <strong className="block text-xs text-[#f0f4f8]">{speakerName}</strong>
+                    <span className="flex flex-wrap items-center gap-1.5 font-mono text-[10px]">
+                      <span className={`border px-1.5 py-0.5 leading-none ${relDesc.toneCls}`}>
+                        {relDesc.label}
+                      </span>
+                      <span className={emMeta.color}>· {emMeta.label}</span>
+                    </span>
+                  </div>
+                </div>
+                {onPresentEvidence && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      soundEngine.playClick();
+                      setEvidenceDrawerOpen((v) => !v);
+                    }}
+                    className={`inline-flex items-center gap-1.5 border px-2.5 py-1.5 font-mono text-[10px] transition-colors ${
+                      evidenceDrawerOpen
+                        ? 'border-[#d99b43] bg-[#1a140a] text-[#f7dfad]'
+                        : 'border-[#263244] bg-[#0c121b] text-[#cbd5e1] hover:border-[#d99b43]'
+                    }`}
+                  >
+                    <Briefcase className="h-3 w-3" />
+                    Present Evidence ({presentableItems.length})
+                  </button>
+                )}
+              </div>
+            )}
             {lastReply ? (
               <p className="reading-copy-sm italic text-[#cbd5e1]">{lastReply}</p>
             ) : (
               <p className="text-xs text-[#939fae]">
-                This conversation is complete. Review the transcript below or move on to the puzzle.
+                Main testimony complete. You can still follow optional leads, present newly found evidence, or move on to the puzzle.
               </p>
             )}
+            {renderFeedbackBanner()}
+            {renderEvidenceDrawer()}
           </div>
         )}
+
+        {!conversationPaused && renderOptionalAndContradictions()}
 
         {(showTranscript || (compact && !activeDialogueNode)) && transcript.length > 0 && (
           <div className="space-y-2 border-t border-[#1a222d] pt-3 text-xs text-[#939fae]">
