@@ -851,13 +851,14 @@ export function buildCaseDossierReport(state: GameState, endingId?: string): str
     '  DARK SERIES — SIGNAL 1986 // FINAL INVESTIGATOR CASE DOSSIER',
     '====================================================================',
     `Exported:      ${new Date().toLocaleString()}`,
-    `Investigator:  ${state.playerName || 'Anonymous'}`,
+    `Investigator:  ${state.playerName || 'Anonymous'} (Cycle ${Math.max(1, state.cycleCount ?? 1)})`,
     `Dominant Route: ${route.id} — ${route.hint}`,
     `Case Resolved: ${casePct}% (${state.discoveredEvidence.length}/${EVIDENCE_NODES.length} evidence · ${state.discoveredLinks.length} links · ${state.confirmedTheories.length}/${THEORIES.length} theories)`,
     `Stats:         Trust ${state.stats.trust} | Fear ${state.stats.fear} | Evidence ${state.stats.evidence} | Paradox ${state.stats.paradox}`,
     `Endings Found: ${state.unlockedEndings.length} / ${ENDINGS.length}`,
     `Locks Cleared: ${solvedPuzzles.length} / ${EPISODES.length} unskipped (${archivistCount} Archivist · ${cleanSweeps} Clean Sweeps)`,
-    `Arcade Secrets: ${state.unlockedArcadeSecrets.length} / ${ARCADE_MYSTERY_SECRETS.length}`,
+    `Arcade Secrets: ${state.unlockedArcadeSecrets.length} / ${ARCADE_MYSTERY_SECRETS.length} · Cabinet 09: ${state.arcade?.cabinet09Unlocked ? 'UNLOCKED' : 'SEALED'}`,
+    `Observer Effect: ${(state.psychological?.observerCluesFound?.length ?? 0)} / 8 clues`,
     '',
   ];
 

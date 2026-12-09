@@ -220,7 +220,7 @@ export function CharacterPortrait({
           </g>
         )}
 
-        {/* MAREN KELLER — Winter wool coat, spectacles, left-brow scar & cracked silver locket */}
+        {/* MAREN KELLER — Winter wool coat, spectacles, left-brow scar & cracked brass locket */}
         {personId === 'maren' && (
           <g>
             {/* Overcoat facets */}
@@ -229,10 +229,10 @@ export function CharacterPortrait({
             <polygon points="32,62 48,84 48,62" fill="#111822" />
             <polygon points="64,62 48,84 48,62" fill="#0d131c" />
             <polyline points="32,62 48,84 64,62" stroke="#c7d5e6" strokeOpacity="0.65" strokeWidth="1.3" />
-            {/* Cracked silver locket */}
-            <line x1="40" y1="62" x2="48" y2="75" stroke="#eef4fa" strokeWidth="0.9" />
-            <line x1="56" y1="62" x2="48" y2="75" stroke="#eef4fa" strokeWidth="0.9" />
-            <polygon points="48,72.5 52,77 48,81.5 44,77" fill="#b8c9dc" stroke="#ffe09e" strokeWidth="1" />
+            {/* Cracked diamond-inlaid brass locket */}
+            <line x1="40" y1="62" x2="48" y2="75" stroke="#f4d08c" strokeWidth="0.9" />
+            <line x1="56" y1="62" x2="48" y2="75" stroke="#f4d08c" strokeWidth="0.9" />
+            <polygon points="48,72.5 52,77 48,81.5 44,77" fill="#d99b43" stroke="#fce8b8" strokeWidth="1" />
             <line x1="46.6" y1="74.4" x2="49.4" y2="79.6" stroke="#0c1118" strokeWidth="0.9" />
             {/* Pinned faceted hair bob */}
             <polygon points="29,46 31,22 48,14 48,56 35,56" fill="#202836" />

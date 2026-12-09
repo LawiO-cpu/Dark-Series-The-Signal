@@ -380,12 +380,16 @@ export function ScratchpadDrawer({
   onChange: (next: string) => void;
   onClose: () => void;
 }) {
-  const [copied, setCopied] = useState(false);
+  const [copyStatus, setCopyStatus] = useState<'idle' | 'copied' | 'fallback'>('idle');
   const [confirmClear, setConfirmClear] = useState(false);
   const areaRef = useRef<HTMLTextAreaElement | null>(null);
+  const copyTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     areaRef.current?.focus();
+    return () => {
+      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+    };
   }, []);
 
   const insertStamp = (text: string) => {
@@ -402,6 +406,12 @@ export function ScratchpadDrawer({
       role="dialog"
       aria-modal="true"
       aria-label="Investigator scratchpad"
+      onKeyDown={(e) => {
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          onClose();
+        }
+      }}
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -464,15 +474,33 @@ export function ScratchpadDrawer({
               type="button"
               onClick={() => {
                 if (!notes.trim()) return;
-                void navigator.clipboard?.writeText(notes).then(() => {
-                  setCopied(true);
-                  window.setTimeout(() => setCopied(false), 1800);
-                });
+                const markStatus = (next: 'copied' | 'fallback') => {
+                  setCopyStatus(next);
+                  if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+                  copyTimerRef.current = window.setTimeout(() => setCopyStatus('idle'), 2000);
+                };
+                const selectFallback = () => {
+                  areaRef.current?.focus();
+                  areaRef.current?.select();
+                  markStatus('fallback');
+                };
+                if (!navigator.clipboard?.writeText) {
+                  selectFallback();
+                  return;
+                }
+                void navigator.clipboard
+                  .writeText(notes)
+                  .then(() => markStatus('copied'))
+                  .catch(() => selectFallback());
               }}
               className="inline-flex items-center gap-1 border border-[#253040] px-2.5 py-1 text-[#cbd5e1] hover:border-[#d99b43]"
             >
               <Copy className="h-3 w-3" />
-              {copied ? 'Copied' : 'Copy'}
+              {copyStatus === 'copied'
+                ? 'Copied'
+                : copyStatus === 'fallback'
+                ? 'Selected (Ctrl/Cmd+C)'
+                : 'Copy'}
             </button>
             {!confirmClear ? (
               <button
@@ -535,12 +563,24 @@ export function ShortcutHelpModal({ onClose }: { onClose: () => void }) {
     },
   ];
 
+  const closeBtnRef = useRef<HTMLButtonElement | null>(null);
+
+  useEffect(() => {
+    closeBtnRef.current?.focus();
+  }, []);
+
   return (
     <div
       className="modal-safe-pad fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-[#04060a]/85 backdrop-blur-xs"
       role="dialog"
       aria-modal="true"
       aria-labelledby="shortcutGuideTitle"
+      onKeyDown={(e) => {
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          onClose();
+        }
+      }}
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -559,6 +599,7 @@ export function ShortcutHelpModal({ onClose }: { onClose: () => void }) {
             </div>
           </div>
           <button
+            ref={closeBtnRef}
             type="button"
             onClick={onClose}
             aria-label="Close shortcuts"

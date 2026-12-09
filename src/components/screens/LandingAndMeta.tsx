@@ -7,14 +7,40 @@ import {
   computeCharacterEpilogues,
 } from '../../data/benchmarkEnrichments';
 import { computeEndingBreakdown } from '../../data/immersiveSystems';
-import type { GameState, PuzzleDifficulty } from '../../types/game';
+import {
+  DEFAULT_SECOND_CYCLE_PERKS,
+  MASTER_ARCHIVE_CODA,
+  buildShareableTransmissionCard,
+  computeCompletionMetrics,
+  getCycleTierInfo,
+  toRomanCycle,
+} from '../../data/secondCycleData';
+import type {
+  CycleArchiveEntry,
+  GameState,
+  PuzzleDifficulty,
+  SecondCycleCarryoverOptions,
+} from '../../types/game';
 import { computeCaseResolution, computeRoute } from '../../state/gameReducer';
+import { soundEngine } from '../../audio/soundEngine';
 import { CoverArt, EndingArt } from '../visuals/SceneArt';
 import { CharacterPortrait } from '../visuals/CharacterPortraits';
 import { OscilloscopeCanvas } from '../visuals/SignalVisualizers';
 import { PWAInstallButton } from '../pwa/PWAControls';
 import { BranchingFlowchart } from './BranchingFlowchart';
-import { ArrowRight, Download, GitBranch, SlidersHorizontal, Lock, RotateCcw, Printer } from 'lucide-react';
+import {
+  ArrowRight,
+  Check,
+  Copy,
+  Download,
+  GitBranch,
+  Lock,
+  Printer,
+  RotateCcw,
+  SlidersHorizontal,
+  Sparkles,
+  Volume2,
+} from 'lucide-react';
 
 /* ========================= LANDING SCREEN ========================= */
 export function LandingScreen({
@@ -37,11 +63,12 @@ export function LandingScreen({
   const ep = EPISODES[state.currentEpisodeIndex];
   const route = computeRoute(state);
   const casePct = computeCaseResolution(state);
+  const cycleTier = getCycleTierInfo(state);
   const s2Unlocked = state.highestEpisodeIndex >= 5;
   const s3Unlocked = state.highestEpisodeIndex >= 10;
 
   return (
-    <section className="mx-auto flex min-h-[calc(100dvh-56px)] max-w-[1360px] flex-col justify-between gap-2.5 px-3 py-2.5 sm:gap-3.5 sm:px-6 sm:py-3.5 lg:h-[calc(100dvh-56px)] lg:gap-4 lg:overflow-hidden lg:px-8 lg:py-4">
+    <section className="mx-auto flex min-h-[calc(100dvh-56px)] max-w-[1360px] flex-col justify-between gap-2.5 px-3 py-2.5 sm:gap-3.5 sm:px-6 sm:py-3.5 lg:gap-4 lg:px-8 lg:py-4 viewport-lock-lg">
       {/* Compact utility & feature meta row */}
       <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[#1a222d] pb-2 sm:gap-3 sm:pb-2.5">
         <div className="flex min-w-0 flex-wrap items-center gap-2 font-mono text-[10px] tracking-[0.14em] text-[#939fae] sm:gap-3 sm:text-xs sm:tracking-[0.18em]">
@@ -49,8 +76,13 @@ export function LandingScreen({
             DARK SERIES <span className="text-[#d99b43]">·</span> SIGNAL 1986
           </span>
           <span className="hidden text-[10px] tracking-[0.14em] text-[#667282] xl:inline">
-            // 15 EPISODES · 15 PUZZLES · 8 ARCADE · 6 ENDINGS
+            // 15 EPISODES · 15 PUZZLES · 9 ARCADE · 6 ENDINGS
           </span>
+          {cycleTier.isSecondCycle && (
+            <span className="border border-[#d99b43]/60 bg-[#17120a] px-2 py-0.5 text-[10px] tracking-[0.14em] text-[#eab867]">
+              CYCLE {cycleTier.roman} · {state.unlockedEndings.length}/{ENDINGS.length} ENDINGS
+            </span>
+          )}
         </div>
         <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
           <PWAInstallButton compact />
@@ -67,7 +99,7 @@ export function LandingScreen({
 
       {/* Main 2-column viewport-scaled hero */}
       <div className="grid min-h-0 flex-1 items-stretch gap-3 sm:gap-5 lg:grid-cols-[1.12fr_1fr] lg:gap-10">
-        <div className="relative aspect-[16/9] w-full overflow-hidden border border-[#1f2733] lg:aspect-auto lg:h-full lg:min-h-0">
+        <div className="relative aspect-[16/9] min-h-[190px] w-full overflow-hidden border border-[#1f2733] lg:aspect-auto lg:h-full lg:min-h-[280px]">
           <CoverArt />
           <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-[#06080c]/95 via-[#06080c]/55 to-transparent px-3 pt-4 pb-2 sm:px-4 sm:pt-6 sm:pb-2.5">
             <div className="mb-1 flex items-center justify-between gap-2 font-mono text-[10px] tracking-[0.12em] text-[#939fae] sm:tracking-[0.18em]">
@@ -143,7 +175,7 @@ export function LandingScreen({
                   onClick={onNewGame}
                   className="whitespace-nowrap border border-[#2c3849] bg-[#0e141d] px-4 py-2.5 text-xs font-semibold tracking-[0.14em] text-[#e6eaef] transition-colors hover:border-[#d99b43] sm:px-5 sm:py-3 sm:tracking-[0.16em]"
                 >
-                  NEW GAME
+                  {cycleTier.isSecondCycle ? 'SECOND CYCLE (NG+)' : 'NEW GAME'}
                 </button>
               </>
             ) : (
@@ -211,7 +243,7 @@ export function LandingScreen({
         </section>
 
         <footer className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 font-mono text-[10px] tracking-wider text-[#667282] xl:hidden">
-          <span>15 EPISODES · 15 PUZZLES · 8 ARCADE · 6 ENDINGS</span>
+          <span>15 EPISODES · 15 PUZZLES · 9 ARCADE · 6 ENDINGS</span>
           <span>OFFLINE LOCAL SAVE</span>
         </footer>
       </div>
@@ -223,31 +255,62 @@ export function LandingScreen({
 export function SetupScreen({
   initialName,
   initialDifficulty,
+  isSecondCycleUnlocked = false,
+  nextCycleNumber = 1,
+  initialPerks,
+  cycleHistory = [],
   onStart,
   onBack,
 }: {
   initialName: string;
   initialDifficulty: PuzzleDifficulty;
-  onStart: (name: string, difficulty: PuzzleDifficulty) => void;
+  isSecondCycleUnlocked?: boolean;
+  nextCycleNumber?: number;
+  initialPerks?: SecondCycleCarryoverOptions;
+  cycleHistory?: CycleArchiveEntry[];
+  onStart: (
+    name: string,
+    difficulty: PuzzleDifficulty,
+    perks?: SecondCycleCarryoverOptions
+  ) => void;
   onBack: () => void;
 }) {
   const [name, setName] = useState(initialName);
   const [difficulty, setDifficulty] = useState<PuzzleDifficulty>(initialDifficulty);
+  const [perks, setPerks] = useState<SecondCycleCarryoverOptions>(
+    initialPerks ?? { ...DEFAULT_SECOND_CYCLE_PERKS }
+  );
+  const nextRoman = toRomanCycle(Math.max(1, nextCycleNumber));
 
   return (
-    <section className="mx-auto flex min-h-[calc(100dvh-56px)] max-w-xl flex-col justify-center px-3 py-3 sm:px-6 sm:py-6">
+    <section className="mx-auto flex min-h-[calc(100dvh-56px)] max-w-xl flex-col justify-center px-3 py-4 sm:px-6 sm:py-6">
       <form
         onSubmit={(e) => {
           e.preventDefault();
-          onStart(name.trim() || 'Alex', difficulty);
+          onStart(name.trim() || 'Alex', difficulty, isSecondCycleUnlocked ? perks : undefined);
         }}
         className="space-y-3 border border-[#232d3b] bg-[#0c1118] p-4 sm:space-y-4 sm:p-6"
       >
         <div className="space-y-1">
-          <p className="font-mono text-[10px] tracking-[0.2em] text-[#d99b43] sm:text-[11px]">WHO ANSWERS THE RADIO?</p>
-          <h2 className="font-display text-3xl font-semibold leading-tight text-[#f0f4f8] sm:text-4xl">Enter a name.</h2>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="font-mono text-[10px] tracking-[0.2em] text-[#d99b43] sm:text-[11px]">
+              {isSecondCycleUnlocked
+                ? `SECOND CYCLE PROTOCOL · CYCLE ${nextRoman}`
+                : 'WHO ANSWERS THE RADIO?'}
+            </p>
+            {isSecondCycleUnlocked && (
+              <span className="border border-[#5ba4a4]/60 bg-[#0b1a1d] px-2 py-0.5 font-mono text-[10px] text-[#70c7c4]">
+                NEW GAME+
+              </span>
+            )}
+          </div>
+          <h2 className="font-display text-3xl font-semibold leading-tight text-[#f0f4f8] sm:text-4xl">
+            {isSecondCycleUnlocked ? 'Re-enter November 1986.' : 'Enter a name.'}
+          </h2>
           <p className="text-xs text-[#939fae]">
-            The game learns who you become from the choices you make.
+            {isSecondCycleUnlocked
+              ? 'Prior timeline echoes, margin notes, and unlocked endings remain recorded across cycles.'
+              : 'The game learns who you become from the choices you make.'}
           </p>
         </div>
 
@@ -263,6 +326,66 @@ export function SetupScreen({
             className="w-full border border-[#2c3849] bg-[#070a0f] px-3.5 py-2.5 text-base text-[#f0f4f8] outline-none placeholder:text-[#4b5868] focus:border-[#d99b43] sm:px-4 sm:py-3"
           />
         </label>
+
+        {isSecondCycleUnlocked && (
+          <fieldset className="space-y-2 border border-[#2b3442] bg-[#090d14] p-3 sm:p-3.5">
+            <legend className="px-1 font-mono text-[10px] tracking-[0.16em] text-[#eab867]">
+              SECOND CYCLE · TIMELINE CARRYOVER
+            </legend>
+            {(
+              [
+                {
+                  key: 'foresightBadges' as const,
+                  label: 'Temporal Foresight Tags',
+                  desc: 'Mark choices already taken in prior cycles alongside unexplored branches.',
+                },
+                {
+                  key: 'retainAnomalies' as const,
+                  label: 'Carry Anomaly & Observer Log',
+                  desc: 'Keep recorded Observer Effect clues, motifs, and anomaly hypotheses.',
+                },
+                {
+                  key: 'retainSignalOs' as const,
+                  label: 'Carry SignalOS Clearance & Files',
+                  desc: 'Preserve unlocked SignalOS auth codes and recovered files at start.',
+                },
+              ]
+            ).map((opt) => {
+              const on = perks[opt.key];
+              return (
+                <div
+                  key={opt.key}
+                  className="flex items-center justify-between gap-3 border-b border-[#18202c] pb-2 last:border-b-0 last:pb-0"
+                >
+                  <div className="min-w-0">
+                    <strong className="block text-xs font-medium text-[#f0f4f8]">{opt.label}</strong>
+                    <span className="block text-[11px] text-[#939fae]">{opt.desc}</span>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={on}
+                    aria-label={opt.label}
+                    onClick={() => setPerks((p) => ({ ...p, [opt.key]: !p[opt.key] }))}
+                    className={`shrink-0 border px-2.5 py-1 font-mono text-[10px] transition-colors ${
+                      on
+                        ? 'border-[#d99b43] bg-[#d99b43]/20 text-[#f8d284]'
+                        : 'border-[#2c3849] bg-[#070a0f] text-[#939fae]'
+                    }`}
+                  >
+                    {on ? 'ON' : 'OFF'}
+                  </button>
+                </div>
+              );
+            })}
+            {cycleHistory.length > 0 && (
+              <p className="pt-1 font-mono text-[10px] text-[#70c7c4]">
+                LAST CYCLE: #{cycleHistory[cycleHistory.length - 1].cycleNumber} ·{' '}
+                {cycleHistory[cycleHistory.length - 1].endingTitle} ({cycleHistory[cycleHistory.length - 1].route})
+              </p>
+            )}
+          </fieldset>
+        )}
 
         <fieldset className="space-y-2 sm:space-y-2.5">
           <legend className="font-mono text-[10px] tracking-widest text-[#939fae] sm:text-[11px]">
@@ -310,7 +433,7 @@ export function SetupScreen({
           type="submit"
           className="w-full bg-[#d99b43] py-3 text-xs font-semibold tracking-[0.18em] text-[#07090d] transition-colors hover:bg-[#eab867]"
         >
-          ENTER 1986
+          {isSecondCycleUnlocked ? `BEGIN CYCLE ${nextRoman} · ENTER 1986` : 'ENTER 1986'}
         </button>
 
         <button
@@ -397,7 +520,7 @@ export function ChapterSelectScreen({
   const [view, setView] = useState<'list' | 'flowchart'>('flowchart');
 
   return (
-    <section className="mx-auto flex min-h-[calc(100dvh-56px)] max-w-[1280px] flex-col gap-4 px-3 py-4 sm:px-6 lg:h-[calc(100dvh-56px)] lg:overflow-hidden lg:py-5">
+    <section className="mx-auto flex min-h-[calc(100dvh-56px)] max-w-[1280px] flex-col gap-4 px-3 py-4 sm:px-6 lg:py-5 viewport-lock-lg">
       <header className="flex shrink-0 flex-wrap items-end justify-between gap-3 border-b border-[#1f2733] pb-3.5">
         <div className="min-w-0">
           <p className="font-mono text-[11px] tracking-[0.2em] text-[#d99b43]">
@@ -510,61 +633,101 @@ export function ChapterSelectScreen({
 export function EndingGalleryScreen({
   state,
   onBack,
+  onOpenChapters,
 }: {
   state: GameState;
   onBack: () => void;
+  onOpenChapters?: () => void;
 }) {
+  const metrics = computeCompletionMetrics(state);
+  const tier = getCycleTierInfo(state);
+
   return (
-    <section className="mx-auto flex min-h-[calc(100dvh-56px)] max-w-[1260px] flex-col justify-between gap-4 px-3 py-4 sm:px-6 lg:h-[calc(100dvh-56px)] lg:overflow-hidden lg:py-5">
+    <section className="mx-auto flex min-h-[calc(100dvh-56px)] max-w-[1260px] flex-col justify-between gap-4 px-3 py-4 sm:px-6 lg:py-5 viewport-lock-lg">
       <header className="flex shrink-0 flex-wrap items-end justify-between gap-3 border-b border-[#1f2733] pb-3.5">
         <div>
-          <p className="font-mono text-[11px] tracking-[0.2em] text-[#d99b43]">ENDING GALLERY</p>
+          <p className="font-mono text-[11px] tracking-[0.2em] text-[#d99b43]">
+            ENDING GALLERY · CYCLE {tier.roman}
+          </p>
           <h2 className="mt-0.5 font-display text-2xl font-semibold text-[#f0f4f8] sm:text-3xl">
-            Known outcomes.
+            Known outcomes &amp; archive mastery.
           </h2>
           <p className="mt-0.5 text-xs text-[#939fae] sm:text-sm">
-            {state.unlockedEndings.length} of {ENDINGS.length} final transmissions unlocked.
+            {metrics.endingsCount} of {metrics.totalEndings} transmissions · {metrics.branchesVisited}/{metrics.totalBranches} timeline forks · {metrics.overallMasteryPct}% overall mastery
           </p>
         </div>
-        <button
-          type="button"
-          onClick={onBack}
-          className="border border-[#2c3849] bg-[#131922] px-4 py-2 text-xs font-medium text-[#e6eaef] hover:border-[#d99b43]"
-        >
-          Return
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          {onOpenChapters && state.started && (
+            <button
+              type="button"
+              onClick={onOpenChapters}
+              className="inline-flex items-center gap-1.5 border border-[#5ba4a4]/60 bg-[#0b191d] px-3.5 py-2 font-mono text-xs text-[#9ee0d8] hover:bg-[#5ba4a4] hover:text-[#07090d]"
+            >
+              <GitBranch className="h-3.5 w-3.5" />
+              Branch Flowchart
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={onBack}
+            className="border border-[#2c3849] bg-[#131922] px-4 py-2 text-xs font-medium text-[#e6eaef] hover:border-[#d99b43]"
+          >
+            Return
+          </button>
+        </div>
       </header>
 
-      <div className="grid min-h-0 flex-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 lg:overflow-y-auto cockpit-scroll">
-        {ENDINGS.map((end) => {
-          const open = state.unlockedEndings.includes(end.id);
-          return (
-            <article
-              key={end.id}
-              className={`flex flex-col justify-between gap-2.5 border p-4 sm:p-5 ${
-                open ? 'border-[#d99b43]/55 bg-[#12100c]' : 'border-[#1f2733] bg-[#0b0f15]'
-              }`}
-            >
-              <div className="space-y-2">
-                <div className="flex items-center justify-between gap-2 font-mono text-[10px]">
-                  <span className="text-[#d99b43]">{end.code}</span>
-                  <span className="text-[#939fae]">{open ? end.tag : 'LOCKED'}</span>
+      <div className="min-h-0 flex-1 space-y-4 lg:overflow-y-auto cockpit-scroll lg:pr-1">
+        {tier.allEndingsUnlocked && (
+          <aside className="border border-[#eab867]/60 bg-[#15110a] p-4 sm:p-5 space-y-1.5">
+            <div className="flex flex-wrap items-center justify-between gap-2 font-mono text-[10px]">
+              <span className="inline-flex items-center gap-1.5 tracking-[0.18em] text-[#eab867]">
+                <Sparkles className="h-3.5 w-3.5" />
+                {MASTER_ARCHIVE_CODA.code}
+              </span>
+              <span className="text-[#70c7c4]">{MASTER_ARCHIVE_CODA.signalState}</span>
+            </div>
+            <h3 className="font-display text-2xl font-semibold text-[#f8f3e8]">
+              {MASTER_ARCHIVE_CODA.title}
+            </h3>
+            <p className="text-xs leading-relaxed text-[#dfd2b8] sm:text-sm">
+              {MASTER_ARCHIVE_CODA.body}
+            </p>
+          </aside>
+        )}
+
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          {ENDINGS.map((end) => {
+            const open = state.unlockedEndings.includes(end.id);
+            return (
+              <article
+                key={end.id}
+                className={`flex flex-col justify-between gap-2.5 border p-4 sm:p-5 ${
+                  open ? 'border-[#d99b43]/55 bg-[#12100c]' : 'border-[#1f2733] bg-[#0b0f15]'
+                }`}
+              >
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between gap-2 font-mono text-[10px]">
+                    <span className="text-[#d99b43]">{end.code}</span>
+                    <span className="text-[#939fae]">{open ? end.tag : 'LOCKED'}</span>
+                  </div>
+                  <h3 className="font-display text-2xl font-semibold text-[#f0f4f8]">
+                    {open ? end.title : '[Undiscovered Transmission]'}
+                  </h3>
+                  <p className="text-xs leading-relaxed text-[#a9b4c2] sm:text-sm">
+                    {open ? end.epilogue : `Hint: ${end.hint}`}
+                  </p>
                 </div>
-                <h3 className="font-display text-2xl font-semibold text-[#f0f4f8]">
-                  {open ? end.title : '[Undiscovered Transmission]'}
-                </h3>
-                <p className="text-xs leading-relaxed text-[#a9b4c2] sm:text-sm">
-                  {open ? end.epilogue : `Hint: ${end.hint}`}
-                </p>
-              </div>
-              {open && (
-                <span className="border-t border-[#2b2419] pt-2 font-mono text-[10px] text-[#eab867]">
-                  {end.signalState}
-                </span>
-              )}
-            </article>
-          );
-        })}
+                {open && (
+                  <div className="flex items-center justify-between gap-2 border-t border-[#2b2419] pt-2 font-mono text-[10px] text-[#eab867]">
+                    <span>{end.signalState}</span>
+                    <span>{end.routeLabel}</span>
+                  </div>
+                )}
+              </article>
+            );
+          })}
+        </div>
       </div>
     </section>
   );
@@ -582,9 +745,12 @@ export function EndingScreen({
   onRestart: () => void;
   onReturnTitle: () => void;
 }) {
+  const [copiedCard, setCopiedCard] = useState(false);
   const end = ENDINGS.find((e) => e.id === endingId) ?? ENDINGS[0];
   const route = computeRoute(state);
   const casePct = computeCaseResolution(state);
+  const tier = getCycleTierInfo(state);
+  const metrics = computeCompletionMetrics(state);
   const archivistSolves = Object.values(state.puzzleState).filter(
     (p) => p.solved && !p.skipped && (p.bestSolvedDifficulty ?? p.solvedDifficulty) === 'archivist'
   ).length;
@@ -607,6 +773,34 @@ export function EndingScreen({
     window.setTimeout(() => URL.revokeObjectURL(url), 1500);
   };
 
+  const handleCopyShareCard = async () => {
+    const summary = buildShareableTransmissionCard(state, end.id, route.id, casePct);
+    try {
+      await navigator.clipboard.writeText(summary);
+      setCopiedCard(true);
+      window.setTimeout(() => setCopiedCard(false), 2600);
+    } catch {
+      // Fallback copy unavailable in restricted browser context
+    }
+  };
+
+  const handlePlayEndingTone = () => {
+    const cue =
+      end.id === 'end_quiet_band'
+        ? 'silence_drop'
+        : end.id === 'end_true_origin'
+        ? 'reversed_chime'
+        : end.id === 'end_open_fracture'
+        ? 'elec_resonance'
+        : 'radio_static';
+    soundEngine.playPsychologicalLayer(cue, {
+      intensity01: 0.72,
+      caption: `${end.code}: ${end.signalState}`,
+      allowSudden: true,
+      allowLowFreq: true,
+    });
+  };
+
   return (
     <section className="print-dossier mx-auto max-w-4xl space-y-6 px-3 py-6 sm:space-y-8 sm:px-6 sm:py-10">
       <div className="relative h-52 overflow-hidden border border-[#2a3545] sm:h-72 lg:h-80">
@@ -614,21 +808,34 @@ export function EndingScreen({
         <div className="absolute inset-0 bg-gradient-to-t from-[#07090d] via-transparent to-[#07090d]/40" />
         <div className="absolute inset-x-3.5 bottom-3 flex flex-wrap items-end justify-between gap-2.5 sm:inset-x-6 sm:bottom-5 sm:gap-4">
           <div className="min-w-0 font-mono">
-            <span className="block text-[10px] tracking-[0.2em] text-[#d99b43]">86.6 FM · FINAL CARRIER</span>
+            <span className="block text-[10px] tracking-[0.2em] text-[#d99b43]">
+              86.6 FM · FINAL CARRIER · CYCLE {tier.roman}
+            </span>
             <strong className="block truncate text-xs text-[#f0f4f8] sm:text-sm">{end.signalState}</strong>
             <small className="block text-[10px] text-[#939fae] sm:text-[11px]">02:12 · ORIGIN CHANNEL</small>
           </div>
-          <div className="w-28 shrink-0 sm:w-56">
-            <OscilloscopeCanvas
-              heightClass="h-8 sm:h-10"
-              grid={false}
-              color="#eab867"
-              secondaryColor="#5ba4a4"
-              frequency={end.id === 'end_quiet_band' ? 0.6 : 2.9}
-              amplitude={end.id === 'end_quiet_band' ? 0.14 : 0.6}
-              noise={end.id === 'end_open_fracture' ? 0.42 : 0.08}
-              speed={end.id === 'end_quiet_band' ? 0.5 : 1.9}
-            />
+          <div className="flex items-end gap-2">
+            <button
+              type="button"
+              onClick={handlePlayEndingTone}
+              className="no-print inline-flex items-center gap-1.5 border border-[#d99b43]/60 bg-[#0c1017]/90 px-2.5 py-1 font-mono text-[10px] text-[#eab867] hover:bg-[#d99b43] hover:text-[#07090d]"
+              title="Audition this transmission's carrier tone"
+            >
+              <Volume2 className="h-3 w-3" />
+              Carrier Tone
+            </button>
+            <div className="w-28 shrink-0 sm:w-48">
+              <OscilloscopeCanvas
+                heightClass="h-8 sm:h-10"
+                grid={false}
+                color="#eab867"
+                secondaryColor="#5ba4a4"
+                frequency={end.id === 'end_quiet_band' ? 0.6 : 2.9}
+                amplitude={end.id === 'end_quiet_band' ? 0.14 : 0.6}
+                noise={end.id === 'end_open_fracture' ? 0.42 : 0.08}
+                speed={end.id === 'end_quiet_band' ? 0.5 : 1.9}
+              />
+            </div>
           </div>
         </div>
       </div>
@@ -640,6 +847,8 @@ export function EndingScreen({
           <span className="text-[#939fae]">{end.code}</span>
           <span className="text-[#667282]">·</span>
           <span className="text-[#eab867]">{end.tag}</span>
+          <span className="text-[#667282]">·</span>
+          <span className="text-[#70c7c4]">{metrics.overallMasteryPct}% ARCHIVE MASTERY</span>
         </div>
 
         <h1 className="font-display text-3xl font-semibold leading-tight text-[#f0f4f8] sm:text-5xl lg:text-6xl">{end.title}</h1>
@@ -654,10 +863,50 @@ export function EndingScreen({
           <div><span className="block text-[10px] text-[#667282]">ENDINGS FOUND</span><strong className="text-sm text-[#5ba4a4]">{state.unlockedEndings.length} / {ENDINGS.length}</strong></div>
         </div>
 
+        {/* Completion Systems Telemetry Strip */}
+        <div className="grid grid-cols-2 gap-2.5 border border-[#1f2733] bg-[#0a0e15] p-3 font-mono text-[10px] sm:grid-cols-4 sm:p-4">
+          <div>
+            <span className="block text-[#7c8a9b]">BRANCHES LIVED</span>
+            <strong className="text-xs text-[#f0f4f8]">{metrics.branchesVisited} / {metrics.totalBranches}</strong>
+          </div>
+          <div>
+            <span className="block text-[#7c8a9b]">OBSERVER EFFECT</span>
+            <strong className="text-xs text-[#70c7c4]">{metrics.observerCluesCount} / {metrics.totalObserverClues} CLUES</strong>
+          </div>
+          <div>
+            <span className="block text-[#7c8a9b]">ORBIT ARCADE</span>
+            <strong className="text-xs text-[#eab867]">
+              {metrics.arcadeSecretsCount}/{metrics.totalArcadeSecrets} SECRETS {metrics.cabinet09Unlocked ? '· CAB-09 OPEN' : ''}
+            </strong>
+          </div>
+          <div>
+            <span className="block text-[#7c8a9b]">SIDE MISSIONS</span>
+            <strong className="text-xs text-[#77c294]">{metrics.missionsCount} / {metrics.totalMissions} RESOLVED</strong>
+          </div>
+        </div>
+
         {archivistSolves > 0 && (
           <p className="font-mono text-xs text-[#e07b6b]">
             ARCHIVIST CLEARANCE · {archivistSolves} / {EPISODES.length} Warden Protocol locks unsealed under full cipher rules.
           </p>
+        )}
+
+        {tier.allEndingsUnlocked && (
+          <section className="border border-[#eab867]/60 bg-[#15110a] p-4 sm:p-5 space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2 font-mono text-[10px]">
+              <span className="inline-flex items-center gap-1.5 tracking-[0.18em] text-[#eab867]">
+                <Sparkles className="h-3.5 w-3.5" />
+                {MASTER_ARCHIVE_CODA.code}
+              </span>
+              <span className="text-[#70c7c4]">{MASTER_ARCHIVE_CODA.signalState}</span>
+            </div>
+            <h2 className="font-display text-2xl font-semibold text-[#f8f3e8]">
+              {MASTER_ARCHIVE_CODA.title}
+            </h2>
+            <p className="text-xs leading-relaxed text-[#dfd2b8] sm:text-sm">
+              {MASTER_ARCHIVE_CODA.body}
+            </p>
+          </section>
         )}
 
         {/* Reactive Character Epilogue Cards */}
@@ -714,6 +963,38 @@ export function EndingScreen({
           </section>
         )}
 
+        {/* Prior Cycle History Log */}
+        {(state.cycleHistory?.length ?? 0) > 0 && (
+          <section className="space-y-2.5 pt-1">
+            <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-[#1f2733] pb-2">
+              <h2 className="font-mono text-xs tracking-[0.18em] text-[#eab867]">
+                RECORDED TIMELINE CYCLES
+              </h2>
+              <span className="font-mono text-[10px] text-[#667282]">
+                {state.cycleHistory!.length} COMPLETED RUN{state.cycleHistory!.length > 1 ? 'S' : ''}
+              </span>
+            </div>
+            <div className="grid gap-2 sm:grid-cols-2">
+              {state.cycleHistory!.slice(-4).map((entry) => (
+                <div
+                  key={`${entry.cycleNumber}_${entry.endingId}`}
+                  className="flex items-center justify-between gap-3 border border-[#1a222d] bg-[#0a0e14] px-3 py-2 font-mono text-[11px]"
+                >
+                  <div className="min-w-0">
+                    <strong className="block truncate text-[#f0f4f8]">
+                      CYCLE {toRomanCycle(entry.cycleNumber)} · {entry.endingTitle}
+                    </strong>
+                    <span className="text-[10px] text-[#8ea0b5]">
+                      {entry.playerName} · {entry.route} · {entry.casePct}% Case
+                    </span>
+                  </div>
+                  <span className="shrink-0 text-[10px] text-[#70c7c4]">{entry.completedAt}</span>
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
+
         {/* Spoiler-Safe Fork Hints for Remaining Locked Endings */}
         {breakdown.lockedHints.length > 0 && (
           <section className="no-print space-y-3 pt-1">
@@ -745,10 +1026,10 @@ export function EndingScreen({
         {/* New Game+ Second Cycle Ghost Notes Banner */}
         <aside className="no-print border-l-2 border-[#d99b43] bg-[#14100a] px-4 py-3 text-xs">
           <span className="block font-mono text-[10px] tracking-[0.18em] text-[#eab867]">
-            SECOND CYCLE UNLOCKED · NEW GAME+ ACTIVE
+            SECOND CYCLE UNLOCKED · NEW GAME+ READY (CYCLE {toRomanCycle(tier.cycleNumber + 1)})
           </span>
           <p className="mt-1 leading-relaxed text-[#e6d7b9]">
-            Begin another timeline or jump to any episode checkpoint to see faint amber margin notes left behind by your previous self — pointing toward hidden back-masked tapes, causal echoes, and alternate endings.
+            Begin a Second Cycle with customizable carryover perks or jump back via Branch Flowchart to uncover unexplored branches, back-masked tapes, and remaining endings.
           </p>
         </aside>
 
@@ -759,7 +1040,15 @@ export function EndingScreen({
             className="inline-flex items-center justify-center gap-2 bg-[#d99b43] px-6 py-3 text-xs font-semibold tracking-widest text-[#07090d] hover:bg-[#eab867] sm:px-7 sm:py-3.5"
           >
             <RotateCcw className="h-4 w-4 shrink-0" />
-            BEGIN ANOTHER TIMELINE
+            BEGIN CYCLE {toRomanCycle(tier.cycleNumber + 1)} (NG+)
+          </button>
+          <button
+            type="button"
+            onClick={() => void handleCopyShareCard()}
+            className="inline-flex items-center justify-center gap-2 border border-[#d99b43]/60 bg-[#14110b] px-5 py-3 font-mono text-xs text-[#eab867] hover:bg-[#d99b43] hover:text-[#07090d] sm:py-3.5"
+          >
+            {copiedCard ? <Check className="h-4 w-4 shrink-0" /> : <Copy className="h-4 w-4 shrink-0" />}
+            {copiedCard ? 'Summary Copied' : 'Copy Summary Card'}
           </button>
           <button
             type="button"

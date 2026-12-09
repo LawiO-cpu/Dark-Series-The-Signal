@@ -1001,9 +1001,11 @@ export function applyDecisionToCharacters(
     if (p.status !== 'active') return p;
     const personName = PEOPLE.find((x) => x.id === p.personId)?.name ?? p.personId;
 
-    if (p.id === 'prom_voss_share' && (episode.id === 's1e4' || episode.id === 's2e4')) {
-      const kept = cLower.includes('share') || cLower.includes('report') || cLower.includes('log') || cLower.includes('publish') || cLower.includes('copy');
-      const broke = cLower.includes('burn') || cLower.includes('hide') || cLower.includes('erase') || cLower.includes('bury');
+    if (p.id === 'prom_voss_share' && (episode.id === 's1e4' || episode.id === 's3e3')) {
+      const kept =
+        choice.id === 'c_s1e4_log' ||
+        choice.id === 'c_s3e3_voss';
+      const broke = choice.id === 'c_s3e3_seal';
       if (kept || broke) {
         const cur = states[p.personId];
         if (cur) {
@@ -1021,7 +1023,9 @@ export function applyDecisionToCharacters(
               episodeCode: episode.code,
               year: episode.year,
               tag: kept ? 'kept_promise' : 'broke_promise',
-              summary: kept ? 'Kept your word to share verified records.' : 'Withheld key records after promising transparency.',
+              summary: kept
+                ? 'Kept your word to share verified records with Voss.'
+                : 'Sealed Folder #33 instead of sharing it with Voss.',
             },
           ];
           states[p.personId] = upd;
@@ -1042,17 +1046,16 @@ export function applyDecisionToCharacters(
     }
 
     if (p.id === 'prom_maren_archive' && episode.id === 's2e4') {
-      const broke = cLower.includes('burn') || cLower.includes('destroy') || cLower.includes('erase');
-      const kept = !broke;
+      const kept = choice.id === 'c_s2e4_ally';
       const cur = states[p.personId];
       if (cur) {
         const upd = applyMetricDelta(
           cur,
           kept
             ? { trust: 9, loyalty: 9, cooperation: 7, suspicion: -7 }
-            : { trust: -11, suspicion: 11, hostility: 9, loyalty: -9 }
+            : { trust: -8, suspicion: 10, hostility: 5, loyalty: -7 }
         );
-        upd.emotion = kept ? 'relieved' : 'angry';
+        upd.emotion = kept ? 'relieved' : 'defensive';
         upd.memories = [
           ...upd.memories.slice(-11),
           {
@@ -1060,7 +1063,9 @@ export function applyDecisionToCharacters(
             episodeCode: episode.code,
             year: episode.year,
             tag: kept ? 'kept_promise' : 'broke_promise',
-            summary: kept ? 'Protected the restricted 1953 archive.' : 'Destroyed records Maren asked you to safeguard.',
+            summary: kept
+              ? 'Returned the uncropped archive negative to Maren’s stewardship.'
+              : 'Retained both archive negatives against Maren’s request.',
           },
         ];
         states[p.personId] = upd;
@@ -1074,13 +1079,17 @@ export function applyDecisionToCharacters(
         kind: kept ? 'promise_kept' : 'promise_broken',
         text: kept
           ? `Fulfilled promise to protect ${personName}’s archive in ${episode.code}.`
-          : `Broke promise to safeguard ${personName}’s archive in ${episode.code}.`,
+          : `Withheld the archive negatives from ${personName} in ${episode.code}.`,
       });
       return { ...p, status: kept ? 'fulfilled' : 'broken', resolvedInEpisode: episode.code };
     }
 
     if (p.id === 'prom_daniel_home' && episode.id === 's3e5') {
-      const kept = choice.routeLean === 'PROTECTOR' || cLower.includes('daniel') || cLower.includes('save') || cLower.includes('home');
+      const kept =
+        choice.id === 'c_end_mercy' ||
+        choice.id === 'c_end_true' ||
+        choice.id === 'c_end_quiet' ||
+        choice.routeLean === 'PROTECTOR';
       const cur = states.daniel;
       if (cur) {
         const upd = applyMetricDelta(
@@ -1100,8 +1109,8 @@ export function applyDecisionToCharacters(
         personId: p.personId,
         kind: kept ? 'promise_kept' : 'promise_broken',
         text: kept
-          ? 'Honored your River Road promise to put Daniel first at the Origin.'
-          : 'Put the wider timeline ahead of your earlier promise to Daniel.',
+          ? 'Honored your River Road promise to bring Daniel home from the Origin.'
+          : 'Put the wider loop or silence ahead of bringing Daniel back directly.',
       });
       return { ...p, status: kept ? 'fulfilled' : 'broken', resolvedInEpisode: episode.code };
     }

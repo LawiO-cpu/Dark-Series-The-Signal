@@ -1911,7 +1911,7 @@ export const UNRELIABLE_RECORDS: UnreliableRecordDef[] = [
     sourceA: '1953 County Survey Plate #14',
     claimA: 'Depicts a woman matching Maren Keller standing beside the bore entrance.',
     sourceB: '1986 Municipal Personnel Card',
-    claimB: 'Lists Maren’s first year in Blackwood as 1984, aged twenty-nine.',
+    claimB: 'Lists Maren’s first year in Blackwood as 1984, aged thirty-two.',
     confirmedAnchor: 'Confirmed Evidence (ev_maren_photo): Both photographs are untouched originals.',
     statusNote: 'Cross-reference with SignalOS Photo Lab & Maren’s private dialogue.',
   },

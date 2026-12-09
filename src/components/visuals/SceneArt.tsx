@@ -1032,6 +1032,7 @@ export function SceneArt({ theme, year, roomId }: SceneArtProps) {
                   </g>
                 ))}
                 {/* Illuminated oscilloscope / gauge bezel */}
+                <ellipse cx="67" cy="62" rx="46" ry="22" fill={hero ? '#ffe5ad' : '#8ef0eb'} fillOpacity="0.1" />
                 <polygon points="16,38 118,38 118,86 16,86" fill="#060c13" stroke={hero ? '#f2c26f' : '#70c7c4'} strokeWidth="1.4" />
                 <path
                   d={`M24 62 Q44 ${44 + idx * 8} 66 60 T110 ${54 - idx * 4}`}
@@ -1039,23 +1040,28 @@ export function SceneArt({ theme, year, roomId }: SceneArtProps) {
                   stroke={hero ? '#ffe5ad' : '#8ef0eb'}
                   strokeWidth="2.4"
                 />
+                {/* Glass screen specular reflection slash */}
+                <polygon points="20,40 44,40 28,84 18,84" fill="#ffffff" fillOpacity="0.07" />
                 {/* Analog twin dials */}
                 <circle cx="44" cy="118" r="14" fill="#0c1520" stroke="#9fb0c2" strokeWidth="1.2" />
                 <line x1="44" y1="118" x2={44 + (idx - 1) * 7} y2="108" stroke="#f2c26f" strokeWidth="1.8" />
                 <circle cx="90" cy="118" r="14" fill="#0c1520" stroke="#9fb0c2" strokeWidth="1.2" />
                 <line x1="90" y1="118" x2={96 - idx * 5} y2="109" stroke="#70c7c4" strokeWidth="1.8" />
-                {/* Cooling louver fins */}
+                {/* Cooling louver fins & corner brass rivets */}
                 {[150, 162, 174, 186].map((ly) => (
                   <rect key={ly} x="20" y={ly} width="94" height="5" fill={hero ? '#e8ac4e' : '#70c7c4'} fillOpacity="0.28" />
                 ))}
+                <circle cx="8" cy="26" r="2" fill="#d99b43" fillOpacity="0.65" />
+                <circle cx="126" cy="26" r="2" fill="#d99b43" fillOpacity="0.65" />
                 <text x="67" y="144" textAnchor="middle" fill="#cbd5e1" fontSize="9.5" letterSpacing="2" className="font-mono">
                   UNIT 0{idx + 1}
                 </text>
               </g>
             );
           })}
-          {/* Side wall junction conduit & warning beacon */}
+          {/* Side wall junction conduit & warning beacon halo */}
           <polygon points="32,140 88,162 88,282 32,312" fill="#1a2433" stroke="#e8ac4e" strokeOpacity="0.45" />
+          <circle cx="60" cy="186" r="20" fill="#f0725f" fillOpacity="0.16" />
           <circle cx="60" cy="186" r="5" fill="#f0725f" className="scene-beacon" />
         </>
       )}
@@ -1079,8 +1085,10 @@ export function SceneArt({ theme, year, roomId }: SceneArtProps) {
           ))}
           <polygon points="310,318 650,318 760,440 200,440" fill="#8ab4f8" fillOpacity="0.1" />
           {/* Panoramic central spectral wall screen (4-era harmonic lock) */}
+          <ellipse cx="480" cy="165" rx="220" ry="96" fill="#8ab4f8" fillOpacity="0.1" />
           <polygon points="292,94 668,94 668,236 292,236" fill="#060e1a" stroke="#8ab4f8" strokeWidth="2" />
           <polygon points="292,94 668,94 480,165" fill="#8ab4f8" fillOpacity="0.06" />
+          <polygon points="304,96 368,96 322,234 294,234" fill="#ffffff" fillOpacity="0.045" />
           {/* Gridlines & 4-era convergence waveform */}
           {[130, 165, 200].map((gy) => (
             <line key={gy} x1="306" y1={gy} x2="654" y2={gy} stroke="#8ab4f8" strokeOpacity="0.18" strokeDasharray="3 5" />
@@ -1101,9 +1109,10 @@ export function SceneArt({ theme, year, roomId }: SceneArtProps) {
           <text x="480" y="116" textAnchor="middle" fill="#a6c7fb" fontSize="10" letterSpacing="3.5" className="font-mono">
             RELAY 2019 · 86.6 ↔ 119.6 SYNC
           </text>
-          {/* Side telemetry server racks */}
+          {/* Side telemetry server racks + floor reflection strips */}
           {[184, 692].map((rx, idx) => (
             <g key={rx} transform={`translate(${rx}, 88)`}>
+              <polygon points="4,230 80,230 96,296 -12,296" fill="#70c7c4" fillOpacity="0.07" />
               <polygon points="0,0 84,0 84,228 0,228" fill="#122034" stroke="#5c84b8" strokeOpacity="0.55" strokeWidth="1.3" />
               <polygon points="0,0 84,0 0,228" fill="#192b45" fillOpacity="0.55" />
               {[20, 52, 84, 116, 148, 180].map((sy, j) => (
@@ -1116,11 +1125,16 @@ export function SceneArt({ theme, year, roomId }: SceneArtProps) {
               ))}
             </g>
           ))}
-          {/* Foreground bevelled operator console desk */}
+          {/* Foreground bevelled operator console desk with dual CRT glows */}
           <polygon points="274,264 686,264 728,318 232,318" fill="#1b2c44" stroke="#8ab4f8" strokeOpacity="0.55" strokeWidth="1.4" />
+          <line x1="274" y1="264" x2="686" y2="264" stroke="#c3dcff" strokeOpacity="0.35" strokeWidth="1.2" />
           <polygon points="232,318 728,318 712,354 248,354" fill="#0f1a2b" />
-          <polygon points="320,276 446,276 456,304 308,304" fill="#07111e" stroke="#70c7c4" strokeOpacity="0.6" />
-          <polygon points="514,276 640,276 652,304 504,304" fill="#07111e" stroke="#f2c26f" strokeOpacity="0.6" />
+          <ellipse cx="382" cy="290" rx="68" ry="18" fill="#70c7c4" fillOpacity="0.14" />
+          <polygon points="320,276 446,276 456,304 308,304" fill="#07111e" stroke="#70c7c4" strokeOpacity="0.72" />
+          <polyline points="326,292 346,292 358,283 374,297 390,285 406,292 438,292" fill="none" stroke="#8ef0eb" strokeWidth="1.5" />
+          <ellipse cx="578" cy="290" rx="68" ry="18" fill="#f2c26f" fillOpacity="0.14" />
+          <polygon points="514,276 640,276 652,304 504,304" fill="#07111e" stroke="#f2c26f" strokeOpacity="0.72" />
+          <polyline points="522,292 544,292 558,282 574,298 592,286 608,292 634,292" fill="none" stroke="#ffe4ad" strokeWidth="1.5" />
         </>
       )}
 
@@ -1232,9 +1246,11 @@ export function SceneArt({ theme, year, roomId }: SceneArtProps) {
           {/* Taut glowing red evidence thread network */}
           <path d="M266 110 L410 156 L554 106 L698 152" fill="none" stroke="#ff6c57" strokeWidth="2.5" />
           <path d="M266 110 L554 106 M410 156 L698 152" fill="none" stroke="#f2c26f" strokeOpacity="0.58" strokeWidth="1.3" strokeDasharray="5 5" />
-          {/* Foreground desk with warm brass lamp light cone */}
+          {/* Foreground desk with warm brass lamp light cone & halo */}
           <polygon points="88,322 872,322 960,440 0,440" fill="#1b1612" stroke="#4d3d2b" strokeWidth="1.4" />
-          <polygon points="734,264 786,264 892,430 520,430" fill="#ffd98a" fillOpacity="0.2" />
+          <line x1="88" y1="322" x2="872" y2="322" stroke="#8a7254" strokeOpacity="0.38" strokeWidth="1.2" />
+          <polygon points="734,264 786,264 892,430 520,430" fill="#ffd98a" fillOpacity="0.22" />
+          <ellipse cx="760" cy="268" rx="74" ry="38" fill="#ffd98a" fillOpacity="0.16" />
           {/* Faceted articulated desk lamp */}
           <g transform="translate(742, 232)">
             <polygon points="36,96 76,96 68,86 44,86" fill="#a87630" />
@@ -1245,7 +1261,12 @@ export function SceneArt({ theme, year, roomId }: SceneArtProps) {
           {/* Open archival dossier & cassette stack on desk */}
           <polygon points="274,344 434,344 452,392 252,392" fill="#d8cbb4" />
           <polygon points="354,344 434,344 452,392 354,392" fill="#bfb198" />
+          <line x1="286" y1="358" x2="342" y2="358" stroke="#5c4c38" strokeWidth="1.4" />
+          <line x1="282" y1="368" x2="344" y2="368" stroke="#5c4c38" strokeWidth="1.1" />
+          <line x1="368" y1="358" x2="424" y2="358" stroke="#7d2e28" strokeWidth="1.4" />
           <polygon points="512,350 584,350 594,376 504,376" fill="#232f40" stroke="#70c7c4" strokeWidth="1.2" />
+          <circle cx="534" cy="363" r="4" fill="#0d131c" stroke="#f2c26f" strokeWidth="1" />
+          <circle cx="566" cy="363" r="4" fill="#0d131c" stroke="#f2c26f" strokeWidth="1" />
         </>
       )}
 
@@ -1282,67 +1303,172 @@ export function SceneArt({ theme, year, roomId }: SceneArtProps) {
           ))}
           {/* Suspended enamel pendant lamp casting teal-gold volumetric cone */}
           <line x1="480" y1="0" x2="480" y2="94" stroke="#7cd1cc" strokeWidth="2" />
+          <ellipse cx="480" cy="116" rx="68" ry="26" fill="#fff3d1" fillOpacity="0.14" />
           <polygon points="444,108 516,108 748,376 212,376" fill={`url(#beam_${uid})`} fillOpacity="0.48" />
           <polygon points="434,110 462,92 498,92 526,110" fill="#2d6366" stroke="#c9f6f2" strokeWidth="1.2" />
           <ellipse cx="480" cy="110" rx="34" ry="5" fill="#fff3d1" />
           {/* Tilted dual backlit photo-comparison light-table in foreground */}
           <polygon points="180,312 780,312 960,440 0,440" fill="#071115" />
           <polygon points="210,280 750,280 806,396 154,396" fill="#1f353d" stroke="#7cd1cc" strokeWidth="1.6" />
+          <line x1="210" y1="280" x2="750" y2="280" stroke="#b9f2ee" strokeOpacity="0.45" strokeWidth="1.2" />
           {/* Left glowing glass plate (1953) */}
           <polygon points="244,296 462,296 456,374 208,374" fill="#b9f2ee" fillOpacity="0.88" />
           <polygon points="262,362 324,316 392,350 442,324 440,362" fill="#18363c" fillOpacity="0.8" />
+          <polygon points="254,298 292,298 242,372 214,372" fill="#ffffff" fillOpacity="0.22" />
           <text x="344" y="346" textAnchor="middle" fill="#081c20" fontSize="14" fontWeight="700" className="font-mono">
             PLATE 1953
           </text>
           {/* Right glowing glass plate (1986) */}
           <polygon points="498,296 716,296 752,374 504,374" fill="#ffe6b5" fillOpacity="0.9" />
           <polygon points="518,362 580,316 648,350 704,324 720,362" fill="#2e2314" fillOpacity="0.82" />
+          <polygon points="508,298 546,298 534,372 508,372" fill="#ffffff" fillOpacity="0.22" />
           <text x="616" y="346" textAnchor="middle" fill="#211508" fontSize="14" fontWeight="700" className="font-mono">
             PLATE 1986
           </text>
-          {/* Magnifying loupe resting over the seam */}
+          {/* Magnifying loupe resting over the seam with brass rim highlight & lens sheen */}
+          <ellipse cx="480" cy="336" rx="34" ry="26" fill="#ffe6b5" fillOpacity="0.16" />
           <circle cx="480" cy="336" r="24" fill="#0d2226" fillOpacity="0.4" stroke="#f2c26f" strokeWidth="3.2" />
+          <path d="M466,326 Q480,316 494,326" fill="none" stroke="#ffffff" strokeOpacity="0.55" strokeWidth="1.4" strokeLinecap="round" />
         </>
       )}
 
-      {/* 7C. 1953 CLINICAL ACOUSTIC VAULT (S3 E3 · 1953) — Glass Coil Cylinder & Brass Pendulums */}
+      {/* 7C. 1953 CLINICAL VAULT (S3 E3 · 1953) — Infirmary Basement, Radiograph Lightbox & Acoustic Cylinder */}
       {theme === 'vault_1953' && (
         <>
-          {/* Octagonal tiled acoustic vault shell */}
-          <polygon points="0,0 210,48 750,48 960,0" fill="#0b171b" />
-          <polygon points="0,0 210,48 210,320 0,440" fill="#132930" />
-          <polygon points="960,0 750,48 750,320 960,440" fill="#0e1f24" />
-          <rect x="210" y="48" width="540" height="272" fill="#102329" stroke="#7cd1cc" strokeOpacity="0.45" />
-          {/* Tiled acoustic wall grid */}
-          {[116, 184, 252].map((ty) => (
-            <line key={ty} x1="210" y1={ty} x2="750" y2={ty} stroke="#7cd1cc" strokeOpacity="0.14" />
+          {/* Tiled concrete infirmary basement walls & recessed slab ceiling */}
+          <polygon points="0,0 165,46 795,46 960,0" fill="#091418" />
+          <polygon points="0,0 165,46 165,322 0,440" fill="#102329" />
+          <polygon points="960,0 795,46 795,322 960,440" fill="#0c1a1f" />
+          <rect x="165" y="46" width="630" height="276" fill="#0d1e23" stroke="#5ba4a4" strokeOpacity="0.4" />
+          {/* Ceramic infirmary wall tile grid */}
+          {[102, 158, 214, 270].map((ty) => (
+            <line key={ty} x1="165" y1={ty} x2="795" y2={ty} stroke="#7cd1cc" strokeOpacity="0.12" />
           ))}
-          {[318, 426, 534, 642].map((tx) => (
-            <line key={tx} x1={tx} y1="48" x2={tx} y2="320" stroke="#7cd1cc" strokeOpacity="0.14" />
+          {[255, 345, 435, 525, 615, 705].map((tx) => (
+            <line key={tx} x1={tx} y1="46" x2={tx} y2="322" stroke="#7cd1cc" strokeOpacity="0.12" />
           ))}
-          {/* Reflective ceramic floor */}
-          <polygon points="210,320 750,320 960,440 0,440" fill="#081317" />
-          <polygon points="366,320 594,320 692,440 268,440" fill="#7cd1cc" fillOpacity="0.18" />
-          {/* Overhead volumetric ring spotlight */}
-          <polygon points="418,48 542,48 648,360 312,360" fill={`url(#beam_${uid})`} fillOpacity="0.45" />
-          {/* Central glass resonance cylinder containing a glowing copper induction coil */}
-          <polygon points="402,96 558,96 558,308 402,308" fill="#7cd1cc" fillOpacity="0.14" stroke="#c9f6f2" strokeWidth="1.8" />
-          <polygon points="390,82 570,82 558,96 402,96" fill="#2d555e" stroke="#f2c374" />
-          <polygon points="384,308 576,308 594,332 366,332" fill="#1e3c44" stroke="#7cd1cc" strokeWidth="1.4" />
-          {/* Stacked copper induction rings */}
-          {[134, 162, 190, 218, 246, 274].map((ry) => (
-            <ellipse key={ry} cx="480" cy={ry} rx="46" ry="9" fill="none" stroke="#f2c374" strokeWidth="3.2" strokeOpacity="0.88" />
+          {/* Overhead exposed steam conduit & valve wheel */}
+          <line x1="165" y1="62" x2="795" y2="62" stroke="#3c676e" strokeWidth="4" />
+          <circle cx="230" cy="62" r="9" fill="none" stroke="#c98531" strokeWidth="2.2" />
+          {/* Specular damp stone floor */}
+          <polygon points="165,322 795,322 960,440 0,440" fill="#071115" />
+          <polygon points="270,322 690,322 790,440 170,440" fill="#7cd1cc" fillOpacity="0.1" />
+
+          {/* LEFT WALL: Olive-green steel clinic filing cabinets (Drawer C · #33 ajar) */}
+          <g transform="translate(182, 118)">
+            <polygon points="0,8 18,0 124,0 106,8" fill="#2d4c45" />
+            <polygon points="106,8 124,0 124,196 106,204" fill="#132622" />
+            <rect x="0" y="8" width="106" height="196" fill="#1d3832" stroke="#5f9c8f" strokeOpacity="0.55" strokeWidth="1.4" />
+            {[0, 1, 2].map((row) => {
+              const dy = 20 + row * 58;
+              const isAjar = row === 1;
+              return (
+                <g key={row} transform={isAjar ? 'translate(8, 2)' : undefined}>
+                  <rect
+                    x="10"
+                    y={dy}
+                    width="86"
+                    height="46"
+                    fill={isAjar ? '#274941' : '#162c27'}
+                    stroke={isAjar ? '#f2c374' : '#4a7f74'}
+                    strokeWidth={isAjar ? 1.5 : 1}
+                  />
+                  {isAjar && (
+                    <>
+                      <polygon points="14,2 78,2 82,12 18,12" transform={`translate(0, ${dy - 8})`} fill="#dfd1b2" />
+                      <rect x="26" y={dy - 9} width="22" height="5" fill="#d97b54" />
+                    </>
+                  )}
+                  <rect x="38" y={dy + 12} width="30" height="10" fill="#e8ac4e" fillOpacity={isAjar ? 0.85 : 0.45} />
+                  <rect x="44" y={dy + 28} width="18" height="4" fill="#cbd5e1" fillOpacity="0.65" />
+                </g>
+              );
+            })}
+            <text x="53" y="96" textAnchor="middle" fill="#101a18" fontSize="7.5" fontWeight="700" className="font-mono">
+              #33
+            </text>
+          </g>
+
+          {/* CENTER-LEFT WALL: Illuminated 1953 Dental X-Ray Radiograph Lightbox */}
+          <g transform="translate(322, 82)">
+            <rect x="0" y="0" width="214" height="132" fill="#172d34" stroke="#7cd1cc" strokeWidth="2" />
+            <rect x="10" y="10" width="194" height="112" fill="#9de8eb" fillOpacity="0.88" />
+            {/* Dark radiographic film mounted under brass clips */}
+            <rect x="22" y="18" width="170" height="96" fill="#0d2229" fillOpacity="0.92" stroke="#478791" />
+            <rect x="52" y="12" width="14" height="9" fill="#c98531" />
+            <rect x="148" y="12" width="14" height="9" fill="#c98531" />
+            {/* Glowing mandible bone arc & lower molar roots */}
+            <path
+              d="M38 56 Q107 40 176 56 Q168 92 107 96 Q46 92 38 56 Z"
+              fill="#4fa8b2"
+              fillOpacity="0.22"
+              stroke="#8ce5ea"
+              strokeOpacity="0.48"
+              strokeWidth="1.2"
+            />
+            {[56, 76, 98, 120, 142, 160].map((tx, idx) => {
+              const anomalous = idx === 2;
+              return (
+                <g key={tx}>
+                  <path
+                    d={`M${tx - 6},58 L${tx + 6},58 L${tx + 5},76 L${tx + 2},92 L${tx},80 L${tx - 2},92 L${tx - 5},76 Z`}
+                    fill={anomalous ? '#b5f3f7' : '#79cdd4'}
+                    fillOpacity={anomalous ? 0.85 : 0.55}
+                  />
+                  {anomalous && (
+                    <>
+                      <polygon points={`${tx - 4},61 ${tx + 4},61 ${tx + 3},68 ${tx - 3},68`} fill="#ffffff" />
+                      <circle cx={tx} cy="65" r="11" fill="none" stroke="#f7cf80" strokeDasharray="2 2" strokeWidth="1.3" />
+                    </>
+                  )}
+                </g>
+              );
+            })}
+            <text x="107" y="108" textAnchor="middle" fill="#a7f3f7" fontSize="8" letterSpacing="2" className="font-mono">
+              SUBJ 33 · MOLAR #19 RESIN
+            </text>
+          </g>
+
+          {/* FOREGROUND EXAM BENCH: Gooseneck Lamp, Enamel Surgical Tray & Folder #33 */}
+          <polygon points="154,322 572,322 618,408 118,408" fill="#18222a" stroke="#4f7079" strokeWidth="1.4" />
+          <polygon points="118,408 618,408 612,424 124,424" fill="#0d1419" />
+          {/* Warm amber desk-lamp light cone */}
+          <polygon points="484,228 524,228 594,394 268,394" fill="#ffd98a" fillOpacity="0.2" />
+          {/* Gooseneck desk lamp */}
+          <g transform="translate(476, 204)">
+            <ellipse cx="36" cy="120" rx="20" ry="5" fill="#2d4c45" stroke="#85b5a9" strokeWidth="1" />
+            <path d="M36 118 Q54 64 26 24" fill="none" stroke="#c99546" strokeWidth="4" />
+            <polygon points="2,30 34,12 42,30 -2,40" fill="#2d635d" stroke="#ffe4ad" strokeWidth="1.2" />
+            <ellipse cx="18" cy="35" rx="16" ry="4" fill="#fff2c8" />
+          </g>
+          {/* Open Manila Folder #33 & Enamel Surgical Tray */}
+          <polygon points="310,336 436,336 450,384 294,384" fill="#dcd0b6" stroke="#b39c73" />
+          <polygon points="373,336 436,336 450,384 373,384" fill="#c7b798" />
+          <line x1="382" y1="350" x2="430" y2="350" stroke="#7d2c22" strokeWidth="2.2" />
+          <line x1="382" y1="360" x2="424" y2="360" stroke="#324152" strokeWidth="1.4" />
+          {/* Enamel kidney tray with C-60 tape shell + Orbit token */}
+          <ellipse cx="242" cy="360" rx="54" ry="18" fill="#d9e7eb" stroke="#7cd1cc" strokeWidth="1.5" />
+          <ellipse cx="242" cy="360" rx="44" ry="12" fill="#9fb9c2" />
+          <rect x="220" y="354" width="26" height="12" rx="2" fill="#27323f" stroke="#e8ac4e" strokeWidth="1" />
+          <circle cx="262" cy="360" r="6" fill="#e8ac4e" stroke="#fff3d1" strokeWidth="1" />
+
+          {/* RIGHT BAY: Glass Acoustic Damper Cylinder & Copper Coil + Flanking Pendulums */}
+          <polygon points="576,48 728,48 764,344 544,344" fill={`url(#beam_${uid})`} fillOpacity="0.32" />
+          <polygon points="602,94 714,94 714,296 602,296" fill="#7cd1cc" fillOpacity="0.14" stroke="#c9f6f2" strokeWidth="1.7" />
+          <polygon points="592,82 724,82 714,94 602,94" fill="#2b525a" stroke="#f2c374" />
+          <polygon points="588,296 728,296 742,320 574,320" fill="#1c3940" stroke="#7cd1cc" strokeWidth="1.4" />
+          {[126, 152, 178, 204, 230, 256, 280].map((ry) => (
+            <ellipse key={ry} cx="658" cy={ry} rx="34" ry="7" fill="none" stroke="#f2c374" strokeWidth="2.8" strokeOpacity="0.88" />
           ))}
-          <polygon points="480,126 508,204 480,282 452,204" fill="#ffe6b5" fillOpacity="0.45" stroke="#ffffff" strokeWidth="1.2" className="scene-beacon" />
-          {/* Twin suspended brass acoustic pendulums flanking the cylinder */}
-          {[296, 664].map((px, i) => (
+          <polygon points="658,120 678,194 658,268 638,194" fill="#ffe6b5" fillOpacity="0.42" stroke="#ffffff" strokeWidth="1.1" className="scene-beacon" />
+          {[562, 756].map((px, i) => (
             <g key={px}>
-              <line x1={px} y1="48" x2={px + (i === 0 ? 14 : -14)} y2="236" stroke="#f2c374" strokeWidth="2" />
+              <line x1={px} y1="48" x2={px + (i === 0 ? 10 : -10)} y2="232" stroke="#f2c374" strokeWidth="1.8" />
               <polygon
-                points={`${px + (i === 0 ? 14 : -14)},220 ${px + (i === 0 ? 32 : 4)},244 ${px + (i === 0 ? 14 : -14)},268 ${px + (i === 0 ? -4 : -32)},244`}
+                points={`${px + (i === 0 ? 10 : -10)},218 ${px + (i === 0 ? 22 : 2)},238 ${px + (i === 0 ? 10 : -10)},258 ${px + (i === 0 ? -2 : -22)},238`}
                 fill="#d49a45"
                 stroke="#ffe9be"
-                strokeWidth="1.2"
+                strokeWidth="1.1"
               />
             </g>
           ))}

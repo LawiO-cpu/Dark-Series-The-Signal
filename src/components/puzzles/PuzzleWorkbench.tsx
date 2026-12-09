@@ -1367,6 +1367,7 @@ export function PuzzleWorkbench({
       {/* 2. CASSETTE CODE */}
       {puzzle.type === 'code' && (
         <div className="space-y-3">
+          <CassetteStrongboxSvg codeVal={codeVal} stage={stage} />
           {stage === 1 ? (
             <p className="text-sm text-[#939fae]">{puzzle.summary}</p>
           ) : (
@@ -1446,6 +1447,7 @@ export function PuzzleWorkbench({
       {/* 3. MECHANICAL SYMBOL LOCK */}
       {puzzle.type === 'lock' && (
         <div className="space-y-4">
+          <MechanicalShackleSvg stage={stage} isArchivist={isArchivist} lockSymbols={lockSymbols} lockIdx={lockIdx} />
           {isArchivist && (
             <div className="border border-[#3a2f20] bg-[#141009] px-3.5 py-2 text-xs text-[#e8d5b3]">
               <span className="font-mono text-[10px] text-[#eab867]">
@@ -1475,14 +1477,31 @@ export function PuzzleWorkbench({
                     return next;
                   });
                 }}
-                className="flex flex-col items-center justify-center gap-1 border border-[#2c3849] bg-[#070a0f] py-5 hover:border-[#d99b43] transition-colors"
+                className="group relative flex flex-col items-center justify-center gap-1.5 overflow-hidden border border-[#54442b] bg-gradient-to-b from-[#171c26] via-[#0c1017] to-[#141922] py-4 shadow-inner transition-colors hover:border-[#d99b43]"
               >
-                <span className="font-mono text-[10px] text-[#667282]">
+                {/* Machined brass wheel knurling edge */}
+                <div className="flex w-full justify-between px-3 opacity-55" aria-hidden="true">
+                  {Array.from({ length: 7 }).map((_, k) => (
+                    <span key={k} className="h-1.5 w-[2px] bg-[#b58a48]" />
+                  ))}
+                </div>
+                <span className="font-mono text-[10px] tracking-wider text-[#8fa0b5]">
                   DRUM 0{drum + 1}
-                  {isArchivist && drum === 0 && ' → D3'}
+                  {isArchivist && drum === 0 && (
+                    <span className="ml-1 text-[#eab867]">→ D3</span>
+                  )}
                 </span>
-                <span className="text-3xl text-[#eab867]">{lockSymbols[symIdx % lockSymbols.length]}</span>
-                <span className="text-[11px] text-[#939fae]">Tap to rotate</span>
+                <div className="flex h-12 w-14 items-center justify-center border border-[#3a3022] bg-[#06080c] shadow-inner group-hover:border-[#d99b43]/70">
+                  <span className="text-3xl text-[#f0c46c] drop-shadow-[0_0_8px_rgba(234,184,103,0.35)]">
+                    {lockSymbols[symIdx % lockSymbols.length]}
+                  </span>
+                </div>
+                <span className="font-mono text-[10px] text-[#8391a3]">TAP TO TURN</span>
+                <div className="flex w-full justify-between px-3 opacity-55" aria-hidden="true">
+                  {Array.from({ length: 7 }).map((_, k) => (
+                    <span key={k} className="h-1.5 w-[2px] bg-[#b58a48]" />
+                  ))}
+                </div>
               </button>
             ))}
           </div>
@@ -1711,6 +1730,11 @@ export function PuzzleWorkbench({
       {/* 5. TUNNEL LOCKER */}
       {puzzle.type === 'locker' && (
         <div className="space-y-4">
+          <ServiceLockerPropSvg
+            stage={stage}
+            code={stage === 1 ? lockerVal : boxVal}
+            isArchivist={isArchivist}
+          />
           {stage === 1 ? (
             <>
               <div className="flex justify-center gap-3">
@@ -2429,8 +2453,21 @@ export function PuzzleWorkbench({
                   </div>
                   <div
                     aria-hidden="true"
-                    className="pointer-events-none absolute inset-0 rounded-full ring-1 ring-inset ring-[#f7dfad]/25"
+                    className="pointer-events-none absolute inset-0 rounded-full ring-1 ring-inset ring-[#f7dfad]/35"
                   />
+                  {/* Optical forensic loupe reticle & glass reflection sheen */}
+                  <svg
+                    viewBox="0 0 128 128"
+                    className="pointer-events-none absolute inset-0 h-full w-full"
+                    aria-hidden="true"
+                  >
+                    <circle cx="64" cy="64" r="59" fill="none" stroke="#f7dfad" strokeOpacity="0.22" strokeDasharray="3 4" />
+                    <line x1="64" y1="8" x2="64" y2="24" stroke="#eab867" strokeOpacity="0.65" strokeWidth="1" />
+                    <line x1="64" y1="104" x2="64" y2="120" stroke="#eab867" strokeOpacity="0.65" strokeWidth="1" />
+                    <line x1="8" y1="64" x2="24" y2="64" stroke="#eab867" strokeOpacity="0.65" strokeWidth="1" />
+                    <line x1="104" y1="64" x2="120" y2="64" stroke="#eab867" strokeOpacity="0.65" strokeWidth="1" />
+                    <path d="M22 44 A48 48 0 0 1 82 20" fill="none" stroke="#ffffff" strokeOpacity="0.18" strokeWidth="4" strokeLinecap="round" />
+                  </svg>
                   <span className="absolute bottom-1.5 inset-x-0 text-center font-mono text-[10px] leading-tight text-[#f7dfad] bg-[#05070b]/85 py-0.5">
                     {Math.abs(loupePos.x - photoSplit) < 6
                       ? 'SEAM · 2.1×'
@@ -3023,6 +3060,14 @@ export function PuzzleWorkbench({
       {/* 13. SUBJECT 33 RECORD MATCH */}
       {puzzle.type === 'subject' && (
         <div className="space-y-3">
+          <ClinicalVaultBoardSvg
+            stage={stage}
+            pickedFacts={subjectPicks}
+            subIntake={subIntake}
+            subOrigin={subOrigin}
+            subIdentity={subIdentity}
+            isArchivist={isArchivist}
+          />
           {stage === 1 ? (
             <>
               <p className="text-xs text-[#9aa6b4]">
@@ -3614,6 +3659,578 @@ export function PuzzleWorkbench({
 export { CassettePlayerDeck } from './CassettePlayerDeck';
 export type { CassetteArchiveItem, CassetteDeckProps } from './CassettePlayerDeck';
 
+/* ========================= CASSETTE STRONGBOX PROP SVG ========================= */
+function CassetteStrongboxSvg({ codeVal, stage }: { codeVal: string; stage: number }) {
+  const uid = useId().replace(/:/g, '');
+  const digits = [0, 1, 2, 3].map((i) => codeVal[i] ?? '·');
+  return (
+    <div className="overflow-hidden border border-[#2c3849] bg-[#06090e]">
+      <svg
+        viewBox="0 0 640 128"
+        preserveAspectRatio="xMidYMid meet"
+        className="block w-full h-auto"
+        aria-hidden="true"
+      >
+        <defs>
+          <linearGradient id={`${uid}_steel`} x1="0%" y1="0%" x2="100%" y2="100%">
+            <stop offset="0%" stopColor="#1e2938" />
+            <stop offset="100%" stopColor="#0c121b" />
+          </linearGradient>
+        </defs>
+        <rect width="640" height="128" fill={`url(#${uid}_steel)`} />
+        <rect x="8" y="8" width="624" height="112" fill="none" stroke="#3c4c63" strokeWidth="1.2" />
+        {/* Brass corner rivets */}
+        {[
+          [18, 18],
+          [622, 18],
+          [18, 110],
+          [622, 110],
+        ].map(([cx, cy], idx) => (
+          <circle key={idx} cx={cx} cy={cy} r="3" fill="#c98d3a" stroke="#f7dfad" strokeWidth="0.6" />
+        ))}
+
+        {/* Left: Ferric C-60 Cassette Window */}
+        <g transform="translate(32, 22)">
+          <rect x="0" y="0" width="236" height="84" rx="3" fill="#10151d" stroke="#5b6f8a" strokeWidth="1.3" />
+          <rect x="14" y="10" width="208" height="20" fill={stage === 2 ? '#23190c' : '#1b2b34'} stroke="#d99b43" strokeOpacity="0.65" />
+          <text x="118" y="23" textAnchor="middle" fill="#f7dfad" fontSize="8.5" letterSpacing="1.6" fontFamily="IBM Plex Mono, monospace">
+            {stage === 2 ? 'TAPE A · REWIND 1920' : 'DANIEL · C-60 CASSETTE'}
+          </text>
+          {/* Viewing window + twin reels */}
+          <rect x="44" y="38" width="148" height="32" rx="2" fill="#070a0f" stroke="#475870" />
+          <circle cx="76" cy="54" r="12" fill="#1a222d" stroke="#d99b43" strokeWidth="1.4" />
+          <circle cx="76" cy="54" r="4.5" fill="#070a0f" stroke="#f7dfad" strokeWidth="1" />
+          <circle cx="160" cy="54" r="12" fill="#1a222d" stroke="#7cc2be" strokeWidth="1.4" />
+          <circle cx="160" cy="54" r="4.5" fill="#070a0f" stroke="#c9f6f2" strokeWidth="1" />
+          <rect x="96" y="47" width="44" height="14" fill="#111822" stroke="#36465b" />
+          <line x1="88" y1="54" x2="148" y2="54" stroke="#9e6d30" strokeWidth="2.5" strokeOpacity="0.7" />
+        </g>
+
+        {/* Right: 4-Digit Brass Mechanical Tumbler Drum Bank */}
+        <g transform="translate(296, 20)">
+          <text x="0" y="11" fill="#8ea1b8" fontSize="8.5" letterSpacing="1.8" fontFamily="IBM Plex Mono, monospace">
+            {stage === 2 ? 'STAGE 01 LOCKED: 1953 · ALIGN REWIND YEAR' : 'STEEL LATCH CIPHER · 4-TUMBLER WELL'}
+          </text>
+          {digits.map((ch, idx) => (
+            <g key={idx} transform={`translate(${idx * 74}, 20)`}>
+              <rect
+                x="0"
+                y="0"
+                width="62"
+                height="68"
+                rx="2"
+                fill="#070a0f"
+                stroke={ch !== '·' ? '#eab867' : '#334257'}
+                strokeWidth="1.5"
+              />
+              {/* Knurling tick edges */}
+              {[12, 24, 36, 48].map((kx) => (
+                <g key={kx} stroke="#785c34" strokeWidth="1">
+                  <line x1={kx} y1="3" x2={kx} y2="8" />
+                  <line x1={kx} y1="60" x2={kx} y2="65" />
+                </g>
+              ))}
+              <text
+                x="31"
+                y="43"
+                textAnchor="middle"
+                fill={ch !== '·' ? '#f7dfad' : '#4a5a6e'}
+                fontSize="26"
+                fontWeight="700"
+                fontFamily="IBM Plex Mono, monospace"
+              >
+                {ch}
+              </text>
+            </g>
+          ))}
+        </g>
+      </svg>
+    </div>
+  );
+}
+
+/* ========================= MECHANICAL PADLOCK SHACKLE SVG ========================= */
+function MechanicalShackleSvg({
+  stage,
+  isArchivist,
+  lockSymbols,
+  lockIdx,
+}: {
+  stage: number;
+  isArchivist: boolean;
+  lockSymbols: string[];
+  lockIdx: [number, number, number];
+}) {
+  const isStage2 = stage === 2;
+  return (
+    <div className="overflow-hidden border border-[#2c3849] bg-[#06090e]">
+      <svg
+        viewBox="0 0 640 112"
+        preserveAspectRatio="xMidYMid meet"
+        className="block w-full h-auto"
+        aria-hidden="true"
+      >
+        <rect width="640" height="112" fill="#080d14" />
+        {/* Padlock Shackle Left/Center: seated closed in Stage 1, pivoted open in Stage 2 */}
+        <g transform="translate(46, 12)">
+          <path
+            d={
+              isStage2
+                ? 'M18,54 L18,24 C18,6 66,6 66,24 L66,34'
+                : 'M18,54 L18,24 C18,6 66,6 66,24 L66,54'
+            }
+            fill="none"
+            stroke={isStage2 ? '#8ed9b0' : '#9fb0c2'}
+            strokeWidth="8"
+            strokeLinecap="round"
+          />
+          <rect x="6" y="48" width="72" height="42" rx="3" fill="#222d3d" stroke="#d99b43" strokeWidth="1.6" />
+          <rect x="14" y="56" width="56" height="26" fill="#0c1118" stroke="#5b4930" />
+          <text x="42" y="73" textAnchor="middle" fill={isStage2 ? '#8ed9b0' : '#eab867'} fontSize="8.5" fontFamily="IBM Plex Mono, monospace">
+            {isStage2 ? 'OPEN' : 'LOCKED'}
+          </text>
+        </g>
+
+        {/* Center/Right: Live Drum Window & Archivist Coupling Linkage */}
+        <g transform="translate(158, 16)">
+          <text x="0" y="10" fill="#8ea1b8" fontSize="8.5" letterSpacing="1.6" fontFamily="IBM Plex Mono, monospace">
+            {isStage2
+              ? 'INNER MORTISE BOLT · REVERSE RECURRENCE (2019 → 1986 → 1953)'
+              : 'SHED TIMBER LATCH · ERA CYLINDERS (1953 · 1986 · 2019)'}
+          </text>
+          {lockIdx.map((sym, idx) => (
+            <g key={idx} transform={`translate(${idx * 150}, 20)`}>
+              <rect x="0" y="0" width="122" height="48" rx="2" fill="#0d141f" stroke="#4b5e78" strokeWidth="1.2" />
+              <text x="12" y="16" fill="#6f8299" fontSize="8" fontFamily="IBM Plex Mono, monospace">
+                0{idx + 1}
+              </text>
+              <text x="61" y="34" textAnchor="middle" fill="#f7dfad" fontSize="22">
+                {lockSymbols[sym % lockSymbols.length]}
+              </text>
+            </g>
+          ))}
+          {isArchivist && stage === 1 && (
+            <g>
+              <path
+                d="M61,68 L61,78 L361,78 L361,68"
+                fill="none"
+                stroke="#eab867"
+                strokeDasharray="4 3"
+                strokeWidth="1.4"
+              />
+              <rect x="150" y="70" width="122" height="14" fill="#141009" stroke="#eab867" strokeWidth="0.9" />
+              <text x="211" y="80" textAnchor="middle" fill="#f7dfad" fontSize="7.5" fontFamily="IBM Plex Mono, monospace">
+                COUPLED GEAR: D1 → D3
+              </text>
+            </g>
+          )}
+        </g>
+      </svg>
+    </div>
+  );
+}
+
+/* ========================= TUNNEL LOCKER & DISPATCH BOX SVG ========================= */
+function ServiceLockerPropSvg({
+  stage,
+  code,
+  isArchivist,
+}: {
+  stage: number;
+  code: string;
+  isArchivist: boolean;
+}) {
+  const isBox = stage === 2;
+  const slots = isBox ? [0, 1, 2, 3] : [0, 1, 2];
+  return (
+    <div className="overflow-hidden border border-[#2c3849] bg-[#06090e]">
+      <svg
+        viewBox="0 0 640 124"
+        preserveAspectRatio="xMidYMid meet"
+        className="block w-full h-auto"
+        aria-hidden="true"
+      >
+        <rect width="640" height="124" fill={isBox ? '#110d08' : '#091116'} />
+        <rect
+          x="10"
+          y="10"
+          width="620"
+          height="104"
+          fill={isBox ? '#1a140c' : '#101d24'}
+          stroke={isBox ? '#d99b43' : '#4a707d'}
+          strokeWidth="1.4"
+        />
+
+        {!isBox ? (
+          /* Stage 1: Olive-Steel Tunnel Service Locker #04 */
+          <g transform="translate(26, 20)">
+            <rect x="0" y="0" width="166" height="84" fill="#172830" stroke="#6aa0a8" strokeWidth="1.3" />
+            <text x="12" y="18" fill="#a8dadc" fontSize="9" letterSpacing="1.6" fontFamily="IBM Plex Mono, monospace">
+              SERVICE LOCKER #04
+            </text>
+            {[30, 42, 54, 66].map((ly) => (
+              <rect key={ly} x="14" y={ly} width="98" height="5" fill="#091318" stroke="#3c626b" strokeWidth="0.7" />
+            ))}
+            {/* Brass handle latch */}
+            <rect x="132" y="28" width="16" height="36" rx="2" fill="#2b3f47" stroke="#eab867" strokeWidth="1.2" />
+            <circle cx="140" cy="40" r="3" fill="#eab867" />
+          </g>
+        ) : (
+          /* Stage 2: Voss's Sealed Brass Dispatch Box */
+          <g transform="translate(26, 20)">
+            <rect x="0" y="0" width="166" height="84" rx="3" fill="#261c10" stroke="#eab867" strokeWidth="1.6" />
+            <rect x="12" y="10" width="142" height="22" fill="#140e08" stroke="#c98d3a" />
+            <text x="83" y="24" textAnchor="middle" fill="#f7dfad" fontSize="8" letterSpacing="1.2" fontFamily="IBM Plex Mono, monospace">
+              {isArchivist ? 'WARDEN CHECKSUM' : 'VOSS · DISPATCH SEAL'}
+            </text>
+            {/* Brass keyhole escutcheon & corner brackets */}
+            <circle cx="83" cy="58" r="14" fill="#120d07" stroke="#eab867" strokeWidth="1.4" />
+            <circle cx="83" cy="54" r="3.5" fill="#f7dfad" />
+            <polygon points="81,56 85,56 86,65 80,65" fill="#f7dfad" />
+          </g>
+        )}
+
+        {/* Right: Live Dial Tumbler Plate */}
+        <g transform="translate(222, 22)">
+          <text x="0" y="11" fill="#8ea1b8" fontSize="8.5" letterSpacing="1.8" fontFamily="IBM Plex Mono, monospace">
+            {isBox ? '4-DIGIT DISPATCH SEAL TUMBLERS' : '3-DIGIT COMBINATION ESCUTCHEON'}
+          </text>
+          <g transform="translate(0, 22)">
+            {slots.map((i) => {
+              const ch = code[i] ?? '·';
+              return (
+                <g key={i} transform={`translate(${i * 78}, 0)`}>
+                  <rect
+                    x="0"
+                    y="0"
+                    width="64"
+                    height="56"
+                    fill="#070a0f"
+                    stroke={ch !== '·' ? (isBox ? '#eab867' : '#7cc2be') : '#2c3b4c'}
+                    strokeWidth="1.5"
+                  />
+                  <text
+                    x="32"
+                    y="38"
+                    textAnchor="middle"
+                    fill={ch !== '·' ? '#f7dfad' : '#4a5a6e'}
+                    fontSize="24"
+                    fontWeight="700"
+                    fontFamily="IBM Plex Mono, monospace"
+                  >
+                    {ch}
+                  </text>
+                </g>
+              );
+            })}
+          </g>
+        </g>
+      </svg>
+    </div>
+  );
+}
+
+/* ========================= CLINICAL VAULT X-RAY & TRAY SVG ========================= */
+function ClinicalVaultBoardSvg({
+  stage,
+  pickedFacts,
+  subIntake,
+  subOrigin,
+  subIdentity,
+  isArchivist,
+}: {
+  stage: number;
+  pickedFacts: string[];
+  subIntake: string;
+  subOrigin: string;
+  subIdentity: string;
+  isArchivist: boolean;
+}) {
+  const uid = useId().replace(/:/g, '');
+  const hasResin = pickedFacts.includes('f_resin');
+  const hasTape = pickedFacts.includes('f_tape');
+  const hasFreq = pickedFacts.includes('f_freq');
+  const hasStamp = pickedFacts.includes('f_stamp');
+  const hasSwab = pickedFacts.includes('f_swab');
+
+  const identityLabel =
+    subIdentity === 'daniel'
+      ? 'DANIEL LIND'
+      : subIdentity === 'emil'
+      ? 'EMIL VANCE'
+      : subIdentity === 'voss'
+      ? 'YOUNG H. VOSS'
+      : 'UNASSIGNED';
+
+  return (
+    <div className="overflow-hidden border border-[#2c444d] bg-[#060d10]">
+      <svg
+        viewBox="0 0 640 218"
+        preserveAspectRatio="xMidYMid meet"
+        className="block w-full h-auto"
+        aria-hidden="true"
+      >
+        <defs>
+          <radialGradient id={`${uid}_xrayGlow`} cx="50%" cy="50%" r="62%">
+            <stop offset="0%" stopColor="#9cf2f7" stopOpacity="0.92" />
+            <stop offset="65%" stopColor="#357d8a" stopOpacity="0.88" />
+            <stop offset="100%" stopColor="#163c45" stopOpacity="0.95" />
+          </radialGradient>
+          <linearGradient id={`${uid}_traySteel`} x1="0%" y1="0%" x2="100%" y2="100%">
+            <stop offset="0%" stopColor="#263840" />
+            <stop offset="100%" stopColor="#121e24" />
+          </linearGradient>
+        </defs>
+
+        {/* Backing infirmary bench surface */}
+        <rect width="640" height="218" fill="#071014" />
+        <line x1="0" y1="26" x2="640" y2="26" stroke="#1b323a" strokeWidth="1" />
+        <text x="14" y="17" fill="#7cc2be" fontSize="9.5" letterSpacing="2" fontFamily="IBM Plex Mono, monospace">
+          BLACKWOOD INFIRMARY · CLINIC VAULT B · FOLDER #33
+        </text>
+        <text x="626" y="17" textAnchor="end" fill="#eab867" fontSize="9.5" letterSpacing="1.6" fontFamily="IBM Plex Mono, monospace">
+          {stage === 1 ? `${pickedFacts.length} FLAGGED` : 'STAGE 02 · SIGN-OFF'}
+        </text>
+
+        {/* LEFT HALF: Backlit Dental X-Ray Radiograph Lightbox */}
+        <g transform="translate(14, 34)">
+          <rect x="0" y="0" width="294" height="172" rx="3" fill="#15262c" stroke="#4f8991" strokeWidth="1.5" />
+          <rect x="10" y="10" width="274" height="152" fill={`url(#${uid}_xrayGlow)`} />
+          {/* Mounted dark radiograph film plate */}
+          <rect x="20" y="18" width="254" height="136" fill="#091b22" fillOpacity="0.93" stroke="#5bb3bc" strokeOpacity="0.6" />
+          {/* Spring brass film clips */}
+          <rect x="64" y="11" width="18" height="10" fill="#c98d3a" stroke="#f7dfad" strokeWidth="0.8" />
+          <rect x="212" y="11" width="18" height="10" fill="#c98d3a" stroke="#f7dfad" strokeWidth="0.8" />
+          {/* Mandible & trabecular jaw silhouette */}
+          <path
+            d="M36 74 Q147 52 258 74 Q246 130 147 136 Q48 130 36 74 Z"
+            fill="#2b6e78"
+            fillOpacity="0.24"
+            stroke="#82dde3"
+            strokeOpacity="0.4"
+          />
+          <path d="M52 108 Q147 124 242 108" fill="none" stroke="#82dde3" strokeOpacity="0.28" strokeDasharray="3 3" />
+          {/* Lower teeth & roots (#17–#22); Molar #19 holds 1979 composite resin */}
+          {[62, 92, 124, 158, 192, 224].map((tx, idx) => {
+            const isMolar19 = idx === 2;
+            const crownW = idx <= 3 ? 12 : 9;
+            const lit = isMolar19 && hasResin;
+            return (
+              <g key={tx}>
+                <path
+                  d={`M${tx - crownW},70 Q${tx},65 ${tx + crownW},70 L${tx + crownW - 2},92 L${tx + 5},120 L${tx},102 L${tx - 5},120 L${tx - crownW + 2},92 Z`}
+                  fill={lit ? '#c2f7fa' : '#73cbd4'}
+                  fillOpacity={lit ? 0.9 : 0.52}
+                  stroke={lit ? '#ffffff' : '#8ce5ea'}
+                  strokeOpacity={lit ? 0.9 : 0.35}
+                />
+                {isMolar19 && (
+                  <>
+                    {/* Radiopaque 1979 polymer resin restoration wedge */}
+                    <polygon
+                      points={`${tx - 6},72 ${tx + 7},72 ${tx + 4},83 ${tx - 5},83`}
+                      fill={lit ? '#ffe8a8' : '#e6f9fa'}
+                      stroke={lit ? '#d99b43' : '#ffffff'}
+                      strokeWidth={lit ? 1.4 : 0.8}
+                    />
+                    <circle
+                      cx={tx}
+                      cy="78"
+                      r={lit ? 19 : 15}
+                      fill="none"
+                      stroke={lit ? '#eab867' : '#8ce5ea'}
+                      strokeOpacity={lit ? 0.95 : 0.45}
+                      strokeDasharray="3 2"
+                      strokeWidth={lit ? 1.8 : 1.1}
+                    />
+                    <line x1={tx + 17} y1="68" x2={tx + 34} y2="52" stroke={lit ? '#eab867' : '#8ce5ea'} strokeOpacity="0.8" />
+                    <text
+                      x={tx + 37}
+                      y="54"
+                      fill={lit ? '#ffe29e' : '#9ee0d8'}
+                      fontSize="8.5"
+                      fontFamily="IBM Plex Mono, monospace"
+                    >
+                      #19 · 1979 RESIN
+                    </text>
+                  </>
+                )}
+              </g>
+            );
+          })}
+          <text x="30" y="34" fill="#9de8eb" fontSize="8" fontFamily="IBM Plex Mono, monospace" opacity="0.8">
+            PLATE #33-D · L. MANDIBLE
+          </text>
+          <text x="264" y="146" textAnchor="end" fill="#9de8eb" fontSize="8" fontFamily="IBM Plex Mono, monospace" opacity="0.8">
+            NOV 08 1953
+          </text>
+        </g>
+
+        {/* RIGHT HALF: Stage 1 Enamel Evidence Tray OR Stage 2 Infirmary Sign-Off Routing Card */}
+        {stage === 1 ? (
+          <g transform="translate(322, 34)">
+            <rect x="0" y="0" width="304" height="172" rx="3" fill={`url(#${uid}_traySteel)`} stroke="#365460" strokeWidth="1.4" />
+            <rect x="8" y="8" width="288" height="156" rx="2" fill="#091216" stroke="#243c46" />
+            <text x="18" y="24" fill="#89a6b2" fontSize="8.5" letterSpacing="1.6" fontFamily="IBM Plex Mono, monospace">
+              CONFISCATED PROPERTY TRAY
+            </text>
+
+            {/* Artifact 1: 1985 W. Germany C-60 Cassette Shell */}
+            <g transform="translate(18, 34)">
+              <rect
+                x="0"
+                y="0"
+                width="126"
+                height="52"
+                fill={hasTape ? '#1d160b' : '#0f181f'}
+                stroke={hasTape ? '#eab867' : '#314454'}
+                strokeWidth={hasTape ? 1.6 : 1}
+              />
+              <rect x="14" y="9" width="98" height="24" rx="2" fill="#25323f" stroke="#536b80" />
+              <circle cx="44" cy="21" r="6" fill="#090d12" stroke="#d99b43" strokeWidth="1.2" />
+              <circle cx="82" cy="21" r="6" fill="#090d12" stroke="#d99b43" strokeWidth="1.2" />
+              <rect x="53" y="17" width="20" height="8" fill="#0c1218" />
+              <text x="63" y="45" textAnchor="middle" fill={hasTape ? '#f7dfad' : '#8fa2b2'} fontSize="8" fontFamily="IBM Plex Mono, monospace">
+                1985 W.GER C-60
+              </text>
+            </g>
+
+            {/* Artifact 2: Scribbled 86.6 FM Frequency Slip */}
+            <g transform="translate(158, 34)">
+              <rect
+                x="0"
+                y="0"
+                width="128"
+                height="52"
+                fill={hasFreq ? '#102426' : '#0f181f'}
+                stroke={hasFreq ? '#7cd1cc' : '#314454'}
+                strokeWidth={hasFreq ? 1.6 : 1}
+              />
+              <polyline
+                points="14,22 30,22 38,12 46,29 54,15 62,22 114,22"
+                fill="none"
+                stroke={hasFreq ? '#9cf2f7' : '#5f8b94'}
+                strokeWidth="1.5"
+              />
+              <text x="64" y="44" textAnchor="middle" fill={hasFreq ? '#c9f6f2' : '#8fa2b2'} fontSize="8.5" fontFamily="IBM Plex Mono, monospace">
+                RECITED: 86.6 FM
+              </text>
+            </g>
+
+            {/* Artifact 3: Intake Stamp Card (NOV 8, 1953) */}
+            <g transform="translate(18, 98)">
+              <rect
+                x="0"
+                y="0"
+                width={isArchivist ? 168 : 268}
+                height="54"
+                fill={hasStamp ? '#1e160d' : '#10181f'}
+                stroke={hasStamp ? '#eab867' : '#314454'}
+                strokeWidth={hasStamp ? 1.6 : 1}
+              />
+              <rect
+                x="10"
+                y="10"
+                width="84"
+                height="24"
+                fill="none"
+                stroke={hasStamp ? '#f29688' : '#7b544c'}
+                strokeDasharray="2 1"
+                strokeWidth="1.3"
+              />
+              <text x="52" y="25" textAnchor="middle" fill={hasStamp ? '#f29688' : '#a3756c'} fontSize="8" fontWeight="700" fontFamily="IBM Plex Mono, monospace">
+                NOV 8 · 1953
+              </text>
+              <text
+                x={isArchivist ? 104 : 110}
+                y="21"
+                fill={hasStamp ? '#f7dfad' : '#9fb0c2'}
+                fontSize="8.5"
+                fontFamily="IBM Plex Mono, monospace"
+              >
+                INTAKE STAMP
+              </text>
+              <text
+                x={isArchivist ? 104 : 110}
+                y="34"
+                fill="#7b8a9b"
+                fontSize="8"
+                fontFamily="IBM Plex Mono, monospace"
+              >
+                {isArchivist ? 'WARD 04' : 'CO. HOSPITAL · WARD 04'}
+              </text>
+            </g>
+
+            {/* Artifact 4 (Archivist only): 1984 Alcohol Head-Cleaner Foil Packet */}
+            {isArchivist && (
+              <g transform="translate(196, 98)">
+                <rect
+                  x="0"
+                  y="0"
+                  width="90"
+                  height="54"
+                  fill={hasSwab ? '#17222b' : '#0f181f'}
+                  stroke={hasSwab ? '#7cd1cc' : '#314454'}
+                  strokeWidth={hasSwab ? 1.6 : 1}
+                />
+                <rect x="18" y="8" width="54" height="24" fill="#3a4c5e" stroke="#9fb0c2" strokeWidth="0.9" />
+                <text x="45" y="23" textAnchor="middle" fill="#e6eaef" fontSize="7.5" fontFamily="IBM Plex Mono, monospace">
+                  FOIL · 84
+                </text>
+                <text x="45" y="45" textAnchor="middle" fill={hasSwab ? '#9ee0d8' : '#8fa2b2'} fontSize="7.5" fontFamily="IBM Plex Mono, monospace">
+                  HEAD SWAB
+                </text>
+              </g>
+            )}
+          </g>
+        ) : (
+          <g transform="translate(322, 34)">
+            <rect x="0" y="0" width="304" height="172" rx="3" fill="#181510" stroke="#c98d3a" strokeWidth="1.5" />
+            <rect x="10" y="10" width="284" height="152" fill="#0d1117" stroke="#3c3222" />
+            <text x="20" y="28" fill="#eab867" fontSize="9" letterSpacing="1.6" fontFamily="IBM Plex Mono, monospace">
+              WARD 04 · RELEASE CERTIFICATION
+            </text>
+            <line x1="20" y1="36" x2="284" y2="36" stroke="#3c3222" />
+            {[
+              { label: 'ADMITTED', val: subIntake || '----', ok: subIntake === '1953', y: 60 },
+              { label: 'ORIGIN YEAR', val: subOrigin || '----', ok: subOrigin === '1986', y: 94 },
+              { label: 'IDENTITY', val: identityLabel, ok: subIdentity === 'daniel', y: 128 },
+            ].map((row) => (
+              <g key={row.label}>
+                <text x="22" y={row.y} fill="#8998a8" fontSize="8.5" fontFamily="IBM Plex Mono, monospace">
+                  {row.label}
+                </text>
+                <rect
+                  x="110"
+                  y={row.y - 14}
+                  width="172"
+                  height="22"
+                  fill="#070a0f"
+                  stroke={row.val !== '----' && row.val !== 'UNASSIGNED' ? '#d99b43' : '#263242'}
+                />
+                <text
+                  x="196"
+                  y={row.y + 1}
+                  textAnchor="middle"
+                  fill={row.val !== '----' && row.val !== 'UNASSIGNED' ? '#f7dfad' : '#586778'}
+                  fontSize="10"
+                  fontWeight="700"
+                  fontFamily="IBM Plex Mono, monospace"
+                >
+                  {row.val}
+                </text>
+              </g>
+            ))}
+            <text x="20" y="152" fill="#7c8a9b" fontSize="8" fontFamily="IBM Plex Mono, monospace">
+              CO-SIGNED: DR. I. LINDQVIST / M. KELLER
+            </text>
+          </g>
+        )}
+      </svg>
+    </div>
+  );
+}
+
 /* ========================= ARCHIVAL PORTRAIT PLATE SVG ========================= */
 function ArchivalPlateSvg({
   era,
@@ -3622,15 +4239,22 @@ function ArchivalPlateSvg({
   era: 1953 | 1986;
   showCallouts?: boolean;
 }) {
-  const uid = useId();
+  const uid = useId().replace(/:/g, '');
   const gradId = `${uid}_plateBg_${era}`;
+  const skinLitId = `${uid}_skinLit_${era}`;
+  const skinShadId = `${uid}_skinShad_${era}`;
+  const vigId = `${uid}_vig_${era}`;
+  const grainId = `${uid}_grain_${era}`;
   const is53 = era === 1953;
-  const bgA = is53 ? '#0c1519' : '#17120c';
-  const bgB = is53 ? '#070b0e' : '#0b0806';
-  const tone = is53 ? '#6ca3a6' : '#d99b43';
-  const hi = is53 ? '#b5d6d8' : '#f2d39c';
-  const coat = is53 ? '#15242b' : '#261e15';
-  const skin = is53 ? '#3b565c' : '#6b533b';
+  const bgA = is53 ? '#101d22' : '#1d160e';
+  const bgB = is53 ? '#060a0d' : '#090705';
+  const tone = is53 ? '#72aeb1' : '#d99b43';
+  const hi = is53 ? '#c5e6e8' : '#f5dbb0';
+  const coatLit = is53 ? '#203640' : '#3a2c1e';
+  const coatDark = is53 ? '#111e24' : '#1e160f';
+  const hairLit = is53 ? '#283f4a' : '#4a3a29';
+  const hairDark = is53 ? '#15232a' : '#261d14';
+
   return (
     <svg
       viewBox="0 0 640 340"
@@ -3639,136 +4263,255 @@ function ArchivalPlateSvg({
       aria-hidden="true"
     >
       <defs>
-        <radialGradient id={gradId} cx="50%" cy="42%" r="60%">
+        <radialGradient id={gradId} cx="50%" cy="44%" r="62%">
           <stop offset="0%" stopColor={bgA} />
           <stop offset="100%" stopColor={bgB} />
         </radialGradient>
+        <linearGradient id={skinLitId} x1="0%" y1="0%" x2="100%" y2="100%">
+          <stop offset="0%" stopColor={is53 ? '#71989e' : '#b28e67'} />
+          <stop offset="100%" stopColor={is53 ? '#4c6f76' : '#856647'} />
+        </linearGradient>
+        <linearGradient id={skinShadId} x1="0%" y1="0%" x2="100%" y2="100%">
+          <stop offset="0%" stopColor={is53 ? '#46676e' : '#7b5f42'} />
+          <stop offset="100%" stopColor={is53 ? '#2a4248' : '#533f2b'} />
+        </linearGradient>
+        <radialGradient id={vigId} cx="50%" cy="48%" r="58%">
+          <stop offset="55%" stopColor="#000000" stopOpacity="0" />
+          <stop offset="100%" stopColor="#020305" stopOpacity="0.62" />
+        </radialGradient>
+        <pattern id={grainId} width="12" height="12" patternUnits="userSpaceOnUse">
+          <rect x="1" y="2" width="1" height="1" fill={hi} fillOpacity="0.45" />
+          <rect x="6" y="1" width="1" height="1" fill={tone} fillOpacity="0.35" />
+          <rect x="9" y="5" width="1" height="1" fill={hi} fillOpacity="0.3" />
+          <rect x="3" y="8" width="1" height="1" fill={tone} fillOpacity="0.4" />
+          <rect x="10" y="10" width="1" height="1" fill={hi} fillOpacity="0.35" />
+        </pattern>
       </defs>
+
       <rect width="640" height="340" fill={`url(#${gradId})`} />
+
+      {/* Era-authentic darkroom environment behind Maren */}
       {is53 ? (
-        <g stroke={tone} strokeOpacity="0.18" fill="none">
-          <line x1="90" y1="30" x2="140" y2="330" />
-          <line x1="170" y1="30" x2="120" y2="330" />
-          <line x1="80" y1="110" x2="180" y2="110" />
-          <line x1="88" y1="190" x2="172" y2="190" />
-          <rect x="460" y="90" width="120" height="210" strokeDasharray="4 6" />
-          <circle cx="520" cy="140" r="24" />
+        <g>
+          {/* Tunnel 04 excavation steel truss & cage work-lamp */}
+          <g stroke={tone} strokeOpacity="0.22" strokeWidth="1.4" fill="none">
+            <line x1="76" y1="22" x2="146" y2="322" />
+            <line x1="168" y1="22" x2="112" y2="322" />
+            <line x1="68" y1="92" x2="178" y2="92" />
+            <line x1="80" y1="176" x2="168" y2="176" />
+            <line x1="88" y1="260" x2="160" y2="260" />
+          </g>
+          {/* Excavation concrete vault portal & incandescent bulb glow on right */}
+          <path d="M454 322 L454 148 Q514 82 574 148 L574 322 Z" fill="#0d1b21" stroke={tone} strokeOpacity="0.28" />
+          <circle cx="514" cy="132" r="28" fill="#bce6ea" fillOpacity="0.12" />
+          <circle cx="514" cy="132" r="7" fill="#d9f4f7" fillOpacity="0.48" />
         </g>
       ) : (
-        <g stroke={tone} strokeOpacity="0.18" fill="none">
-          <rect x="46" y="60" width="140" height="240" />
-          <line x1="46" y1="120" x2="186" y2="120" />
-          <line x1="46" y1="180" x2="186" y2="180" />
-          <line x1="46" y1="240" x2="186" y2="240" />
-          <rect x="470" y="80" width="115" height="190" />
-          <line x1="470" y1="145" x2="585" y2="145" />
+        <g>
+          {/* 1986 Archive steel filing cabinets & Venetian blind light slashes */}
+          <g stroke={tone} strokeOpacity="0.2" fill="none">
+            <rect x="44" y="54" width="136" height="256" fill="#120e0a" fillOpacity="0.45" />
+            {[114, 174, 234].map((ry) => (
+              <g key={ry}>
+                <line x1="44" y1={ry} x2="180" y2={ry} />
+                <rect x="98" y={ry - 34} width="28" height="8" strokeOpacity="0.35" />
+              </g>
+            ))}
+            {/* Venetian blind window beams on right */}
+            {[96, 126, 156, 186, 216, 246].map((by) => (
+              <polygon
+                key={by}
+                points={`456,${by} 588,${by - 14} 588,${by} 456,${by + 14}`}
+                fill={hi}
+                fillOpacity="0.06"
+                stroke="none"
+              />
+            ))}
+            <rect x="456" y="72" width="132" height="214" />
+          </g>
         </g>
       )}
-      <g stroke={hi} strokeOpacity="0.28" strokeWidth="1">
-        <line x1="320" y1="12" x2="320" y2="28" />
-        <line x1="320" y1="312" x2="320" y2="328" />
-        <line x1="20" y1="170" x2="36" y2="170" />
-        <line x1="604" y1="170" x2="620" y2="170" />
+
+      {/* Subtle crystalline ambient rim rays */}
+      <g opacity="0.22">
+        <polygon points="0,18 210,18 135,168 0,132" fill={is53 ? '#162f37' : '#2c2013'} />
+        <polygon points="640,18 430,18 505,168 640,132" fill={is53 ? '#0f2229' : '#21170d'} />
       </g>
-      {/* Low-poly crystalline darkroom backdrop facets */}
-      <g opacity="0.28">
-        <polygon points="0,0 205,0 130,155 0,120" fill={is53 ? '#152930' : '#2a2015'} />
-        <polygon points="640,0 440,0 515,155 640,125" fill={is53 ? '#0e1d23' : '#1f160d'} />
-        <polygon points="205,0 320,90 440,0" fill={is53 ? '#1c3740' : '#352718'} />
-        <polygon points="0,340 165,220 225,340" fill={is53 ? '#0a151a' : '#140f09'} />
-        <polygon points="640,340 475,220 415,340" fill={is53 ? '#0d1b21' : '#18110a'} />
-      </g>
-      {/* Low-poly 3D sculpted portrait bust (1953 / 1986 match) */}
+
+      {/* SCULPTED PORTRAIT BUST — Identical Facial Bone Structure, Clavicle, Scar & Brass Locket */}
       <g>
-        {/* Hair & hood faceted crown */}
-        <polygon points="266,118 282,70 320,60 358,70 374,118 364,178 276,178" fill={coat} stroke={tone} strokeOpacity="0.45" />
-        <polygon points="282,70 320,60 320,92 280,104" fill={is53 ? '#253f49' : '#3c2e1f'} />
-        <polygon points="320,60 358,70 360,104 320,92" fill={is53 ? '#1b2f38' : '#2f2317'} />
-        {/* Face sunlit left vs shadowed right facets */}
-        <polygon points="282,110 320,90 320,148 286,154" fill={is53 ? '#587d85' : '#967452'} />
-        <polygon points="320,90 358,110 354,154 320,148" fill={skin} />
-        <polygon points="286,154 320,148 320,184 298,174" fill={is53 ? '#4c6d75' : '#826345'} />
-        <polygon points="320,148 354,154 342,174 320,184" fill={is53 ? '#314950' : '#5c4631'} />
-        <polygon points="282,110 320,90 358,110 354,154 342,174 320,184 298,174 286,154" fill="none" stroke={hi} strokeOpacity="0.42" strokeWidth="1.2" />
-        {/* Brow, spectacles rim hint, eyes & nose ridge */}
-        <polyline points="296,125 306,121 315,126" stroke={bgB} strokeWidth="2.4" fill="none" />
-        <polyline points="325,126 334,121 344,125" stroke={bgB} strokeWidth="2.4" fill="none" />
-        <polygon points="304,131 306,128 309,131 306,133" fill={bgB} />
-        <polygon points="331,131 334,128 336,131 334,133" fill={bgB} />
-        <polygon points="320,126 315,148 320,151" fill={hi} opacity="0.32" />
-        <polyline points="311,160 320,164 329,160" stroke={bgB} strokeOpacity="0.72" strokeWidth="1.6" fill="none" />
-        {/* Faceted neck */}
-        <polygon points="302,174 320,184 320,226 300,214" fill={is53 ? '#4d6f76' : '#856647'} />
-        <polygon points="320,184 338,174 340,214 320,226" fill={skin} />
-        {/* Faceted wool winter coat */}
-        <polygon points="204,340 238,242 300,212 320,268 286,340" fill={is53 ? '#1e343d' : '#35291c'} stroke={tone} strokeOpacity="0.5" />
-        <polygon points="436,340 402,242 340,212 320,268 354,340" fill={coat} stroke={tone} strokeOpacity="0.45" />
-        <polygon points="286,340 320,268 354,340" fill={is53 ? '#122026' : '#1e1710'} />
-        <polygon points="292,216 304,212 320,268 296,262" fill={is53 ? '#2c4a56' : '#4a3a28'} />
-        <polygon points="348,216 336,212 320,268 344,262" fill={is53 ? '#1a2f38' : '#2d2217'} />
-        {/* Identifying feature 1: Crescent collarbone scar */}
-        <path d="M332 204 Q344 212 333 220" stroke={hi} strokeWidth="2.6" fill="none" />
+        {/* Sculpted Hair Silhouette (subtle era styling shift, exact skull lock) */}
+        <path
+          d={
+            is53
+              ? 'M264,132 C264,74 288,58 320,58 C352,58 376,74 376,132 L368,184 L272,184 Z'
+              : 'M260,136 C260,72 286,56 320,56 C354,56 380,72 380,136 L372,190 L268,190 Z'
+          }
+          fill={hairDark}
+          stroke={tone}
+          strokeOpacity="0.4"
+          strokeWidth="1.1"
+        />
+        <path
+          d="M274,104 C282,66 312,60 326,64 C308,74 294,88 282,114 Z"
+          fill={hairLit}
+        />
+        {!is53 && (
+          <path d="M276,84 Q292,70 310,67" fill="none" stroke="#d8c3a5" strokeOpacity="0.42" strokeWidth="1.4" />
+        )}
+
+        {/* Sculpted Face Contour (identical proportions across both plates) */}
+        <path
+          d="M283,106 Q320,86 357,106 L354,152 Q346,174 320,185 Q294,174 286,152 Z"
+          fill={`url(#${skinShadId})`}
+        />
+        {/* Lit left face plane & cheekbone highlight */}
+        <path
+          d="M283,106 Q304,92 320,92 L320,185 Q294,174 286,152 Z"
+          fill={`url(#${skinLitId})`}
+        />
+        <polygon points="289,136 308,139 302,158 288,150" fill={hi} fillOpacity="0.16" />
+        <path
+          d="M283,106 Q320,86 357,106 L354,152 Q346,174 320,185 Q294,174 286,152 Z"
+          fill="none"
+          stroke={hi}
+          strokeOpacity="0.45"
+          strokeWidth="1.2"
+        />
+
+        {/* Eyes, Brows, Wire-Rimmed Spectacles & Nose Bridge */}
+        <path d="M294,121 Q305,116 314,121" stroke={bgB} strokeWidth="2.2" fill="none" strokeLinecap="round" />
+        <path d="M326,121 Q335,116 346,121" stroke={bgB} strokeWidth="2.2" fill="none" strokeLinecap="round" />
+        {/* Left-brow micro scar */}
+        <line x1="335" y1="114" x2="342" y2="120" stroke={hi} strokeOpacity="0.55" strokeWidth="1.2" />
+        {/* Octagonal wire-rimmed spectacles */}
+        <polygon points="291,125 315,125 316,138 292,138" fill={hi} fillOpacity="0.09" stroke={hi} strokeOpacity="0.72" strokeWidth="1.2" />
+        <polygon points="325,125 349,125 348,138 324,138" fill="#06090e" fillOpacity="0.18" stroke={hi} strokeOpacity="0.72" strokeWidth="1.2" />
+        <line x1="315" y1="129" x2="325" y2="129" stroke={hi} strokeOpacity="0.75" strokeWidth="1.1" />
+        <ellipse cx="304" cy="131" rx="3.2" ry="2.2" fill={bgB} />
+        <ellipse cx="336" cy="131" rx="3.2" ry="2.2" fill={bgB} />
+        <circle cx="303" cy="130" r="0.9" fill={hi} />
+        <circle cx="335" cy="130" r="0.9" fill={hi} />
+        {/* Nose ridge & calm lips */}
+        <path d="M320,126 L317,147 L322,150" fill="none" stroke={hi} strokeOpacity="0.38" strokeWidth="1.4" />
+        <path d="M310,160 Q320,164 330,160" stroke={bgB} strokeOpacity="0.78" strokeWidth="1.8" fill="none" strokeLinecap="round" />
+
+        {/* Anatomically Modeled Neck, Suprasternal Hollow & Right Clavicle */}
+        <path
+          d="M300,174 L320,185 L340,174 L350,224 L320,248 L290,224 Z"
+          fill={`url(#${skinShadId})`}
+        />
+        <path
+          d="M300,174 L320,185 L320,248 L290,224 Z"
+          fill={`url(#${skinLitId})`}
+        />
+        {/* Neck tendon & collarbone anatomical contour lines */}
+        <path d="M304,182 Q314,208 318,220" stroke={bgB} strokeOpacity="0.28" strokeWidth="1.4" fill="none" />
+        <path d="M294,214 Q310,206 318,215" stroke={hi} strokeOpacity="0.32" strokeWidth="1.5" fill="none" />
+        <path d="M322,215 Q334,205 349,212" stroke={hi} strokeOpacity="0.42" strokeWidth="1.8" fill="none" />
+
+        {/* Winter Wool Coat & Open Lapel Framing the Neck/Clavicle */}
+        <polygon points="196,324 234,238 292,208 320,276 282,324" fill={coatLit} stroke={tone} strokeOpacity="0.52" />
+        <polygon points="444,324 406,238 348,208 320,276 358,324" fill={coatDark} stroke={tone} strokeOpacity="0.46" />
+        <polygon points="282,324 320,276 358,324" fill={is53 ? '#0c161b' : '#16110b'} />
+        {/* Sharp folded coat lapels (subtle era collar width variation) */}
+        <polygon
+          points={is53 ? '284,212 300,204 320,276 288,266' : '278,216 298,204 320,276 286,272'}
+          fill={is53 ? '#2c4c58' : '#4b3b28'}
+          stroke={hi}
+          strokeOpacity="0.24"
+        />
+        <polygon
+          points={is53 ? '356,212 340,204 320,276 352,266' : '362,216 342,204 320,276 354,272'}
+          fill={is53 ? '#1a2f38' : '#2d2217'}
+          stroke={tone}
+          strokeOpacity="0.24"
+        />
+
+        {/* FORENSIC INVARIANT 1: Right Clavicle Crescent Scar (healed ridge + suture cross-marks) */}
+        <path d="M331,204 Q346,213 333,222" stroke={bgB} strokeOpacity="0.45" strokeWidth="4.4" fill="none" strokeLinecap="round" />
+        <path d="M331,204 Q346,213 333,222" stroke={hi} strokeWidth="2.4" fill="none" strokeLinecap="round" />
+        <line x1="334" y1="207" x2="339" y2="205" stroke={hi} strokeOpacity="0.85" strokeWidth="1.2" />
+        <line x1="337" y1="213" x2="343" y2="213" stroke={hi} strokeOpacity="0.85" strokeWidth="1.2" />
+        <line x1="334" y1="218" x2="339" y2="220" stroke={hi} strokeOpacity="0.85" strokeWidth="1.2" />
         {showCallouts && (
           <>
-            <circle
-              cx="336"
-              cy="212"
-              r="14"
-              fill="none"
-              stroke={hi}
-              strokeOpacity="0.65"
-              strokeDasharray="2 2"
-            />
-            <text
-              x="355"
-              y="215"
-              fill={hi}
-              fontSize="10"
-              fontFamily="IBM Plex Mono, monospace"
-              opacity="0.95"
-            >
+            <circle cx="337" cy="213" r="14" fill="none" stroke={hi} strokeOpacity="0.72" strokeDasharray="2 2" />
+            <line x1="351" y1="213" x2="368" y2="213" stroke={hi} strokeOpacity="0.72" />
+            <text x="372" y="216" fill={hi} fontSize="9.5" fontFamily="IBM Plex Mono, monospace">
               SCAR · MATCH
             </text>
           </>
         )}
-        {/* Identifying feature 2: Diamond-inlaid brass locket */}
+
+        {/* FORENSIC INVARIANT 2: Cracked Diamond-Inlaid Brass Locket on Linked Chain */}
         <path
-          d="M304 206 Q320 250 336 206"
-          stroke="#f7cf80"
-          strokeWidth="1.4"
+          d="M298,198 Q320,247 342,198"
+          stroke="#e8b45a"
+          strokeWidth="1.8"
           fill="none"
-          opacity="0.9"
+          opacity="0.95"
         />
-        <polygon points="320,237 329,248 320,259 311,248" fill="#e8ac4e" stroke="#fce8b8" strokeWidth="1.4" />
-        <polygon points="320,243 324,248 320,253 316,248" fill="#07090d" />
+        <path
+          d="M298,198 Q320,247 342,198"
+          stroke="#fff0c4"
+          strokeDasharray="2 2"
+          strokeWidth="1"
+          fill="none"
+          opacity="0.7"
+        />
+        {/* Bail ring & beveled brass octagonal locket */}
+        <circle cx="320" cy="233" r="2.6" fill="none" stroke="#fce8b8" strokeWidth="1.2" />
+        <polygon points="320,235 331,248 320,261 309,248" fill="#d99b43" stroke="#fce8b8" strokeWidth="1.4" />
+        <polygon points="320,237 328,248 320,259 312,248" fill="#ebb760" />
+        {/* Inlaid dark diamond lodestone facet */}
+        <polygon points="320,242 325,248 320,254 315,248" fill="#090d14" stroke="#fff3d1" strokeWidth="0.7" />
+        <polygon points="320,242 325,248 320,248" fill="#4f6d7a" fillOpacity="0.55" />
+        {/* Diagonal hairline crack across brass locket face */}
+        <polyline points="322,238 325,246 323,253 326,257" fill="none" stroke="#080a0e" strokeWidth="1.2" strokeLinecap="round" />
         {showCallouts && (
-          <text
-            x="212"
-            y="252"
-            fill="#fce8b8"
-            fontSize="10"
-            fontFamily="IBM Plex Mono, monospace"
-            opacity="0.95"
-          >
-            LOCKET · 1953/86
-          </text>
+          <>
+            <line x1="286" y1="248" x2="306" y2="248" stroke="#fce8b8" strokeOpacity="0.75" />
+            <text x="192" y="251" fill="#fce8b8" fontSize="9.5" fontFamily="IBM Plex Mono, monospace">
+              LOCKET · 1953/86
+            </text>
+          </>
         )}
       </g>
-      <line
-        x1={is53 ? 255 : 388}
-        y1="0"
-        x2={is53 ? 252 : 391}
-        y2="340"
-        stroke={hi}
-        strokeOpacity="0.09"
-      />
+
+      {/* Subtle archival film scratch & radial vignette */}
+      <line x1={is53 ? 248 : 394} y1="18" x2={is53 ? 245 : 397} y2="322" stroke={hi} strokeOpacity="0.08" />
+      <rect x="0" y="18" width="640" height="304" fill={`url(#${vigId})`} />
+      <rect x="0" y="18" width="640" height="304" fill={`url(#${grainId})`} opacity="0.14" />
+
+      {/* Silver-gelatin film rebate frame with sprocket perforations */}
+      <rect x="0" y="0" width="640" height="18" fill="#05070a" />
+      <rect x="0" y="322" width="640" height="18" fill="#05070a" />
+      {Array.from({ length: 18 }).map((_, i) => {
+        const px = 14 + i * 35;
+        return (
+          <g key={i}>
+            <rect x={px} y="4" width="12" height="9" rx="1.5" fill="#161d26" stroke={tone} strokeOpacity="0.25" strokeWidth="0.6" />
+            <rect x={px} y="327" width="12" height="9" rx="1.5" fill="#161d26" stroke={tone} strokeOpacity="0.25" strokeWidth="0.6" />
+          </g>
+        );
+      })}
+
+      {/* Center registration ticks */}
+      <g stroke={hi} strokeOpacity="0.4" strokeWidth="1">
+        <line x1="320" y1="18" x2="320" y2="30" />
+        <line x1="320" y1="310" x2="320" y2="322" />
+        <line x1="16" y1="170" x2="28" y2="170" />
+        <line x1="612" y1="170" x2="624" y2="170" />
+      </g>
+
       <text
-        x="24"
-        y="324"
+        x="22"
+        y="314"
         fill={tone}
-        fontSize="9"
+        fontSize="8.8"
         fontFamily="IBM Plex Mono, monospace"
-        opacity="0.65"
+        opacity="0.82"
       >
         {is53
           ? 'NEG #53-1108 · ILFORD FP3 · TRIPOD B'

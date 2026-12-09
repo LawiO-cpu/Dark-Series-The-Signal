@@ -29,6 +29,9 @@ import {
   Scale,
   MessageSquareWarning,
   Tag,
+  LayoutGrid,
+  GitBranch,
+  Clock,
 } from 'lucide-react';
 import { soundEngine } from '../../audio/soundEngine';
 
@@ -180,6 +183,7 @@ interface CaseFilePanelProps {
   onPinToggle: (evidenceId: string) => void;
   onConfirmTheory: (theoryId: string) => void;
   onMoveBoardNode: (nodeId: string, x: number, y: number) => void;
+  onApplyBoardLayout?: (layout: Record<string, { x: number; y: number }>) => void;
   onResetBoardLayout: () => void;
   onSelectFalseTrail?: (trailId: string | null) => void;
   onReviseFalseTrail?: (trailId: string) => void;
@@ -189,6 +193,118 @@ interface CaseFilePanelProps {
 }
 
 type EraFilter = 'ALL' | YearKey;
+type BoardArrangeMode = 'era' | 'threads' | 'grid';
+
+function distributeAxis(index: number, count: number, min: number, max: number): number {
+  if (count <= 1) return Math.round((min + max) / 2);
+  return Math.round((min + (index / (count - 1)) * (max - min)) * 10) / 10;
+}
+
+function buildOrganizedBoardLayout(
+  mode: BoardArrangeMode,
+  nodes: typeof EVIDENCE_NODES,
+  discoveredLinks: string[]
+): Record<string, { x: number; y: number }> {
+  const layout: Record<string, { x: number; y: number }> = {};
+  if (nodes.length === 0) return layout;
+
+  if (mode === 'grid') {
+    const cols = nodes.length <= 2 ? nodes.length : nodes.length <= 6 ? 3 : 4;
+    const rows = Math.ceil(nodes.length / cols);
+    nodes.forEach((n, idx) => {
+      const r = Math.floor(idx / cols);
+      const rowCount = r === rows - 1 ? nodes.length - r * cols : cols;
+      const c = idx % cols;
+      layout[n.id] = {
+        x: distributeAxis(c, rowCount, cols <= 2 ? 30 : 14, cols <= 2 ? 70 : 86),
+        y: distributeAxis(r, rows, rows === 1 ? 48 : 17, rows === 1 ? 48 : 83),
+      };
+    });
+    return layout;
+  }
+
+  if (mode === 'era') {
+    const eras: YearKey[] = [1920, 1953, 1986, 2019];
+    const subColumns: { year: YearKey; items: typeof EVIDENCE_NODES }[] = [];
+    eras.forEach((yr) => {
+      const bucket = nodes.filter((n) => n.year === yr);
+      if (bucket.length === 0) return;
+      if (bucket.length <= 4) {
+        subColumns.push({ year: yr, items: bucket });
+      } else {
+        const splitAt = Math.ceil(bucket.length / 2);
+        subColumns.push({ year: yr, items: bucket.slice(0, splitAt) });
+        subColumns.push({ year: yr, items: bucket.slice(splitAt) });
+      }
+    });
+
+    const totalCols = subColumns.length;
+    subColumns.forEach((col, colIdx) => {
+      const x = distributeAxis(colIdx, totalCols, totalCols <= 2 ? 32 : 12, totalCols <= 2 ? 68 : 88);
+      const count = col.items.length;
+      col.items.forEach((n, rowIdx) => {
+        layout[n.id] = {
+          x,
+          y: distributeAxis(rowIdx, count, count === 1 ? 48 : 16, count === 1 ? 48 : 84),
+        };
+      });
+    });
+    return layout;
+  }
+
+  // mode === 'threads': place confirmed connected chains side-by-side, then unlinked records neatly below
+  const knownSet = new Set(nodes.map((n) => n.id));
+  const adj = new Map<string, string[]>();
+  nodes.forEach((n) => adj.set(n.id, []));
+
+  discoveredLinks.forEach((lid) => {
+    const link = EVIDENCE_LINKS.find((l) => l.id === lid);
+    if (!link || !knownSet.has(link.from) || !knownSet.has(link.to)) return;
+    adj.get(link.from)?.push(link.to);
+    adj.get(link.to)?.push(link.from);
+  });
+
+  const visited = new Set<string>();
+  const connectedOrdered: typeof EVIDENCE_NODES = [];
+  const isolated: typeof EVIDENCE_NODES = [];
+
+  nodes.forEach((start) => {
+    if (visited.has(start.id)) return;
+    const neighbors = adj.get(start.id) ?? [];
+    if (neighbors.length === 0) {
+      visited.add(start.id);
+      isolated.push(start);
+      return;
+    }
+    const queue = [start.id];
+    visited.add(start.id);
+    while (queue.length > 0) {
+      const curId = queue.shift()!;
+      const node = nodes.find((n) => n.id === curId);
+      if (node) connectedOrdered.push(node);
+      for (const nxt of adj.get(curId) ?? []) {
+        if (!visited.has(nxt)) {
+          visited.add(nxt);
+          queue.push(nxt);
+        }
+      }
+    }
+  });
+
+  const ordered = [...connectedOrdered, ...isolated];
+  const cols = ordered.length <= 2 ? ordered.length : ordered.length <= 6 ? 3 : 4;
+  const rows = Math.ceil(ordered.length / cols);
+  ordered.forEach((n, idx) => {
+    const r = Math.floor(idx / cols);
+    const rowCount = r === rows - 1 ? ordered.length - r * cols : cols;
+    const c = idx % cols;
+    layout[n.id] = {
+      x: distributeAxis(c, rowCount, cols <= 2 ? 30 : 14, cols <= 2 ? 70 : 86),
+      y: distributeAxis(r, rows, rows === 1 ? 48 : 17, rows === 1 ? 48 : 83),
+    };
+  });
+  return layout;
+}
 
 export function CaseFilePanel({
   state,
@@ -197,6 +313,7 @@ export function CaseFilePanel({
   onPinToggle,
   onConfirmTheory,
   onMoveBoardNode,
+  onApplyBoardLayout,
   onResetBoardLayout,
   onSelectFalseTrail,
   onReviseFalseTrail,
@@ -212,6 +329,8 @@ export function CaseFilePanel({
   }, [initialTab]);
   const [firstId, setFirstId] = useState<string | null>(null);
   const [secondId, setSecondId] = useState<string | null>(null);
+  const [hoveredId, setHoveredId] = useState<string | null>(null);
+  const [activeArrange, setActiveArrange] = useState<BoardArrangeMode | null>(null);
   const [eraFilter, setEraFilter] = useState<EraFilter>('ALL');
   const [showLinkHints, setShowLinkHints] = useState(false);
   const [cursorPct, setCursorPct] = useState<{ x: number; y: number } | null>(null);
@@ -401,8 +520,8 @@ export function CaseFilePanel({
             </div>
           </div>
 
-          {/* Board toolbar: era filter, linkable hint pulse, reset layout */}
-          <div className="flex flex-wrap items-center justify-between gap-3">
+          {/* Board toolbar: era filter, smart board organization, linkable hint pulse, reset layout */}
+          <div className="flex flex-wrap items-center justify-between gap-2.5">
             <div className="flex flex-wrap items-center gap-1 border border-[#1f2733] bg-[#0c1118] p-1" role="group" aria-label="Filter evidence by year">
               {(['ALL', 1920, 1953, 1986, 2019] as EraFilter[]).map((yr) => (
                 <button
@@ -412,7 +531,7 @@ export function CaseFilePanel({
                     soundEngine.playClick();
                     setEraFilter(yr);
                   }}
-                  className={`px-2.5 py-1 font-mono text-[11px] tabular-nums transition-colors ${
+                  className={`px-2.5 py-1 font-mono text-[11px] tabular-nums whitespace-nowrap transition-colors ${
                     eraFilter === yr
                       ? 'border border-[#3a485d] bg-[#1a222f] text-[#eab867]'
                       : 'border border-transparent text-[#939fae] hover:text-[#e6eaef]'
@@ -422,7 +541,68 @@ export function CaseFilePanel({
                 </button>
               ))}
             </div>
+
             <div className="flex flex-wrap items-center gap-2">
+              {knownNodes.length > 1 && (
+                <div
+                  className="flex items-center gap-0.5 border border-[#232d3b] bg-[#0c1118] p-1"
+                  role="group"
+                  aria-label="Organize evidence board layout"
+                >
+                  <span className="hidden px-2 font-mono text-[10px] tracking-wider text-[#7c8a9b] sm:inline">
+                    Organize
+                  </span>
+                  {(
+                    [
+                      { id: 'era', label: 'By Era', icon: Clock },
+                      { id: 'threads', label: 'By Threads', icon: GitBranch },
+                      { id: 'grid', label: 'Tidy Grid', icon: LayoutGrid },
+                    ] as const
+                  ).map((opt) => {
+                    const Icon = opt.icon;
+                    const active = activeArrange === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => {
+                          soundEngine.playClick();
+                          const nextLayout = buildOrganizedBoardLayout(
+                            opt.id,
+                            knownNodes,
+                            state.discoveredLinks
+                          );
+                          if (onApplyBoardLayout) {
+                            onApplyBoardLayout(nextLayout);
+                          } else {
+                            Object.entries(nextLayout).forEach(([nid, pt]) =>
+                              onMoveBoardNode(nid, pt.x, pt.y)
+                            );
+                          }
+                          setActiveArrange(opt.id);
+                          setFeedback(
+                            opt.id === 'era'
+                              ? `Organized ${knownNodes.length} cards chronologically (1920 → 2019).`
+                              : opt.id === 'threads'
+                              ? 'Grouped connected causal threads side-by-side.'
+                              : `Aligned ${knownNodes.length} cards into an even grid.`
+                          );
+                        }}
+                        className={`inline-flex items-center gap-1.5 px-2.5 py-1 font-mono text-[11px] whitespace-nowrap transition-colors ${
+                          active
+                            ? 'border border-[#d99b43]/70 bg-[#1c160d] text-[#f7dfad]'
+                            : 'border border-transparent text-[#cbd5e1] hover:bg-[#141c27] hover:text-[#f0f4f8]'
+                        }`}
+                      >
+                        <Icon className="h-3 w-3 text-[#d99b43]" />
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
               <button
                 type="button"
                 aria-pressed={showLinkHints}
@@ -430,7 +610,7 @@ export function CaseFilePanel({
                   soundEngine.playClick();
                   setShowLinkHints((v) => !v);
                 }}
-                className={`inline-flex items-center gap-1.5 border px-3 py-1.5 font-mono text-[11px] transition-colors ${
+                className={`inline-flex items-center gap-1.5 border px-3 py-1.5 font-mono text-[11px] whitespace-nowrap transition-colors ${
                   showLinkHints
                     ? 'border-[#5ba4a4] bg-[#5ba4a4]/15 text-[#9ee0d8]'
                     : 'border-[#253040] bg-[#0c1118] text-[#939fae] hover:text-[#e6eaef]'
@@ -444,12 +624,14 @@ export function CaseFilePanel({
                   type="button"
                   onClick={() => {
                     soundEngine.playClick();
+                    setActiveArrange(null);
                     onResetBoardLayout();
+                    setFeedback('Restored default board positions.');
                   }}
-                  className="inline-flex items-center gap-1 border border-[#253040] bg-[#0c1118] px-2.5 py-1.5 font-mono text-[11px] text-[#939fae] hover:border-[#d99b43] hover:text-[#e6eaef]"
+                  className="inline-flex items-center gap-1 border border-[#253040] bg-[#0c1118] px-2.5 py-1.5 font-mono text-[11px] whitespace-nowrap text-[#939fae] hover:border-[#d99b43] hover:text-[#e6eaef]"
                 >
                   <RotateCcw className="h-3 w-3" />
-                  Reset Layout
+                  Reset
                 </button>
               )}
             </div>
@@ -457,88 +639,141 @@ export function CaseFilePanel({
 
           <div className="grid gap-4 lg:grid-cols-[1fr_310px]">
             {/* Visual cork/noir board */}
-            <div className="relative min-h-[360px] overflow-x-auto border border-[#232d3b] bg-[#080b10]">
-              {knownNodes.length === 0 ? (
-                <div className="flex h-[380px] flex-col items-center justify-center p-8 text-center">
-                  <p className="font-display text-2xl text-[#cbd5e1]">The board is clear.</p>
-                  <p className="mt-2 max-w-sm text-sm text-[#667282]">
-                    Inspect hotspots inside Story scenes to pin recovered evidence cards here and connect them with red thread.
-                  </p>
-                </div>
-              ) : (
-                <div
-                  ref={boardRef}
-                  className="relative h-[min(470px,calc(100dvh-295px))] min-h-[360px] min-w-[560px] w-full select-none"
-                  onPointerMove={(e) => {
-                    const rect = boardRef.current?.getBoundingClientRect();
-                    if (!rect) return;
-                    const pctX = Math.max(8, Math.min(92, ((e.clientX - rect.left) / rect.width) * 100));
-                    const pctY = Math.max(10, Math.min(90, ((e.clientY - rect.top) / rect.height) * 100));
-                    setCursorPct({ x: pctX, y: pctY });
-                  }}
-                  onPointerLeave={() => {
-                    setCursorPct(null);
-                  }}
-                >
-                  {/* Subtle board grid */}
+            <div className="flex flex-col border border-[#232d3b] bg-[#080b10]">
+              <div className="relative min-h-[380px] overflow-x-auto sm:min-h-[430px]">
+                {knownNodes.length === 0 ? (
+                  <div className="flex h-[380px] flex-col items-center justify-center p-8 text-center sm:h-[430px]">
+                    <p className="font-display text-2xl text-[#cbd5e1]">The board is clear.</p>
+                    <p className="mt-2 max-w-sm text-sm text-[#9fb0c2]">
+                      Inspect hotspots inside Story scenes to pin recovered evidence cards here and connect them with red thread.
+                    </p>
+                  </div>
+                ) : (
                   <div
-                    className="pointer-events-none absolute inset-0 opacity-20"
-                    style={{
-                      backgroundImage:
-                        'radial-gradient(circle, #334155 1px, transparent 1px)',
-                      backgroundSize: '28px 28px',
+                    ref={boardRef}
+                    className="relative h-[clamp(360px,56dvh,560px)] min-w-[560px] w-full select-none md:min-w-0"
+                    onPointerMove={(e) => {
+                      if (!firstNode || secondNode || dragState?.moved) return;
+                      const rect = boardRef.current?.getBoundingClientRect();
+                      if (!rect) return;
+                      const pctX = Math.max(8, Math.min(92, ((e.clientX - rect.left) / rect.width) * 100));
+                      const pctY = Math.max(10, Math.min(90, ((e.clientY - rect.top) / rect.height) * 100));
+                      setCursorPct({ x: pctX, y: pctY });
                     }}
-                  />
-                  {/* SVG thread layer */}
-                  <svg className="pointer-events-none absolute inset-0 h-full w-full" aria-hidden="true">
-                    {state.discoveredLinks.map((lid) => {
+                    onPointerLeave={() => {
+                      if (cursorPct !== null) setCursorPct(null);
+                    }}
+                  >
+                    {/* Subtle archival pinboard grid + ambient corner vignette */}
+                    <div
+                      className="pointer-events-none absolute inset-0 opacity-20"
+                      style={{
+                        backgroundImage:
+                          'radial-gradient(circle, #38495e 1px, transparent 1px)',
+                        backgroundSize: '28px 28px',
+                      }}
+                    />
+                    <div
+                      className="pointer-events-none absolute inset-0"
+                      style={{
+                        background:
+                          'radial-gradient(ellipse at 50% 45%, rgba(217,155,67,0.04) 0%, rgba(5,7,11,0.45) 100%)',
+                      }}
+                    />
+                    {activeArrange === 'era' && (
+                      <div
+                        aria-hidden="true"
+                        className="pointer-events-none absolute inset-x-6 top-2.5 flex justify-between border-b border-[#1c2635]/70 pb-1 font-mono text-[10px] tracking-[0.2em] text-[#8ea0b5]"
+                      >
+                        <span>1920</span>
+                        <span>1953</span>
+                        <span>1986</span>
+                        <span>2019</span>
+                      </div>
+                  )}
+
+                  {/* SVG curved archival thread layer */}
+                  <svg
+                    viewBox="0 0 1000 1000"
+                    preserveAspectRatio="none"
+                    className="pointer-events-none absolute inset-0 h-full w-full"
+                    aria-hidden="true"
+                  >
+                    {state.discoveredLinks.map((lid, idx) => {
                       const link = EVIDENCE_LINKS.find((l) => l.id === lid);
                       if (!link) return null;
                       const pa = getPos(link.from);
                       const pb = getPos(link.to);
+                      const x1 = pa.x * 10;
+                      const y1 = Math.max(20, pa.y * 10 - 34);
+                      const x2 = pb.x * 10;
+                      const y2 = Math.max(20, pb.y * 10 - 34);
+                      const midX = (x1 + x2) / 2;
+                      const span = Math.hypot(x2 - x1, y2 - y1);
+                      const sag = Math.min(82, 22 + span * 0.09) * (idx % 2 === 0 ? 1 : 0.72);
+                      const midY = Math.min(970, (y1 + y2) / 2 + sag);
+                      const focusNodeId = hoveredId ?? firstId ?? secondId;
+                      const isFocused =
+                        !focusNodeId || link.from === focusNodeId || link.to === focusNodeId;
+                      const strokeColor = link.isContradiction ? '#dc6b59' : '#e8ac4e';
+
                       return (
-                        <line
-                          key={lid}
-                          x1={`${pa.x}%`}
-                          y1={`${pa.y}%`}
-                          x2={`${pb.x}%`}
-                          y2={`${pb.y}%`}
-                          stroke={link.isContradiction ? '#c75a4a' : '#d99b43'}
-                          strokeWidth="2"
-                          strokeDasharray={link.isContradiction ? '5 4' : undefined}
-                          strokeOpacity="0.88"
-                        />
+                        <g key={lid} opacity={isFocused ? 0.94 : 0.28}>
+                          {/* Subtle shadow cord beneath thread */}
+                          <path
+                            d={`M ${x1} ${y1 + 6} Q ${midX} ${midY + 8} ${x2} ${y2 + 6}`}
+                            fill="none"
+                            stroke="#020306"
+                            strokeWidth="3.2"
+                            vectorEffect="non-scaling-stroke"
+                            opacity="0.55"
+                          />
+                          <path
+                            d={`M ${x1} ${y1} Q ${midX} ${midY} ${x2} ${y2}`}
+                            fill="none"
+                            stroke={strokeColor}
+                            strokeWidth={focusNodeId && isFocused ? '2.4' : '1.85'}
+                            strokeDasharray={link.isContradiction ? '7 5' : undefined}
+                            vectorEffect="non-scaling-stroke"
+                          />
+                        </g>
                       );
                     })}
                     {/* Live rubber-band thread to cursor while picking second node */}
                     {firstNode && !secondNode && cursorPct && !dragState?.moved && (() => {
                       const p1 = getPos(firstNode.id);
+                      const x1 = p1.x * 10;
+                      const y1 = Math.max(20, p1.y * 10 - 34);
+                      const x2 = cursorPct.x * 10;
+                      const y2 = cursorPct.y * 10;
                       return (
-                        <line
-                          x1={`${p1.x}%`}
-                          y1={`${p1.y}%`}
-                          x2={`${cursorPct.x}%`}
-                          y2={`${cursorPct.y}%`}
-                          stroke="#c75a4a"
-                          strokeWidth="1.5"
-                          strokeDasharray="4 4"
-                          strokeOpacity="0.72"
+                        <path
+                          d={`M ${x1} ${y1} Q ${(x1 + x2) / 2} ${Math.min(970, (y1 + y2) / 2 + 28)} ${x2} ${y2}`}
+                          fill="none"
+                          stroke="#e06f5d"
+                          strokeWidth="1.7"
+                          strokeDasharray="5 5"
+                          vectorEffect="non-scaling-stroke"
+                          opacity="0.82"
                         />
                       );
                     })()}
                     {firstNode && secondNode && (() => {
                       const p1 = getPos(firstNode.id);
                       const p2 = getPos(secondNode.id);
+                      const x1 = p1.x * 10;
+                      const y1 = Math.max(20, p1.y * 10 - 34);
+                      const x2 = p2.x * 10;
+                      const y2 = Math.max(20, p2.y * 10 - 34);
                       return (
-                        <line
-                          x1={`${p1.x}%`}
-                          y1={`${p1.y}%`}
-                          x2={`${p2.x}%`}
-                          y2={`${p2.y}%`}
-                          stroke="#eab867"
-                          strokeWidth="1.75"
-                          strokeDasharray="3 4"
-                          strokeOpacity="0.8"
+                        <path
+                          d={`M ${x1} ${y1} Q ${(x1 + x2) / 2} ${Math.min(970, (y1 + y2) / 2 + 32)} ${x2} ${y2}`}
+                          fill="none"
+                          stroke="#f5ce7a"
+                          strokeWidth="2.1"
+                          strokeDasharray="4 4"
+                          vectorEffect="non-scaling-stroke"
+                          opacity="0.92"
                         />
                       );
                     })()}
@@ -557,6 +792,8 @@ export function CaseFilePanel({
                         key={node.id}
                         role="button"
                         tabIndex={0}
+                        onMouseEnter={() => setHoveredId(node.id)}
+                        onMouseLeave={() => setHoveredId((cur) => (cur === node.id ? null : cur))}
                         onKeyDown={(e) => {
                           if (e.key === 'Enter' || e.key === ' ') {
                             e.preventDefault();
@@ -583,10 +820,11 @@ export function CaseFilePanel({
                           const dist = Math.hypot(e.clientX - dragState.startClientX, e.clientY - dragState.startClientY);
                           if (dist > 5 || dragState.moved) {
                             if (!dragState.moved) {
+                              setActiveArrange(null);
                               setDragState((prev) => (prev ? { ...prev, moved: true } : null));
                             }
-                            const pctX = Math.max(8, Math.min(92, ((e.clientX - rect.left) / rect.width) * 100));
-                            const pctY = Math.max(10, Math.min(90, ((e.clientY - rect.top) / rect.height) * 100));
+                            const pctX = Math.max(10, Math.min(90, ((e.clientX - rect.left) / rect.width) * 100));
+                            const pctY = Math.max(13, Math.min(87, ((e.clientY - rect.top) / rect.height) * 100));
                             onMoveBoardNode(node.id, pctX, pctY);
                           }
                         }}
@@ -608,16 +846,29 @@ export function CaseFilePanel({
                           setDragState(null);
                         }}
                         style={{ left: `${pos.x}%`, top: `${pos.y}%` }}
-                        className={`absolute w-36 -translate-x-1/2 -translate-y-1/2 touch-none border p-2.5 text-left transition-opacity duration-150 ${
-                          isDragging ? 'z-30 cursor-grabbing shadow-2xl scale-[1.06]' : 'cursor-grab'
+                        className={`group absolute w-32 sm:w-36 -translate-x-1/2 -translate-y-1/2 touch-none border px-2 sm:px-2.5 pt-3 pb-2 text-left shadow-md ${
+                          isDragging
+                            ? 'z-30 cursor-grabbing shadow-2xl scale-[1.06]'
+                            : 'cursor-grab transition-[left,top,opacity,border-color] duration-300 ease-out'
                         } ${
                           selected
                             ? 'z-20 border-[#eab867] bg-[#1b1710] scale-[1.04]'
                             : isHinted
                             ? 'z-10 border-[#5ba4a4] bg-[#0c1a1d] ring-1 ring-[#5ba4a4]/45'
-                            : 'z-10 border-[#2b3647] bg-[#0e131b]/95 hover:border-[#627591]'
+                            : 'z-10 border-[#2b3647] bg-[#0e131b]/95 hover:border-[#788ca8]'
                         } ${matchesEra ? 'opacity-100' : 'opacity-25'}`}
                       >
+                        {/* Tactile brass/crimson pushpin at top anchor */}
+                        <span
+                          aria-hidden="true"
+                          className={`pointer-events-none absolute -top-1.5 left-1/2 h-2.5 w-2.5 -translate-x-1/2 rounded-full border shadow-xs ${
+                            selected
+                              ? 'border-[#fff2cc] bg-[#eab867]'
+                              : pinned
+                              ? 'border-[#ffd98a] bg-[#d99b43]'
+                              : 'border-[#f4a89a]/80 bg-[#c75a4a]'
+                          }`}
+                        />
                         <div className="flex items-center justify-between gap-1 font-mono text-[10px] text-[#939fae]">
                           <span>{node.year} · {node.episodeCode}</span>
                           <span className="flex items-center gap-1">
@@ -640,11 +891,13 @@ export function CaseFilePanel({
                       </div>
                     );
                   })}
-                  <span className="pointer-events-none absolute right-3 bottom-2 font-mono text-[10px] text-[#4b5a6d]">
-                    Click two cards to draw thread · Drag cards to reposition
-                  </span>
-                </div>
-              )}
+                  </div>
+                )}
+              </div>
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#18202c] bg-[#06090e] px-3 py-1.5 font-mono text-[11px] text-[#9fb0c2]">
+                <span>Click two cards to draw thread · Drag cards or use Organize to arrange</span>
+                <span className="text-[#8ea0b5] md:hidden">Scroll horizontally if cramped</span>
+              </div>
             </div>
 
             {/* Connection tray & open questions */}

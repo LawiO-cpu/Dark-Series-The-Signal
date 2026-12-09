@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   PSYCH_INTENSITY_META,
   PSYCH_SEQUENCES,
@@ -87,12 +87,26 @@ export function AtmosphereDebugPanel({
 
   const eligibleCount = eligibility.filter((r) => r.eligible).length;
   const visits = psych.locationMemory[episode.locationId]?.visits ?? 1;
+  const closeBtnRef = useRef<HTMLButtonElement | null>(null);
+
+  useEffect(() => {
+    closeBtnRef.current?.focus();
+  }, []);
 
   return (
     <div
       role="dialog"
       aria-modal="true"
-      aria-label="Atmosphere Director Debug Inspector"
+      aria-labelledby="psychDebugTitle"
+      onKeyDown={(e) => {
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          onClose();
+        }
+      }}
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
       className="fixed inset-0 z-[92] flex items-center justify-center bg-black/75 p-3 backdrop-blur-sm"
     >
       <div className="flex max-h-[90vh] w-full max-w-5xl flex-col overflow-hidden border border-[#eab867]/60 bg-[#080c12] font-mono text-xs text-[#dce5ef] shadow-2xl">
@@ -101,7 +115,7 @@ export function AtmosphereDebugPanel({
           <div className="flex items-center gap-2.5">
             <Bug className="h-4 w-4 text-[#eab867]" />
             <div>
-              <p className="text-[11px] font-bold tracking-[0.2em] text-[#eab867]">
+              <p id="psychDebugTitle" className="text-[11px] font-bold tracking-[0.2em] text-[#eab867]">
                 ATMOSPHERE DIRECTOR // INTERNAL DEBUG INSPECTOR
               </p>
               <p className="text-[10px] text-[#8d9cb0]">
@@ -110,6 +124,7 @@ export function AtmosphereDebugPanel({
             </div>
           </div>
           <button
+            ref={closeBtnRef}
             type="button"
             onClick={onClose}
             className="border border-[#2b3847] p-1.5 text-[#9fb0c2] hover:border-[#eab867] hover:text-[#eab867]"

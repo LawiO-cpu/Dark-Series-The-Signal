@@ -283,7 +283,7 @@ export const PERSONAL_MEMORY_TAPES: PersonalTapeItem[] = [
       transcript: [
         '[00:00] [rain tapping hard against spectacles and umbrella]',
         '[00:06] MAREN: "People ask why I never left Blackwood after fifty-three. How do you move away from a week nobody else remembers?"',
-        '[00:14] [soft metallic snap of a silver clasp]',
+        '[00:14] [soft metallic snap of a brass clasp]',
         '[00:19] MAREN: "I dropped this running out of Tunnel 04. If you stop the signal cleanly... I think I finally get to grow old."',
       ],
     },
@@ -832,6 +832,7 @@ export const SECOND_CYCLE_GHOST_NOTES: Record<string, string> = {
   s2e4: 'Don’t forget the Town Record clippings inside Case File → Archive for the margins Voss left.',
   s2e5: 'Invert the Null Room cassette for the terminal command ZERO BEAT.',
   s3e1: 'Dampening Emil’s 1920 coil softens the acoustic vault hum in 1953.',
+  s3e2: 'Hold the ridge carrier steady through the sleet—compare the copper guy-wire tag under UV to spot 86.60 MHz.',
   s3e3: 'Confront Voss with the 1979 resin x-ray — he wants someone to know.',
   s3e4: 'Scrub the 2019 relay tape in REVERSE before entering the Origin Chamber.',
   s3e5: 'Two paths hide behind preparation: confirm all key theories for TRUE ORIGIN, or bury the file clean for UNWITNESSED.',

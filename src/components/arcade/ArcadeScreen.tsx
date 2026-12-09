@@ -1054,7 +1054,7 @@ export function ArcadeScreen({
       : Math.max(0, Math.min(100, Math.round((hud.score / Math.max(1, nextGoal.target)) * 100)));
 
     return (
-      <div className="mx-auto flex min-h-[calc(100dvh-56px)] max-w-[1440px] flex-col gap-2.5 px-2.5 py-2.5 sm:px-5 sm:py-3 lg:h-[calc(100dvh-56px)] lg:overflow-hidden">
+      <div className="mx-auto flex min-h-[calc(100dvh-56px)] max-w-[1440px] flex-col gap-2.5 px-2.5 py-2.5 sm:px-5 sm:py-3 viewport-lock-lg">
         {/* Merged Slim Cabinet Command Bar */}
         <header className="flex shrink-0 flex-wrap items-center justify-between gap-2 border border-[#1f2733] bg-[#0a0f16] px-2.5 py-2 sm:px-4">
           <div className="flex min-w-0 items-center gap-2 sm:gap-3">
@@ -1681,7 +1681,7 @@ export function ArcadeScreen({
   const mazeMedal = getCabinetMedal('maze', arcade.scores.maze);
 
   return (
-    <div className="relative mx-auto flex min-h-[calc(100dvh-56px)] max-w-[1360px] flex-col gap-3 px-3 py-3 sm:px-6 lg:h-[calc(100dvh-56px)] lg:overflow-hidden lg:py-3.5">
+    <div className="relative mx-auto flex min-h-[calc(100dvh-56px)] max-w-[1360px] flex-col gap-3 px-3 py-3 sm:px-6 lg:py-3.5 viewport-lock-lg">
       {/* Subtle Orbit Arcade atmospheric phosphor floor glow */}
       <div
         aria-hidden="true"

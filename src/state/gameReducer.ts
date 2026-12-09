@@ -12,8 +12,10 @@ import type {
   GraphicsPreset,
   RouteId,
   SaveSlot,
+  SecondCycleCarryoverOptions,
   TransitionIntensity,
 } from '../types/game';
+import { DEFAULT_SECOND_CYCLE_PERKS } from '../data/secondCycleData';
 import { mirrorSlotsToVault, mirrorStateToVault } from './durableStorage';
 import {
   createInitialCharacterStates,
@@ -165,6 +167,8 @@ export function createInitialGameState(playerName = ''): GameState {
     relations,
     saveSchemaVersion: 2,
     cycleCount: 1,
+    cycleHistory: [],
+    secondCyclePerks: { ...DEFAULT_SECOND_CYCLE_PERKS },
     characterStates: createInitialCharacterStates(),
     promises: [],
     discoveredContradictions: [],
@@ -261,6 +265,55 @@ export function computeSeriesCompletion(state: GameState): number {
   return Math.min(100, Math.round((state.completedEpisodes.length / EPISODES.length) * 100));
 }
 
+export function buildNewCycleState(
+  prev: GameState,
+  playerName: string,
+  perks?: SecondCycleCarryoverOptions
+): GameState {
+  const isSecond = prev.unlockedEndings.length > 0 || (prev.cycleCount ?? 1) >= 2;
+  const resolvedPerks: SecondCycleCarryoverOptions = perks ??
+    prev.secondCyclePerks ?? { ...DEFAULT_SECOND_CYCLE_PERKS };
+  const fresh = createInitialGameState(playerName);
+  fresh.started = true;
+  fresh.lastSavedAt = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  fresh.arcade = prev.arcade;
+  fresh.unlockedEndings = prev.unlockedEndings;
+  fresh.unlockedAchievements = prev.unlockedAchievements;
+  fresh.unlockedArcadeSecrets = prev.unlockedArcadeSecrets;
+  fresh.visitedChoiceIds = prev.visitedChoiceIds;
+  fresh.cycleHistory = prev.cycleHistory ?? [];
+  fresh.secondCyclePerks = { ...resolvedPerks };
+  fresh.cycleCount = prev.unlockedEndings.length > 0 ? (prev.cycleCount ?? 1) + 1 : 1;
+
+  if (isSecond && resolvedPerks.retainSignalOs && prev.signalOs) {
+    const baseOs = createInitialSignalOsState();
+    fresh.signalOs = {
+      ...baseOs,
+      bootSeen: prev.signalOs.bootSeen,
+      unlockedClearanceCodes: [...prev.signalOs.unlockedClearanceCodes],
+      recoveredFileIds: [...prev.signalOs.recoveredFileIds],
+      unlockedSecrets: [...prev.signalOs.unlockedSecrets],
+      settings: { ...prev.signalOs.settings },
+    };
+  }
+
+  if (isSecond && resolvedPerks.retainAnomalies && prev.psychological) {
+    const basePsych = createInitialPsychologicalState();
+    fresh.psychological = {
+      ...basePsych,
+      anomalyJournal: { ...prev.psychological.anomalyJournal },
+      seenMotifIds: [...prev.psychological.seenMotifIds],
+      observerCluesFound: [...prev.psychological.observerCluesFound],
+      observerStage: prev.psychological.observerCluesFound.length,
+      debugSeed: prev.psychological.debugSeed,
+      contentNoticeAcknowledged: prev.psychological.contentNoticeAcknowledged,
+    };
+  }
+
+  fresh.checkpoints[0] = makeCheckpoint(fresh, 0);
+  return fresh;
+}
+
 export function makeCheckpoint(state: GameState, episodeIndex: number): GameCheckpoint {
   const { checkpoints, arcade, unlockedEndings, unlockedAchievements, ...rest } = state;
   void checkpoints;
@@ -347,6 +400,18 @@ export function normalizeGameState(candidate: Partial<GameState>, forceStarted =
       typeof candidate.cycleCount === 'number' && Number.isFinite(candidate.cycleCount)
         ? Math.max(1, Math.floor(candidate.cycleCount))
         : 1,
+    cycleHistory: Array.isArray(candidate.cycleHistory) ? candidate.cycleHistory.slice(-12) : [],
+    secondCyclePerks: {
+      retainSignalOs: Boolean(candidate.secondCyclePerks?.retainSignalOs),
+      retainAnomalies:
+        candidate.secondCyclePerks?.retainAnomalies === undefined
+          ? DEFAULT_SECOND_CYCLE_PERKS.retainAnomalies
+          : Boolean(candidate.secondCyclePerks.retainAnomalies),
+      foresightBadges:
+        candidate.secondCyclePerks?.foresightBadges === undefined
+          ? DEFAULT_SECOND_CYCLE_PERKS.foresightBadges
+          : Boolean(candidate.secondCyclePerks.foresightBadges),
+    },
     characterStates: normalizeCharacterStates(candidate.characterStates, {
       ...base.relations,
       ...(candidate.relations ?? {}),

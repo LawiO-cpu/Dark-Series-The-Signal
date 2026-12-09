@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, type MutableRefObject } from 'react';
 import type {
   AccessibilitySettings,
   PsychologicalEventKind,
@@ -70,7 +70,8 @@ export interface ScenePropStates {
 interface SceneAtmosphereProps {
   year: YearKey;
   flashlightOn: boolean;
-  beam: { x: number; y: number };
+  beam?: { x: number; y: number };
+  beamRefExternal?: MutableRefObject<{ x: number; y: number }>;
   profile?: EnvironmentProfile;
   settings?: Pick<
     AccessibilitySettings,
@@ -94,7 +95,8 @@ interface SceneAtmosphereProps {
 export function SceneAtmosphere({
   year,
   flashlightOn,
-  beam,
+  beam = { x: 50, y: 50 },
+  beamRefExternal,
   profile,
   settings,
   paused = false,
@@ -284,6 +286,21 @@ export function SceneAtmosphere({
 
     let raf = 0;
     let last = performance.now();
+    let cachedW = 0;
+    let cachedH = 0;
+    let inView = true;
+
+    const ro =
+      typeof ResizeObserver !== 'undefined'
+        ? new ResizeObserver((entries) => {
+            const cr = entries[0]?.contentRect;
+            if (cr && cr.width > 0 && cr.height > 0) {
+              cachedW = Math.floor(cr.width);
+              cachedH = Math.floor(cr.height);
+            }
+          })
+        : null;
+    ro?.observe(canvas);
 
     const clear = () => {
       const ctx = canvas.getContext('2d');
@@ -299,7 +316,7 @@ export function SceneAtmosphere({
 
     const frame = (now: number) => {
       raf = 0;
-      if (document.hidden || isReduced()) {
+      if (document.hidden || !inView || isReduced()) {
         if (isReduced()) clear();
         return;
       }
@@ -307,9 +324,13 @@ export function SceneAtmosphere({
       const dt = pausedRef.current ? 0 : Math.min(0.05, (now - last) / 1000);
       last = now;
 
-      const rect = canvas.getBoundingClientRect();
-      const w = Math.max(1, Math.floor(rect.width));
-      const h = Math.max(1, Math.floor(rect.height));
+      if (cachedW <= 0 || cachedH <= 0) {
+        const rect = canvas.getBoundingClientRect();
+        cachedW = Math.max(1, Math.floor(rect.width));
+        cachedH = Math.max(1, Math.floor(rect.height));
+      }
+      const w = cachedW;
+      const h = cachedH;
       const dpr = Math.min(window.devicePixelRatio || 1, preset === 'cinematic' ? 1.85 : 1.5);
       const targetW = Math.floor(w * dpr);
       const targetH = Math.floor(h * dpr);
@@ -864,8 +885,9 @@ export function SceneAtmosphere({
 
       // 18. Golden dust motes illuminated inside the brass flashlight spotlight
       if (flashRef.current) {
-        const bx = (beamRef.current.x / 100) * w;
-        const by = (beamRef.current.y / 100) * h;
+        const activeBeam = (beamRefExternal ?? beamRef).current;
+        const bx = (activeBeam.x / 100) * w;
+        const by = (activeBeam.y / 100) * h;
         const radius = 165;
         for (let i = 0; i < coneMotes.length; i++) {
           const m = coneMotes[i];
@@ -899,13 +921,28 @@ export function SceneAtmosphere({
       if (isReduced()) {
         stop();
         clear();
-      } else if (document.hidden) {
+      } else if (document.hidden || !inView) {
         stop();
       } else if (!raf) {
         last = performance.now();
         raf = requestAnimationFrame(frame);
       }
     };
+
+    const io =
+      typeof IntersectionObserver !== 'undefined'
+        ? new IntersectionObserver(
+            (entries) => {
+              const next = entries[0]?.isIntersecting ?? true;
+              if (next !== inView) {
+                inView = next;
+                sync();
+              }
+            },
+            { rootMargin: '60px' }
+          )
+        : null;
+    io?.observe(canvas);
 
     const mo = new MutationObserver(sync);
     mo.observe(document.documentElement, {
@@ -918,11 +955,13 @@ export function SceneAtmosphere({
 
     return () => {
       stop();
+      io?.disconnect();
+      ro?.disconnect();
       mo.disconnect();
       document.removeEventListener('visibilitychange', sync);
       mq?.removeEventListener?.('change', sync);
     };
-  }, [year, profile, preset, particlesEnabled, lightningEnabled, reducedProp, glitchEnabled]);
+  }, [year, profile, preset, particlesEnabled, lightningEnabled, reducedProp, glitchEnabled, beamRefExternal]);
 
   return (
     <canvas

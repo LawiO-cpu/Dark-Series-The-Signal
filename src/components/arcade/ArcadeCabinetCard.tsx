@@ -152,34 +152,51 @@ function MiniCrtArtwork({ gameId }: { gameId: ArcadeGameId }) {
         <svg viewBox="0 0 220 118" className="h-full w-full" aria-hidden="true">
           <defs>
             <linearGradient id="runSky" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor="#05080f" />
-              <stop offset="100%" stopColor="#141d29" />
+              <stop offset="0%" stopColor="#04070e" />
+              <stop offset="100%" stopColor="#14202e" />
             </linearGradient>
+            <radialGradient id="runCone" cx="50%" cy="20%" r="80%">
+              <stop offset="0%" stopColor="#f4cf8b" stopOpacity="0.28" />
+              <stop offset="100%" stopColor="#d99b43" stopOpacity="0" />
+            </radialGradient>
           </defs>
-          <rect width="220" height="118" fill="url(#runSky)" />
-          {/* Radio tower */}
-          <path d="M168 88 L174 26 L180 88" stroke="#475569" strokeWidth="1.5" fill="none" />
+          <rect width="220" height="88" fill="url(#runSky)" />
+          <rect x="0" y="88" width="220" height="30" fill="#06090f" />
+          {/* Moon & radio tower + broadcast arcs */}
+          <circle cx="34" cy="24" r="10" fill="#9ee0d8" opacity="0.14" />
+          <circle cx="34" cy="24" r="4" fill="#e6f2fa" opacity="0.72" />
+          <path d="M168 88 L174 26 L180 88" stroke="#475569" strokeWidth="1.4" fill="none" />
           <circle cx="174" cy="24" r="3" fill="#c75a4a" />
-          <circle cx="174" cy="24" r="7" fill="#c75a4a" opacity="0.25" />
-          {/* Pine ridge */}
-          <path d="M0 88 L14 64 L28 88 L42 56 L58 88 L76 68 L92 88 L118 62 L134 88 L156 70 L172 88 L194 60 L212 88 Z" fill="#0b131d" />
-          {/* Ground rail */}
-          <rect x="0" y="88" width="220" height="30" fill="#070a0f" />
-          <line x1="0" y1="88" x2="220" y2="88" stroke="#d99b43" strokeWidth="2" />
-          <line x1="12" y1="98" x2="48" y2="98" stroke="#334155" strokeWidth="1.5" />
-          <line x1="86" y1="98" x2="128" y2="98" stroke="#334155" strokeWidth="1.5" />
-          <line x1="164" y1="98" x2="198" y2="98" stroke="#334155" strokeWidth="1.5" />
-          {/* Runner jumping over static spike */}
-          <path d="M32 66 Q48 54 62 56" stroke="#f4cf8b" strokeWidth="1.5" strokeDasharray="3 3" opacity="0.55" fill="none" />
-          <rect x="58" y="42" width="12" height="18" fill="#e6eaef" />
-          <rect x="66" y="45" width="5" height="3" fill="#f4cf8b" />
-          {/* Hazard pylon */}
+          <path d="M166 19 A10 10 0 0 1 182 19" fill="none" stroke="#9ee0d8" strokeWidth="0.9" opacity="0.4" />
+          {/* Dual-tier Blackwood pine ridges */}
+          <path d="M0 88 L14 66 L28 88 L42 58 L58 88 L76 68 L92 88 L118 62 L134 88 L156 70 L172 88 L194 60 L212 88 Z" fill="#09111b" />
+          <path d="M8 88 L22 54 L36 88 L64 60 L82 88 L128 56 L146 88 L184 54 L204 88 Z" fill="#0d1724" opacity="0.85" />
+          {/* Sodium highway lamp + volumetric pool + wet reflection */}
+          <path d="M196 88 V44 H204" stroke="#475569" strokeWidth="1.4" fill="none" />
+          <polygon points="200,45 178,88 218,88" fill="url(#runCone)" />
+          <ellipse cx="198" cy="96" rx="18" ry="4" fill="#d99b43" opacity="0.15" />
+          {/* Live 86.6 oscilloscope ground rail */}
+          <path d="M0 88 Q18 85 36 88 T72 88 T108 88 T144 88 T180 88 T220 88" fill="none" stroke="#f4cf8b" strokeWidth="1.8" />
+          <line x1="12" y1="98" x2="48" y2="98" stroke="#475569" strokeWidth="1.5" />
+          <line x1="86" y1="98" x2="128" y2="98" stroke="#475569" strokeWidth="1.5" />
+          <line x1="164" y1="98" x2="198" y2="98" stroke="#475569" strokeWidth="1.5" />
+          {/* Articulated leaping courier + flowing scarf & wet reflection */}
+          <ellipse cx="64" cy="94" rx="8" ry="2.2" fill="#5ba4a4" opacity="0.25" />
+          <path d="M36 56 Q46 52 57 52" stroke="#f4cf8b" strokeWidth="2.4" strokeLinecap="round" fill="none" />
+          <line x1="60" y1="62" x2="54" y2="71" stroke="#6f8299" strokeWidth="2.2" strokeLinecap="round" />
+          <line x1="64" y1="62" x2="70" y2="70" stroke="#e6eaef" strokeWidth="2.2" strokeLinecap="round" />
+          <polygon points="58,62 60,48 68,48 69,60" fill="#141e2b" stroke="#e6eaef" strokeWidth="1" />
+          <circle cx="64" cy="43" r="4.2" fill="#101822" stroke="#e6eaef" strokeWidth="1" />
+          <rect x="65" y="41.5" width="4" height="1.8" fill="#f4cf8b" />
+          {/* Road flare cone */}
           <polygon points="104,88 112,62 120,88" fill="#c75a4a" />
-          <polygon points="108,88 112,70 116,88" fill="#ffd0c7" opacity="0.5" />
-          {/* Floating 86.6 shard */}
-          <polygon points="146,44 152,36 158,44 152,52" fill="#f4cf8b" />
-          <polygon points="146,44 152,36 158,44 152,52" fill="none" stroke="#ffffff" strokeWidth="1" />
-          <text x="12" y="18" fill="#f4cf8b" fontSize="8" fontFamily="monospace" opacity="0.85">86.6 FM · ×3</text>
+          <rect x="108.5" y="72" width="7" height="3" fill="#f4cf8b" />
+          <circle cx="112" cy="61" r="2.2" fill="#fff0cc" />
+          {/* Floating 86.6 crystal prism */}
+          <circle cx="152" cy="44" r="9" fill="none" stroke="#9ee0d8" strokeWidth="0.9" opacity="0.55" />
+          <polygon points="146,44 152,36 158,44 152,52" fill="#f4cf8b" stroke="#ffffff" strokeWidth="0.9" />
+          <rect x="150" y="42" width="4" height="4" fill="#9ee0d8" />
+          <text x="12" y="16" fill="#f4cf8b" fontSize="8" fontFamily="monospace" opacity="0.9">86.6 FM · ×3</text>
         </svg>
       );
 
@@ -279,20 +296,30 @@ function MiniCrtArtwork({ gameId }: { gameId: ArcadeGameId }) {
       return (
         <svg viewBox="0 0 220 118" className="h-full w-full" aria-hidden="true">
           <rect width="220" height="118" fill="#050b08" />
-          {/* Grid lines */}
+          {/* Subtle era watermark & grid */}
+          <text x="110" y="68" textAnchor="middle" fill="#6bc497" fontSize="34" fontFamily="monospace" fontWeight="bold" opacity="0.08">1986</text>
           {Array.from({ length: 11 }, (_, i) => (
             <line key={`v${i}`} x1={i * 22} y1="0" x2={i * 22} y2="118" stroke="#102419" strokeWidth="1" />
           ))}
           {Array.from({ length: 6 }, (_, i) => (
             <line key={`h${i}`} x1="0" y1={i * 22} x2="220" y2={i * 22} stroke="#102419" strokeWidth="1" />
           ))}
-          {/* Glowing segmented snake */}
+          {/* Connected glowing cyber-serpent spine */}
+          <polyline
+            points="53,75 75,75 75,53 119,53 119,75 141,75"
+            fill="none"
+            stroke="#5ba4a4"
+            strokeWidth="12"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            opacity="0.55"
+          />
           {[
-            [44, 66, 0.35],
-            [66, 66, 0.48],
-            [66, 44, 0.6],
-            [88, 44, 0.72],
-            [110, 44, 0.85],
+            [44, 66, 0.42],
+            [66, 66, 0.55],
+            [66, 44, 0.65],
+            [88, 44, 0.76],
+            [110, 44, 0.86],
             [110, 66, 0.92],
             [132, 66, 1],
           ].map(([x, y, op], i) => (
@@ -302,12 +329,14 @@ function MiniCrtArtwork({ gameId }: { gameId: ArcadeGameId }) {
               y={y + 2}
               width="18"
               height="18"
-              fill={i === 6 ? '#c3f5db' : '#6bc497'}
+              rx={i === 6 ? '5' : '3'}
+              fill={i === 6 ? '#f4cf8b' : '#9ee0d8'}
               opacity={op}
             />
           ))}
-          {/* Target year node */}
-          <rect x="178" y="68" width="18" height="18" fill="#d99b43" opacity="0.25" />
+          {/* Target year node + reticle arc */}
+          <circle cx="187" cy="77" r="12" fill="none" stroke="#f4cf8b" strokeWidth="1" opacity="0.55" />
+          <rect x="178" y="68" width="18" height="18" rx="4" fill="#d99b43" opacity="0.25" />
           <circle cx="187" cy="77" r="5" fill="#f4cf8b" />
           <text x="187" y="58" textAnchor="middle" fill="#f4cf8b" fontSize="8" fontFamily="monospace">1986</text>
           <text x="12" y="16" fill="#6bc497" fontSize="8" fontFamily="monospace" opacity="0.85">LOOP LEN: 07</text>
@@ -338,27 +367,35 @@ function MiniCrtArtwork({ gameId }: { gameId: ArcadeGameId }) {
       return (
         <svg viewBox="0 0 220 118" className="h-full w-full" aria-hidden="true">
           <rect width="220" height="118" fill="#090506" />
-          {/* Descending ASCII invaders */}
-          {[32, 68, 104, 140, 176].map((x, i) => (
-            <text key={`r1-${i}`} x={x} y="30" textAnchor="middle" fill="#df7867" fontSize="11" fontFamily="monospace" fontWeight="bold">
-              [X]
-            </text>
+          {/* Framed holographic ASCII invaders */}
+          {[32, 72, 112, 152, 188].map((x, i) => (
+            <g key={`r1-${i}`}>
+              <rect x={x - 14} y="18" width="28" height="14" fill="#c75a4a" opacity="0.12" stroke="#df7867" strokeWidth="0.6" />
+              <text x={x} y="29" textAnchor="middle" fill="#df7867" fontSize="10" fontFamily="monospace" fontWeight="bold">
+                [X]
+              </text>
+            </g>
           ))}
-          {[50, 86, 122, 158].map((x, i) => (
-            <text key={`r2-${i}`} x={x} y="49" textAnchor="middle" fill="#f4cf8b" fontSize="10" fontFamily="monospace">
-              &lt;*&gt;
-            </text>
+          {[52, 92, 132, 172].map((x, i) => (
+            <g key={`r2-${i}`}>
+              <rect x={x - 13} y="38" width="26" height="13" fill="#f4cf8b" opacity="0.1" stroke="#f4cf8b" strokeWidth="0.5" />
+              <text x={x} y="48" textAnchor="middle" fill="#f4cf8b" fontSize="9.5" fontFamily="monospace">
+                &lt;*&gt;
+              </text>
+            </g>
           ))}
-          {/* Explosion spark */}
-          <circle cx="122" cy="45" r="10" fill="#e87966" opacity="0.3" />
-          {/* Laser beam */}
-          <line x1="122" y1="53" x2="122" y2="92" stroke="#9ee0d8" strokeWidth="2.5" />
-          <line x1="122" y1="53" x2="122" y2="92" stroke="#ffffff" strokeWidth="1" />
-          {/* Player turret */}
-          <polygon points="110,104 122,90 134,104" fill="#e6eaef" />
-          <rect x="120" y="88" width="4" height="5" fill="#f4cf8b" />
-          <line x1="0" y1="106" x2="220" y2="106" stroke="#c75a4a" strokeWidth="1.5" opacity="0.6" />
-          <text x="12" y="15" fill="#ffd0c7" fontSize="7.5" fontFamily="monospace" opacity="0.85">WAVE 02 · SHIELD OK</text>
+          {/* Explosion spark & aim trace */}
+          <line x1="132" y1="53" x2="132" y2="86" stroke="#9ee0d8" strokeWidth="0.8" strokeDasharray="3 3" opacity="0.4" />
+          <circle cx="132" cy="45" r="10" fill="#e87966" opacity="0.3" />
+          {/* Twin-rail laser beam */}
+          <line x1="132" y1="53" x2="132" y2="92" stroke="#9ee0d8" strokeWidth="3.2" opacity="0.5" />
+          <line x1="132" y1="53" x2="132" y2="92" stroke="#ffffff" strokeWidth="1.2" />
+          {/* Relay dish turret */}
+          <path d="M118 96 A16 16 0 0 1 146 96" fill="none" stroke="#f4cf8b" strokeWidth="1.2" opacity="0.65" />
+          <polygon points="120,104 132,90 144,104" fill="#e6eaef" />
+          <rect x="130" y="88" width="4" height="5" fill="#f4cf8b" />
+          <line x1="0" y1="106" x2="220" y2="106" stroke="#5ba4a4" strokeWidth="1.6" opacity="0.7" />
+          <text x="12" y="14" fill="#ffd0c7" fontSize="7.5" fontFamily="monospace" opacity="0.85">WAVE 02 · SHIELD OK</text>
         </svg>
       );
 
@@ -366,17 +403,23 @@ function MiniCrtArtwork({ gameId }: { gameId: ArcadeGameId }) {
       return (
         <svg viewBox="0 0 220 118" className="h-full w-full" aria-hidden="true">
           <rect width="220" height="118" fill="#080706" />
+          {/* Conduit lines to central node */}
+          <line x1="69" y1="36" x2="110" y2="59" stroke="#f4cf8b" strokeWidth="1.5" opacity="0.75" />
+          <line x1="151" y1="36" x2="110" y2="59" stroke="#2f3f52" strokeWidth="1" />
+          <line x1="69" y1="82" x2="110" y2="59" stroke="#2f3f52" strokeWidth="1" />
+          <line x1="151" y1="82" x2="110" y2="59" stroke="#5ba4a4" strokeWidth="1.3" opacity="0.7" />
           {/* 4 Chamber quadrants */}
-          <rect x="34" y="16" width="70" height="39" fill="#2a1f0f" stroke="#f4cf8b" strokeWidth="2" />
-          <rect x="116" y="16" width="70" height="39" fill="#0e1419" stroke="#2f3f52" strokeWidth="1.2" />
-          <rect x="34" y="63" width="70" height="39" fill="#0e1419" stroke="#2f3f52" strokeWidth="1.2" />
-          <rect x="116" y="63" width="70" height="39" fill="#0c2123" stroke="#5ba4a4" strokeWidth="1.6" />
+          <rect x="34" y="16" width="70" height="39" rx="3" fill="#2a1f0f" stroke="#f4cf8b" strokeWidth="2" />
+          <rect x="116" y="16" width="70" height="39" rx="3" fill="#0e1419" stroke="#2f3f52" strokeWidth="1.2" />
+          <rect x="34" y="63" width="70" height="39" rx="3" fill="#0e1419" stroke="#2f3f52" strokeWidth="1.2" />
+          <rect x="116" y="63" width="70" height="39" rx="3" fill="#0c2123" stroke="#5ba4a4" strokeWidth="1.6" />
           <text x="69" y="39" textAnchor="middle" fill="#fce3b2" fontSize="11" fontFamily="monospace" fontWeight="bold">1920</text>
           <text x="151" y="39" textAnchor="middle" fill="#64748b" fontSize="11" fontFamily="monospace">1953</text>
           <text x="69" y="86" textAnchor="middle" fill="#64748b" fontSize="11" fontFamily="monospace">1986</text>
           <text x="151" y="86" textAnchor="middle" fill="#9ee0d8" fontSize="11" fontFamily="monospace">2019</text>
-          {/* Center diamond node */}
-          <polygon points="110,51 118,59 110,67 102,59" fill="#f4cf8b" />
+          {/* Center 86.6 node */}
+          <circle cx="110" cy="59" r="9" fill="#090e16" stroke="#f4cf8b" strokeWidth="1.2" />
+          <polygon points="110,54 115,59 110,64 105,59" fill="#f4cf8b" />
         </svg>
       );
 

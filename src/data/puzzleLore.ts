@@ -158,7 +158,7 @@ export const PUZZLE_INTERCEPTS: Record<PuzzleType, PuzzleInterceptLore> = {
     author: 'Inspector H. Voss · Private Pocket Slip',
     era: '1986',
     title: 'What Voss Locked Away Twice',
-    note: 'I put the boy’s wristwatch inside the inner brass box before the state troopers arrived. His hand never came back through that brick arch—just like Clara’s scarf never came back in ’53.',
+    note: 'I put the boy’s wristwatch inside the inner brass box before the state troopers arrived. His hand never came back through that brick arch—just like Greta’s scarf never came back in ’53.',
     archivistNote:
       'CLEARANCE NOTE: Checksum 3314 was stamped by Maren, not Voss. She told him to keep the outer dial set to 02:12 so only someone already chasing the clock would reach the second seal.',
   },

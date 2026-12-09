@@ -70,7 +70,7 @@ export function PsychologicalSettingsBlock({
             Adjust atmospheric uncertainty independently. Essential clues remain accessible at every setting.
           </p>
         </div>
-        {onOpenDebugInspector && (
+        {import.meta.env.DEV && onOpenDebugInspector && (
           <button
             type="button"
             onClick={onOpenDebugInspector}

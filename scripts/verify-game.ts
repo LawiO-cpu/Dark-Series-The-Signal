@@ -104,6 +104,22 @@ import {
   selectNextAtmosphericEvent,
 } from '../src/logic/atmosphereDirector';
 import {
+  SECOND_CYCLE_GHOST_NOTES,
+} from '../src/data/immersiveSystems';
+import {
+  DEFAULT_SECOND_CYCLE_PERKS,
+  MASTER_ARCHIVE_CODA,
+  SECOND_CYCLE_SEASON_BRIEFS,
+  appendCycleArchiveEntry,
+  buildShareableTransmissionCard,
+  computeCompletionMetrics,
+  createCycleArchiveEntry,
+  getCycleTierInfo,
+  getForesightChoiceStatus,
+  toRomanCycle,
+} from '../src/data/secondCycleData';
+import {
+  buildNewCycleState,
   computeCaseResolution,
   computeRoute,
   createInitialGameState,
@@ -1046,6 +1062,179 @@ test('Psychological Immersion legacy save migration & export/import round-trip',
     assert.equal(parsed.state.psychological?.observerStage, 2);
     assert.ok(parsed.state.psychological?.seenSequenceIds.includes('seq_familiar_room'));
     assert.equal(parsed.state.psychological?.debugSeed, 4242);
+  }
+});
+
+test('Second Cycle data coverage: all 15 episodes have ghost notes, season briefs & foresight statuses', () => {
+  for (const ep of EPISODES) {
+    assert.ok(
+      typeof SECOND_CYCLE_GHOST_NOTES[ep.id] === 'string' && SECOND_CYCLE_GHOST_NOTES[ep.id].length > 10,
+      `Missing Second Cycle ghost note for ${ep.id}`
+    );
+  }
+  assert.ok(SECOND_CYCLE_SEASON_BRIEFS[1].note.length > 10);
+  assert.ok(SECOND_CYCLE_SEASON_BRIEFS[2].note.length > 10);
+  assert.ok(SECOND_CYCLE_SEASON_BRIEFS[3].note.length > 10);
+
+  assert.equal(toRomanCycle(1), 'I');
+  assert.equal(toRomanCycle(2), 'II');
+  assert.equal(toRomanCycle(6), 'VI');
+
+  const st1 = createInitialGameState('Jonas');
+  assert.equal(getCycleTierInfo(st1).isSecondCycle, false);
+
+  const st2 = { ...st1, cycleCount: 2, unlockedEndings: ['end_quiet_band'] };
+  assert.equal(getCycleTierInfo(st2).isSecondCycle, true);
+  assert.equal(getCycleTierInfo(st2).allEndingsUnlocked, false);
+
+  const stAll = { ...st2, unlockedEndings: ENDINGS.map((e) => e.id) };
+  assert.equal(getCycleTierInfo(stAll).allEndingsUnlocked, true);
+
+  const stBranch = {
+    ...st2,
+    episodeDecisions: { s1e1: 'c_s1e1_answer' },
+    visitedChoiceIds: ['c_s1e1_answer', 'c_s1e1_maren'],
+  };
+  assert.equal(getForesightChoiceStatus('s1e1', 'c_s1e1_answer', stBranch), 'current');
+  assert.equal(getForesightChoiceStatus('s1e1', 'c_s1e1_maren', stBranch), 'prior_cycle');
+  assert.equal(getForesightChoiceStatus('s1e1', 'c_s1e1_quiet', stBranch), 'unexplored');
+});
+
+test('Second Cycle carryover engine: cycle increment, strict reset & selective SignalOS / Anomaly perks', () => {
+  const base = createInitialGameState('Maren');
+  const aForest = ANOMALY_REGISTRY.find((a) => a.id === 'an_forest_silhouette')!;
+  const psychInvestigated = applyAnomalyInvestigationAction(
+    getPsychologicalState(base),
+    aForest,
+    'photograph',
+    EPISODES[0],
+    'forest'
+  ).next;
+
+  const finishedPrior = {
+    ...base,
+    currentEpisodeIndex: 14,
+    completedEpisodes: EPISODES.map((e) => e.id),
+    episodeDecisions: { s1e1: 'c_s1e1_answer', s3e5: 'c_s3e5_quiet' },
+    visitedChoiceIds: ['c_s1e1_answer', 'c_s3e5_quiet'],
+    unlockedEndings: ['end_quiet_band'],
+    unlockedAchievements: ['ach_first_clue', 'ach_ending'],
+    unlockedArcadeSecrets: ['sec_arcade_any'],
+    arcade: { ...base.arcade, cabinet09Unlocked: true },
+    signalOs: {
+      ...getSignalOsState(base),
+      unlockedClearanceCodes: ['0212-IRON'],
+      recoveredFileIds: ['rec_01'],
+      repliedMessages: { msg_01: 'reply_01' },
+    },
+    psychological: {
+      ...psychInvestigated,
+      observerCluesFound: ['obs_1_forest', 'obs_4_signalos_uid0'],
+      seenMotifIds: ['motif_33'],
+    },
+  };
+
+  // Perks ON: carries SignalOS clearance + Anomaly log while resetting episode progress
+  const nextCarry = buildNewCycleState(finishedPrior, 'Maren', {
+    retainSignalOs: true,
+    retainAnomalies: true,
+    foresightBadges: true,
+  });
+  assert.equal(nextCarry.cycleCount, 2);
+  assert.equal(nextCarry.completedEpisodes.length, 0);
+  assert.deepEqual(nextCarry.episodeDecisions, {});
+  assert.ok(nextCarry.unlockedEndings.includes('end_quiet_band'));
+  assert.ok(nextCarry.visitedChoiceIds.includes('c_s1e1_answer'));
+  assert.equal(nextCarry.arcade.cabinet09Unlocked, true);
+  assert.ok(nextCarry.signalOs?.unlockedClearanceCodes.includes('0212-IRON'));
+  assert.ok(nextCarry.signalOs?.recoveredFileIds.includes('rec_01'));
+  assert.equal(Object.keys(nextCarry.signalOs?.repliedMessages ?? {}).length, 0);
+  assert.ok(nextCarry.psychological?.observerCluesFound.includes('obs_1_forest'));
+  assert.ok(nextCarry.psychological?.anomalyJournal[aForest.id]);
+  assert.equal(nextCarry.psychological?.observerStage, 2);
+
+  // Perks OFF: isolates both SignalOS and Psychological log cleanly
+  const nextClean = buildNewCycleState(finishedPrior, 'Maren', {
+    retainSignalOs: false,
+    retainAnomalies: false,
+    foresightBadges: false,
+  });
+  assert.equal(nextClean.cycleCount, 2);
+  assert.equal(nextClean.signalOs?.unlockedClearanceCodes.length, 0);
+  assert.equal(nextClean.psychological?.observerCluesFound.length, 0);
+  assert.equal(nextClean.secondCyclePerks?.foresightBadges, false);
+});
+
+test('Final Transmission metrics, cycleHistory log, 6/6 Master Coda & Case Dossier', () => {
+  const st = createInitialGameState('Hannah');
+  const populated = {
+    ...st,
+    cycleCount: 2,
+    completedEpisodes: EPISODES.map((e) => e.id),
+    visitedChoiceIds: ['c_s1e1_answer', 'c_s1e1_maren', 'c_s3e5_quiet'],
+    unlockedEndings: ENDINGS.map((e) => e.id),
+    confirmedTheories: THEORIES.slice(0, 4).map((t) => t.id),
+    arcade: { ...st.arcade, cabinet09Unlocked: true },
+    psychological: {
+      ...getPsychologicalState(st),
+      observerCluesFound: ['obs_1_forest', 'obs_2_photo', 'obs_3_clock'],
+    },
+  };
+
+  const route = computeRoute(populated).id;
+  const casePct = computeCaseResolution(populated);
+  const entry1 = createCycleArchiveEntry(populated, 'end_quiet_band', route, casePct);
+  const entry2 = createCycleArchiveEntry(populated, 'end_true_origin', route, casePct);
+  let hist = appendCycleArchiveEntry([], entry1);
+  hist = appendCycleArchiveEntry(hist, entry1); // dedupe same cycle+ending
+  hist = appendCycleArchiveEntry(hist, entry2);
+  assert.equal(hist.length, 2);
+
+  const metrics = computeCompletionMetrics(populated);
+  assert.equal(metrics.episodesPct, 100);
+  assert.equal(metrics.endingsCount, ENDINGS.length);
+  assert.equal(metrics.cabinet09Unlocked, true);
+  assert.equal(metrics.observerCluesCount, 3);
+  assert.ok(metrics.overallMasteryPct >= 50 && metrics.overallMasteryPct <= 100);
+
+  const card = buildShareableTransmissionCard(populated, 'end_true_origin', route, casePct);
+  assert.ok(card.includes('FINAL TRANSMISSION'));
+  assert.ok(card.includes('MASTER ARCHIVIST'));
+  assert.ok(MASTER_ARCHIVE_CODA.code.includes('06 / 06'));
+
+  const dossier = buildCaseDossierReport(populated, 'end_true_origin');
+  assert.ok(dossier.includes('Observer Effect: 3 / 8 clues'));
+  assert.ok(dossier.includes('Cabinet 09: UNLOCKED'));
+});
+
+test('Second Cycle & Final Transmission save migration and export/import round-trip', () => {
+  const legacy = normalizeGameState({
+    playerName: 'Jonas',
+    unlockedEndings: ['end_quiet_band'],
+  });
+  assert.deepEqual(legacy.cycleHistory, []);
+  assert.deepEqual(legacy.secondCyclePerks, DEFAULT_SECOND_CYCLE_PERKS);
+
+  const entry = createCycleArchiveEntry(legacy, 'end_quiet_band', 'OBSERVER', 64);
+  const withHistory = {
+    ...legacy,
+    cycleCount: 2,
+    cycleHistory: appendCycleArchiveEntry(legacy.cycleHistory, entry),
+    secondCyclePerks: {
+      retainSignalOs: true,
+      retainAnomalies: false,
+      foresightBadges: true,
+    },
+  };
+  const code = exportSaveCode(withHistory);
+  const parsed = parseImportedSave(code);
+  assert.equal(parsed.ok, true);
+  if (parsed.ok) {
+    assert.equal(parsed.state.cycleCount, 2);
+    assert.equal(parsed.state.cycleHistory?.length, 1);
+    assert.equal(parsed.state.cycleHistory?.[0]?.endingId, 'end_quiet_band');
+    assert.equal(parsed.state.secondCyclePerks?.retainSignalOs, true);
+    assert.equal(parsed.state.secondCyclePerks?.retainAnomalies, false);
   }
 });
 

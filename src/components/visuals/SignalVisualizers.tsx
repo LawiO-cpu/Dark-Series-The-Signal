@@ -25,26 +25,50 @@ function subscribeLifecycle(fn: () => void): () => void {
   };
 }
 
+const canvasSizeCache = new WeakMap<HTMLCanvasElement, { w: number; h: number }>();
+const canvasResizeObserved = new WeakSet<HTMLCanvasElement>();
+let sharedCanvasRO: ResizeObserver | null = null;
+
+function ensureSizeObserver(canvas: HTMLCanvasElement): void {
+  if (typeof ResizeObserver === 'undefined' || canvasResizeObserved.has(canvas)) return;
+  if (!sharedCanvasRO) {
+    sharedCanvasRO = new ResizeObserver((entries) => {
+      for (let i = 0; i < entries.length; i++) {
+        const entry = entries[i];
+        const target = entry.target as HTMLCanvasElement;
+        const cr = entry.contentRect;
+        if (cr.width > 0 && cr.height > 0) {
+          canvasSizeCache.set(target, { w: Math.floor(cr.width), h: Math.floor(cr.height) });
+        }
+      }
+    });
+  }
+  canvasResizeObserved.add(canvas);
+  sharedCanvasRO.observe(canvas);
+}
+
 function startVisualizerLoop(
+  canvas: HTMLCanvasElement,
   draw: (now: number, reduced: boolean) => void,
   shouldAnimate = true
 ): () => void {
   let raf = 0;
   let disposed = false;
+  let inView = true;
 
   const tick = (now: number) => {
     raf = 0;
-    if (disposed || document.hidden) return;
+    if (disposed || document.hidden || !inView) return;
     const reduced = prefersReducedMotion();
     draw(now, reduced);
-    if (shouldAnimate && !reduced && !document.hidden) {
+    if (shouldAnimate && !reduced && !document.hidden && inView) {
       raf = requestAnimationFrame(tick);
     }
   };
 
   const sync = () => {
     if (disposed) return;
-    if (document.hidden) {
+    if (document.hidden || !inView) {
       if (raf) {
         cancelAnimationFrame(raf);
         raf = 0;
@@ -56,20 +80,46 @@ function startVisualizerLoop(
     }
   };
 
+  let io: IntersectionObserver | null = null;
+  if (typeof IntersectionObserver !== 'undefined') {
+    io = new IntersectionObserver(
+      (entries) => {
+        const next = entries[0]?.isIntersecting ?? true;
+        if (next !== inView) {
+          inView = next;
+          sync();
+        }
+      },
+      { rootMargin: '80px' }
+    );
+    io.observe(canvas);
+  }
+
   const unsub = subscribeLifecycle(sync);
   sync();
 
   return () => {
     disposed = true;
+    io?.disconnect();
     unsub();
     if (raf) cancelAnimationFrame(raf);
   };
 }
 
 function setupCanvas(canvas: HTMLCanvasElement): { ctx: CanvasRenderingContext2D; w: number; h: number } | null {
-  const rect = canvas.getBoundingClientRect();
-  const w = Math.max(1, Math.floor(rect.width));
-  const h = Math.max(1, Math.floor(rect.height));
+  ensureSizeObserver(canvas);
+  let cached = canvasSizeCache.get(canvas);
+  if (!cached || cached.w <= 0 || cached.h <= 0) {
+    const rect = canvas.getBoundingClientRect();
+    cached = {
+      w: Math.max(1, Math.floor(rect.width)),
+      h: Math.max(1, Math.floor(rect.height)),
+    };
+    if (rect.width > 0 && rect.height > 0) {
+      canvasSizeCache.set(canvas, cached);
+    }
+  }
+  const { w, h } = cached;
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
   const targetW = Math.floor(w * dpr);
   const targetH = Math.floor(h * dpr);
@@ -122,16 +172,24 @@ export function OscilloscopeCanvas({
     const canvas = canvasRef.current;
     if (!canvas) return;
     const waveBuf = new Uint8Array(new ArrayBuffer(256));
+    const xs = new Float32Array(221);
+    const ys = new Float32Array(221);
+    let lastDraw = 0;
 
     const draw = (now: number, reduced: boolean) => {
+      spikeRef.current *= 0.92;
+      const audioEnergy = reactive ? soundEngine.getEnergy() : 0;
+      const hasLiveWave = reactive && soundEngine.getWaveformData(waveBuf);
+      const isIdle = !hasLiveWave && audioEnergy < 0.02 && spikeRef.current < 0.04;
+      if (!reduced && isIdle && lastDraw > 0 && now - lastDraw < 31) {
+        return;
+      }
+      lastDraw = now;
+
       const setup = setupCanvas(canvas);
       if (!setup) return;
       const { ctx, w, h } = setup;
       const t = reduced ? 1.2 : now * 0.001 * speed;
-
-      spikeRef.current *= 0.92;
-      const audioEnergy = reactive ? soundEngine.getEnergy() : 0;
-      const hasLiveWave = reactive && soundEngine.getWaveformData(waveBuf);
       const boost = 1 + audioEnergy * 0.55 + spikeRef.current * 0.7;
 
       ctx.clearRect(0, 0, w, h);
@@ -141,20 +199,18 @@ export function OscilloscopeCanvas({
         ctx.lineWidth = 1;
         const cols = 8;
         const rows = 4;
+        ctx.beginPath();
         for (let i = 1; i < cols; i++) {
           const x = Math.round((w / cols) * i) + 0.5;
-          ctx.beginPath();
           ctx.moveTo(x, 0);
           ctx.lineTo(x, h);
-          ctx.stroke();
         }
         for (let j = 1; j < rows; j++) {
           const y = Math.round((h / rows) * j) + 0.5;
-          ctx.beginPath();
           ctx.moveTo(0, y);
           ctx.lineTo(w, y);
-          ctx.stroke();
         }
+        ctx.stroke();
       }
 
       // Center zero line
@@ -188,13 +244,7 @@ export function OscilloscopeCanvas({
       ctx.stroke();
       ctx.restore();
 
-      // Primary carrier phosphor trace
-      ctx.save();
-      ctx.strokeStyle = color;
-      ctx.lineWidth = 1.65;
-      ctx.shadowColor = color;
-      ctx.shadowBlur = 7;
-      ctx.beginPath();
+      // Primary carrier phosphor trace (fast dual-pass glow without shadowBlur)
       for (let i = 0; i <= samples; i++) {
         const u = i / samples;
         const env = 0.32 + 0.68 * Math.pow(Math.sin(u * Math.PI), 0.7);
@@ -211,16 +261,27 @@ export function OscilloscopeCanvas({
           const idx = Math.floor(u * (waveBuf.length - 1));
           liveOffset = ((waveBuf[idx] - 128) / 128) * h * 0.7;
         }
-        const y = mid + (carrier * maxAmp * boost * env) + jitter * h * 0.26 + liveOffset * 0.45;
-        if (i === 0) ctx.moveTo(u * w, y);
-        else ctx.lineTo(u * w, y);
+        xs[i] = u * w;
+        ys[i] = mid + (carrier * maxAmp * boost * env) + jitter * h * 0.26 + liveOffset * 0.45;
       }
+
+      ctx.save();
+      ctx.beginPath();
+      ctx.moveTo(xs[0], ys[0]);
+      for (let i = 1; i <= samples; i++) {
+        ctx.lineTo(xs[i], ys[i]);
+      }
+      ctx.strokeStyle = color;
+      ctx.globalAlpha = 0.22;
+      ctx.lineWidth = 4.2;
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+      ctx.lineWidth = 1.65;
       ctx.stroke();
       ctx.restore();
-
     };
 
-    return startVisualizerLoop(draw, true);
+    return startVisualizerLoop(canvas, draw, true);
   }, [color, secondaryColor, frequency, amplitude, noise, speed, grid, reactive]);
 
   return (
@@ -286,14 +347,11 @@ export function RadioSpectrumCanvas({
       ctx.lineTo(w, splitY + 0.5);
       ctx.stroke();
 
-      // Top section: Dual-trace RF carrier waveform
+      // Top section: Dual-trace RF carrier waveform (fast dual-pass phosphor glow)
       const midTop = splitY * 0.5;
       const staticLvl = Math.max(0.02, 1 - proximity);
       ctx.save();
       ctx.strokeStyle = isLocked ? '#eab867' : proximity > 0.78 ? '#5ba4a4' : '#7b8a9b';
-      ctx.lineWidth = isLocked ? 2 : 1.4;
-      ctx.shadowColor = isLocked ? '#eab867' : '#5ba4a4';
-      ctx.shadowBlur = isLocked ? 10 : 4;
       ctx.beginPath();
       const samples = 160;
       for (let i = 0; i <= samples; i++) {
@@ -309,6 +367,11 @@ export function RadioSpectrumCanvas({
         if (i === 0) ctx.moveTo(u * w, y);
         else ctx.lineTo(u * w, y);
       }
+      ctx.globalAlpha = 0.22;
+      ctx.lineWidth = isLocked ? 5 : 3.5;
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+      ctx.lineWidth = isLocked ? 2 : 1.4;
       ctx.stroke();
       ctx.restore();
 
@@ -381,7 +444,7 @@ export function RadioSpectrumCanvas({
 
     };
 
-    return startVisualizerLoop(draw, true);
+    return startVisualizerLoop(canvas, draw, true);
   }, [freqInt, targetInt, proximity, hideNotchHint]);
 
   return (
@@ -461,7 +524,7 @@ export function CassetteTapeVisualizer({
 
     };
 
-    return startVisualizerLoop(draw, playing);
+    return startVisualizerLoop(canvas, draw, playing);
   }, [playing, progress01]);
 
   return (
@@ -550,7 +613,7 @@ export function FusePhaseVisualizer({
       );
     };
 
-    return startVisualizerLoop(draw, true);
+    return startVisualizerLoop(canvas, draw, true);
   }, [buses, targets, balanced, uniformTarget, targetSum]);
 
   return (
@@ -600,9 +663,6 @@ export function CoilHarmonicVisualizer({
       const [a, b, c] = coils;
       ctx.save();
       ctx.strokeStyle = locked ? '#eab867' : '#5ba4a4';
-      ctx.lineWidth = locked ? 1.8 : 1.3;
-      ctx.shadowColor = locked ? '#eab867' : '#5ba4a4';
-      ctx.shadowBlur = locked ? 9 : 4;
       ctx.beginPath();
       const pts = 220;
       for (let i = 0; i <= pts; i++) {
@@ -612,6 +672,11 @@ export function CoilHarmonicVisualizer({
         if (i === 0) ctx.moveTo(x, y);
         else ctx.lineTo(x, y);
       }
+      ctx.globalAlpha = 0.22;
+      ctx.lineWidth = locked ? 4.8 : 3.4;
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+      ctx.lineWidth = locked ? 1.8 : 1.3;
       ctx.stroke();
       ctx.restore();
 
@@ -642,12 +707,12 @@ export function CoilHarmonicVisualizer({
       ctx.restore();
 
       ctx.font = '10px "IBM Plex Mono", monospace';
-      ctx.fillStyle = locked ? '#eab867' : '#7b8a9b';
+      ctx.fillStyle = locked ? '#eab867' : '#9fb0c2';
       ctx.fillText(locked ? 'HARMONIC RATIO 1:2:3 LOCKED' : `RATIO ${a}:${b}:${c}`, waveLeft, 14);
 
     };
 
-    return startVisualizerLoop(draw, true);
+    return startVisualizerLoop(canvas, draw, true);
   }, [coils, locked]);
 
   return (
@@ -792,7 +857,7 @@ export function VoiceprintVisualizer({
 
     };
 
-    return startVisualizerLoop(draw, true);
+    return startVisualizerLoop(canvas, draw, true);
   }, [mode, sequence, candidateId]);
 
   return (
@@ -867,7 +932,7 @@ export function TemporalPhaseVisualizer({
 
     };
 
-    return startVisualizerLoop(draw, true);
+    return startVisualizerLoop(canvas, draw, true);
   }, [selectedYears, expected, allMatch]);
 
   return (
@@ -929,7 +994,7 @@ export function AudioLevelMeter({
 
     };
 
-    return startVisualizerLoop(draw, enabled);
+    return startVisualizerLoop(canvas, draw, enabled);
   }, [enabled, masterVolume]);
 
   return (

@@ -26,6 +26,11 @@ import {
   getEvidenceLinkHook,
   type ActionableGuidance,
 } from '../../data/guidanceSystems';
+import {
+  SECOND_CYCLE_SEASON_BRIEFS,
+  getCycleTierInfo,
+  getForesightChoiceStatus,
+} from '../../data/secondCycleData';
 import type { CaseFileTab } from '../panels/CaseFilePanel';
 import type {
   AccessibilitySettings,
@@ -368,8 +373,11 @@ export function StoryPanel({
   const isCockpit = layoutMode !== 'feed';
 
   const [flashlightOn, setFlashlightOn] = useState(false);
-  const [beam, setBeam] = useState<{ x: number; y: number }>({ x: 50, y: 50 });
-  const [parallax, setParallax] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+  const beamRef = useRef<{ x: number; y: number }>({ x: 50, y: 50 });
+  const parallaxRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
+  const stageViewportRef = useRef<HTMLDivElement | null>(null);
+  const cameraParallaxRef = useRef<HTMLDivElement | null>(null);
+  const pointerRafRef = useRef<number | null>(null);
   const [activeDiscovery, setActiveDiscovery] = useState<DiscoveryEntry | null>(null);
   const [showRecent, setShowRecent] = useState(false);
   const [showTranscript, setShowTranscript] = useState(false);
@@ -467,7 +475,29 @@ export function StoryPanel({
       window.clearTimeout(cameraFocusTimerRef.current);
       cameraFocusTimerRef.current = null;
     }
+    return () => {
+      if (pointerRafRef.current !== null) {
+        window.cancelAnimationFrame(pointerRafRef.current);
+        pointerRafRef.current = null;
+      }
+    };
   }, [episode.id]);
+
+  const flushPointerVisuals = () => {
+    if (pointerRafRef.current !== null) return;
+    pointerRafRef.current = window.requestAnimationFrame(() => {
+      pointerRafRef.current = null;
+      const stageEl = stageViewportRef.current;
+      if (stageEl) {
+        stageEl.style.setProperty('--beam-x', `${beamRef.current.x.toFixed(2)}%`);
+        stageEl.style.setProperty('--beam-y', `${beamRef.current.y.toFixed(2)}%`);
+      }
+      const panEl = cameraParallaxRef.current;
+      if (panEl) {
+        panEl.style.transform = `translate3d(${parallaxRef.current.x.toFixed(2)}px, ${parallaxRef.current.y.toFixed(2)}px, 0)`;
+      }
+    });
+  };
 
   // Show crisp LocationIntroSlate briefly when arriving in a new episode or sub-room
   const activeRoomKey = state.currentRoomByEpisode[episode.id] ?? episode.rooms[0]?.id ?? '';
@@ -830,8 +860,15 @@ export function StoryPanel({
   const hiddenInkDecals = HIDDEN_INK_DECALS[episode.id] ?? [];
 
   // NG+ Second Cycle Ghost Note left by player's prior completed timeline
-  const ghostNote =
-    state.unlockedEndings.length > 0 ? SECOND_CYCLE_GHOST_NOTES[episode.id] ?? null : null;
+  const cycleTier = getCycleTierInfo(state);
+  const ghostNote = cycleTier.isSecondCycle
+    ? SECOND_CYCLE_GHOST_NOTES[episode.id] ?? null
+    : null;
+  const seasonCycleBrief = cycleTier.isSecondCycle
+    ? SECOND_CYCLE_SEASON_BRIEFS[episode.season]
+    : null;
+  const showForesight =
+    cycleTier.isSecondCycle && (state.secondCyclePerks?.foresightBadges ?? true);
 
   // The Operator's reactive symmetry line on late-Season 3 episodes
   const operatorSymmetryLine =
@@ -1323,9 +1360,10 @@ export function StoryPanel({
 
   const renderSceneViewport = (mode: 'cockpit' | 'feed') => (
     <div
+      ref={stageViewportRef}
       className={`relative w-full overflow-hidden bg-[#07090d] select-none ${
         mode === 'cockpit'
-          ? 'aspect-[16/8.6] shrink-0 sm:aspect-[16/8.8] lg:aspect-auto lg:min-h-0 lg:flex-1'
+          ? 'cockpit-stage-pane aspect-[16/8.6] min-h-[200px] shrink-0 sm:aspect-[16/8.8] lg:aspect-[16/9] lg:min-h-[240px]'
           : 'aspect-[16/7.4] min-h-[220px] border-b border-[#1f2733]'
       } ${flashlightOn ? 'touch-none' : ''}`}
       onTouchStart={(e) => {
@@ -1360,57 +1398,76 @@ export function StoryPanel({
         const r = e.currentTarget.getBoundingClientRect();
         const nx = Math.max(0, Math.min(100, ((e.clientX - r.left) / r.width) * 100));
         const ny = Math.max(0, Math.min(100, ((e.clientY - r.top) / r.height) * 100));
-        setBeam({ x: nx, y: ny });
+        beamRef.current = { x: nx, y: ny };
+        flushPointerVisuals();
       }}
       onPointerMove={(e) => {
+        const needsBeam = flashlightOn;
+        const needsSilhouette = activeAnomaly?.visualKind === 'silhouette_vanish' && !silhouetteDismissed;
+        const needsParallax = e.pointerType === 'mouse' && !cameraLocked && !cameraFocus;
+        if (!needsBeam && !needsSilhouette && !needsParallax) return;
         const r = e.currentTarget.getBoundingClientRect();
+        if (r.width <= 0 || r.height <= 0) return;
         const nx = Math.max(0, Math.min(100, ((e.clientX - r.left) / r.width) * 100));
         const ny = Math.max(0, Math.min(100, ((e.clientY - r.top) / r.height) * 100));
-        if (flashlightOn) setBeam({ x: nx, y: ny });
-        if (
-          activeAnomaly?.visualKind === 'silhouette_vanish' &&
-          !silhouetteDismissed &&
-          Math.hypot(nx - 62, ny - 58) < 13
-        ) {
+        let dirty = false;
+        if (needsBeam) {
+          beamRef.current = { x: nx, y: ny };
+          dirty = true;
+        }
+        if (needsSilhouette && Math.hypot(nx - 62, ny - 58) < 13) {
           setSilhouetteDismissed(true);
         }
-        if (e.pointerType === 'mouse' && !cameraLocked) {
-          setParallax({ x: ((nx - 50) / 50) * -5.5, y: ((ny - 50) / 50) * -3.5 });
+        if (needsParallax) {
+          parallaxRef.current = {
+            x: ((nx - 50) / 50) * -5.5,
+            y: ((ny - 50) / 50) * -3.5,
+          };
+          dirty = true;
         }
+        if (dirty) flushPointerVisuals();
       }}
-      onPointerLeave={() => setParallax({ x: 0, y: 0 })}
+      onPointerLeave={() => {
+        parallaxRef.current = { x: 0, y: 0 };
+        flushPointerVisuals();
+      }}
     >
       {/* Low-Poly 3D SceneArt inside Cinematic Camera Wrapper */}
       <div
         className={`h-full w-full ${cameraShaking ? 'cin-micro-shake' : ''}`}
       >
         <div
-          className={`h-full w-full transition-transform duration-700 ease-out ${
-            !cameraLocked && !cameraFocus ? 'cin-establish-active' : ''
-          }`}
-          style={{
-            transform: cameraLocked
-              ? 'scale(1.01) translate3d(0px, 0px, 0)'
-              : cameraFocus
-              ? `scale(1.085) translate3d(${cameraFocus.x}px, ${cameraFocus.y}px, 0)`
-              : `scale(1.035) translate3d(${parallax.x}px, ${parallax.y}px, 0)`,
-            filter:
-              settings?.highVisibility
-                ? undefined
-                : activeAnomaly?.visualKind === 'era_bleed_2052'
-                ? ERA_TREATMENTS[2052].cssFilter
-                : eraTreatment.cssFilter,
-            transition: 'transform 650ms cubic-bezier(0.22, 1, 0.36, 1), filter 750ms ease',
-          }}
+          ref={cameraParallaxRef}
+          className="h-full w-full transition-transform duration-150 ease-out"
         >
-          <SceneArt theme={episode.artTheme} year={episode.year} roomId={currentRoomId} />
+          <div
+            className={`h-full w-full transition-transform duration-700 ease-out ${
+              !cameraLocked && !cameraFocus ? 'cin-establish-active' : ''
+            }`}
+            style={{
+              transform: cameraLocked
+                ? 'scale(1.01) translate3d(0px, 0px, 0)'
+                : cameraFocus
+                ? `scale(1.085) translate3d(${cameraFocus.x}px, ${cameraFocus.y}px, 0)`
+                : undefined,
+              filter:
+                settings?.highVisibility
+                  ? undefined
+                  : activeAnomaly?.visualKind === 'era_bleed_2052'
+                  ? ERA_TREATMENTS[2052].cssFilter
+                  : eraTreatment.cssFilter,
+              transition: 'transform 650ms cubic-bezier(0.22, 1, 0.36, 1), filter 750ms ease',
+            }}
+          >
+            <SceneArt theme={episode.artTheme} year={episode.year} roomId={currentRoomId} />
+          </div>
         </div>
       </div>
 
       <SceneAtmosphere
         year={episode.year}
         flashlightOn={flashlightOn}
-        beam={beam}
+        beamRefExternal={beamRef}
         profile={envProfile}
         settings={settings}
         paused={modalBlocked || tabHidden}
@@ -1428,7 +1485,7 @@ export function StoryPanel({
         <div
           aria-hidden="true"
           className="pointer-events-none absolute inset-0"
-          style={{ clipPath: `circle(148px at ${beam.x}% ${beam.y}%)` }}
+          style={{ clipPath: 'circle(148px at var(--beam-x, 50%) var(--beam-y, 50%))' }}
         >
           {hiddenInkDecals.map((d, i) => (
             <div
@@ -1452,7 +1509,8 @@ export function StoryPanel({
         <div
           className="pointer-events-none absolute inset-0 transition-opacity duration-200"
           style={{
-            background: `radial-gradient(circle 165px at ${beam.x}% ${beam.y}%, rgba(247,223,173,0.14) 0%, rgba(7,9,13,0.45) 55%, rgba(4,6,10,0.88) 100%)`,
+            background:
+              'radial-gradient(circle 165px at var(--beam-x, 50%) var(--beam-y, 50%), rgba(247,223,173,0.14) 0%, rgba(7,9,13,0.45) 55%, rgba(4,6,10,0.88) 100%)',
           }}
         />
       )}
@@ -1876,13 +1934,23 @@ export function StoryPanel({
         </aside>
       )}
 
-      {/* New Game+ ("Second Cycle") Ghost Note */}
+      {/* New Game+ ("Second Cycle") Ghost Note & Divergence Brief */}
       {ghostNote && (
-        <aside className="border-l-2 border-[#d99b43]/70 bg-[#130f09]/85 px-3.5 py-2 text-xs">
-          <span className="block font-mono text-[10px] tracking-[0.16em] text-[#d99b43]">
-            SECOND CYCLE · YOUR PRIOR MARGIN NOTE
-          </span>
-          <p className="mt-0.5 italic leading-relaxed text-[#e6d1a7]">“{ghostNote}”</p>
+        <aside className="border-l-2 border-[#d99b43]/80 bg-[#130f09]/90 px-3.5 py-2.5 text-xs space-y-1.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="font-mono text-[10px] tracking-[0.16em] text-[#eab867]">
+              CYCLE {cycleTier.roman} · PRIOR MARGIN NOTE
+            </span>
+            <span className="font-mono text-[10px] text-[#70c7c4]">
+              {cycleTier.designation}
+            </span>
+          </div>
+          <p className="italic leading-relaxed text-[#ecd8af]">“{ghostNote}”</p>
+          {seasonCycleBrief && (
+            <p className="border-t border-[#292116] pt-1 font-mono text-[10px] leading-relaxed text-[#a8997e]">
+              {seasonCycleBrief.title}: {seasonCycleBrief.note}
+            </p>
+          )}
         </aside>
       )}
 
@@ -2646,9 +2714,21 @@ export function StoryPanel({
                 )}
               </div>
             )}
-            {lastReply ? (
-              <p className="reading-copy-sm italic text-[#cbd5e1]">{lastReply}</p>
-            ) : (
+            {lastReply ? (() => {
+              const splitIdx = lastReply.indexOf(': ');
+              const spk = splitIdx > 0 ? lastReply.slice(0, splitIdx) : null;
+              const body = splitIdx > 0 ? lastReply.slice(splitIdx + 2) : lastReply;
+              return (
+                <div className="border-l-2 border-[#d99b43]/55 bg-[#080d14]/80 px-3.5 py-2.5 space-y-1">
+                  {spk && (
+                    <span className="block font-mono text-[10px] tracking-[0.14em] text-[#eab867] uppercase">
+                      {spk} · Last Reply
+                    </span>
+                  )}
+                  <p className="reading-copy-sm text-[#dce5ef]">{body}</p>
+                </div>
+              );
+            })() : (
               <p className="text-xs text-[#939fae]">
                 Main testimony complete. You can still follow optional leads, present newly found evidence, or move on to the puzzle.
               </p>
@@ -3041,6 +3121,9 @@ export function StoryPanel({
                 : undefined;
               const lockedByTheory =
                 !!ch.requiresTheoryId && !state.confirmedTheories.includes(ch.requiresTheoryId);
+              const foresight = showForesight
+                ? getForesightChoiceStatus(episode.id, ch.id, state)
+                : null;
               if (lockedByTheory) {
                 return (
                   <div
@@ -3048,7 +3131,19 @@ export function StoryPanel({
                     className="flex flex-col gap-1.5 border border-[#2a2322] bg-[#0a0b10] p-3.5 text-left"
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2 font-mono text-[10px]">
-                      <span className="text-[#939fae]">{ch.routeLean}</span>
+                      <div className="flex items-center gap-2">
+                        <span className="text-[#939fae]">{ch.routeLean}</span>
+                        {foresight === 'prior_cycle' && (
+                          <span className="border border-[#5ba4a4]/40 bg-[#0b181b] px-1.5 py-0.5 text-[#70c7c4]">
+                            SEEN PRIOR CYCLE
+                          </span>
+                        )}
+                        {foresight === 'unexplored' && (
+                          <span className="border border-[#d99b43]/40 bg-[#17120a] px-1.5 py-0.5 text-[#eab867]">
+                            UNEXPLORED PATH
+                          </span>
+                        )}
+                      </div>
                       <button
                         type="button"
                         onClick={onOpenTheories}
@@ -3072,8 +3167,20 @@ export function StoryPanel({
                   onClick={() => onMakeDecision(ch)}
                   className="group flex flex-col gap-1 border border-[#2c3849] bg-[#0c1118] p-3.5 text-left transition-colors hover:border-[#d99b43] hover:bg-[#14110c]"
                 >
-                  <div className="flex items-center justify-between gap-2 font-mono text-[10px]">
-                    <span className="text-[#d99b43]">{ch.routeLean}</span>
+                  <div className="flex flex-wrap items-center justify-between gap-2 font-mono text-[10px]">
+                    <div className="flex items-center gap-2">
+                      <span className="text-[#d99b43]">{ch.routeLean}</span>
+                      {foresight === 'prior_cycle' && (
+                        <span className="border border-[#5ba4a4]/40 bg-[#0b181b] px-1.5 py-0.5 text-[#70c7c4]">
+                          SEEN PRIOR CYCLE
+                        </span>
+                      )}
+                      {foresight === 'unexplored' && (
+                        <span className="border border-[#d99b43]/40 bg-[#17120a] px-1.5 py-0.5 text-[#eab867]">
+                          UNEXPLORED PATH
+                        </span>
+                      )}
+                    </div>
                     <span className="text-[#667282] group-hover:text-[#eab867]">Select →</span>
                   </div>
                   <strong className="text-sm sm:text-base font-semibold text-[#f0f4f8]">
@@ -3696,7 +3803,7 @@ export function StoryPanel({
                       soundEngine.playClick();
                       setActiveTab(t.id);
                     }}
-                    className={`relative flex items-center justify-center gap-1.5 border-r border-[#171f2b] px-2 py-2.5 font-mono text-[10px] tracking-[0.12em] transition-colors last:border-r-0 ${
+                    className={`relative flex items-center justify-center gap-1 border-r border-[#171f2b] px-1 py-2.5 font-mono text-[10px] tracking-[0.08em] whitespace-nowrap transition-colors last:border-r-0 sm:gap-1.5 sm:px-2 sm:tracking-[0.12em] ${
                       active
                         ? 'bg-[#0f1621] font-semibold text-[#f7dfad]'
                         : t.done
@@ -3738,7 +3845,7 @@ export function StoryPanel({
             >
               {resolvedTab === 'scene' && (
                 <div className="space-y-4">
-                  <div className="flex items-center justify-between gap-2 font-mono text-[10px] text-[#8c9aab]">
+                  <div className="flex flex-wrap items-center justify-between gap-2 font-mono text-[11px] text-[#8c9aab]">
                     <span>
                       {episode.locationLabel.toUpperCase()} · {episode.timeLabel}
                     </span>
@@ -3784,7 +3891,7 @@ export function StoryPanel({
                         );
                       })}
                     </div>
-                    <p className="text-[11px] text-[#7a8796]">{episode.flashlightNote}</p>
+                    <p className="text-xs leading-relaxed text-[#8ea0b5]">{episode.flashlightNote}</p>
                   </div>
                 </div>
               )}
@@ -3800,8 +3907,8 @@ export function StoryPanel({
             </div>
 
             {/* Slim Tab Footer Bar */}
-            <footer className="flex shrink-0 items-center justify-between gap-2 border-t border-[#1f2733] bg-[#080c12] px-4 py-2 font-mono text-[10px]">
-              <span className="tabular-nums text-[#7b8999]">
+            <footer className="flex shrink-0 items-center justify-between gap-2 border-t border-[#1f2733] bg-[#080c12] px-4 py-2 font-mono text-[11px]">
+              <span className="tabular-nums text-[#8ea0b5]">
                 S{episode.season} E{episode.episodeNum} · {episode.index + 1}/{EPISODES.length}
               </span>
               {nextFooterAction && (

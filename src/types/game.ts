@@ -758,6 +758,8 @@ export interface GameState {
   deredactedDocs: string[];
   saveSchemaVersion?: number;
   cycleCount?: number;
+  cycleHistory?: CycleArchiveEntry[];
+  secondCyclePerks?: SecondCycleCarryoverOptions;
   characterStates?: Record<string, CharacterRelationState>;
   promises?: CharacterPromise[];
   discoveredContradictions?: string[];
@@ -904,6 +906,25 @@ export interface PsychologicalState {
   eventLog: AtmosphericLogEntry[];
   debugSeed: number;
   contentNoticeAcknowledged: boolean;
+}
+
+export interface SecondCycleCarryoverOptions {
+  retainSignalOs: boolean;
+  retainAnomalies: boolean;
+  foresightBadges: boolean;
+}
+
+export interface CycleArchiveEntry {
+  cycleNumber: number;
+  playerName: string;
+  endingId: string;
+  endingCode: string;
+  endingTitle: string;
+  route: RouteId;
+  casePct: number;
+  paradox: number;
+  trust: number;
+  completedAt: string;
 }
 
 export interface SaveSlot {

@@ -3,6 +3,7 @@ import { EPISODES } from './data/episodes';
 import {
   CABINET_09_SYMBOLS,
   CABINET_09_SYMBOL_THRESHOLD,
+  ENDINGS,
   EVIDENCE_LINKS,
   EVIDENCE_NODES,
   INVENTORY_ITEMS,
@@ -34,6 +35,7 @@ import type {
   PuzzleDifficulty,
   SaveSlot,
   ScreenId,
+  SecondCycleCarryoverOptions,
   SignalOsAppId,
   SignalOsState,
   StatDelta,
@@ -63,6 +65,7 @@ import {
 } from './logic/atmosphereDirector';
 import {
   applySettingsToDocument,
+  buildNewCycleState,
   clampStat,
   computeCaseResolution,
   computeRoute,
@@ -76,6 +79,10 @@ import {
   persistSettings,
   persistState,
 } from './state/gameReducer';
+import {
+  appendCycleArchiveEntry,
+  createCycleArchiveEntry,
+} from './data/secondCycleData';
 import {
   clearVaultStorage,
   listRecoverySnapshots,
@@ -262,7 +269,7 @@ export default function App() {
     | null
   >(null);
   const [activeMemoryShift, setActiveMemoryShift] = useState<LocationMemoryShiftDef | null>(null);
-  const [sceneDwellInfo, setSceneDwellInfo] = useState<{
+  const sceneDwellRef = useRef<{
     sec: number;
     archetype: LocationArchetype;
     activePuzzle: boolean;
@@ -275,6 +282,7 @@ export default function App() {
     evidenceInspection: false,
     mandatoryDialogueChoice: false,
   });
+  const [sceneDwellInfo, setSceneDwellInfo] = useState(sceneDwellRef.current);
   const lastVisitedEpKeyRef = useRef<string | null>(null);
   const [terminalOpen, setTerminalOpen] = useState(false);
   const [assistOpen, setAssistOpen] = useState(false);
@@ -312,6 +320,9 @@ export default function App() {
   const highlightTimerRef = useRef<number | null>(null);
   const navSeqRef = useRef(0);
   const pendingSnapshotReasonRef = useRef<RecoverySnapshot['reason'] | null>(null);
+  const memoryShiftTimerRef = useRef<number | null>(null);
+  const stateRef = useRef(state);
+  stateRef.current = state;
 
   useEffect(() => {
     return () => {
@@ -320,6 +331,7 @@ export default function App() {
       if (transMidTimerRef.current !== null) window.clearTimeout(transMidTimerRef.current);
       if (pulseTimerRef.current !== null) window.clearTimeout(pulseTimerRef.current);
       if (highlightTimerRef.current !== null) window.clearTimeout(highlightTimerRef.current);
+      if (memoryShiftTimerRef.current !== null) window.clearTimeout(memoryShiftTimerRef.current);
     };
   }, []);
 
@@ -613,6 +625,29 @@ export default function App() {
     }
   }, [screen]);
 
+  // Keep browser document.title synced with active screen/episode for bookmarks & accessibility
+  useEffect(() => {
+    const base = 'DARK Series — Signal 1986';
+    if (screen === 'landing') {
+      document.title = base;
+    } else if (screen === 'setup') {
+      document.title = `New Cycle Setup · ${base}`;
+    } else if (screen === 'chapterSelect') {
+      document.title = `Timeline Flowchart · ${base}`;
+    } else if (screen === 'gallery') {
+      document.title = `Ending Gallery · ${base}`;
+    } else if (screen === 'arcade') {
+      document.title = `Orbit Arcade · ${base}`;
+    } else if (screen === 'interlude') {
+      document.title = `Season Interlude · ${base}`;
+    } else if (screen === 'ending') {
+      const end = ENDINGS.find((e) => e.id === (state.lastEndingId ?? '')) ?? ENDINGS[0];
+      document.title = `${end.title} (${end.code}) · ${base}`;
+    } else {
+      document.title = `${episode.code} · ${episode.title} (${episode.year}) · ${base}`;
+    }
+  }, [screen, episode.code, episode.title, episode.year, state.lastEndingId]);
+
   const applyDelta = (stats: GameState['stats'], d?: StatDelta): GameState['stats'] => {
     if (!d) return stats;
     return {
@@ -683,6 +718,7 @@ export default function App() {
     shortcutsOpen ||
     recapOpen ||
     landingSettingsOpen ||
+    psychDebugOpen ||
     puzzleFocus ||
     mobileMoreOpen;
 
@@ -716,7 +752,7 @@ export default function App() {
     }
   }, []);
 
-  // Global keyboard shortcuts (Ctrl+K search, N notes, ? help, ` terminal, V pulse, C case file, M map, Esc pause/close)
+  // Global keyboard shortcuts (Ctrl+K search, Ctrl+Shift+D debug, N notes, ? help, ` terminal, V pulse, C case file, M map, Esc pause/close)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       // Allow Ctrl+K / Cmd+K even when inside inputs while playing
@@ -724,6 +760,14 @@ export default function App() {
         if (screen === 'game') {
           e.preventDefault();
           setSearchOpen((o) => !o);
+        }
+        return;
+      }
+
+      if (import.meta.env.DEV && (e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'd') {
+        if (screen === 'game') {
+          e.preventDefault();
+          setPsychDebugOpen((o) => !o);
         }
         return;
       }
@@ -744,6 +788,9 @@ export default function App() {
           } else if (terminalOpen) {
             e.preventDefault();
             setTerminalOpen(false);
+          } else if (psychDebugOpen) {
+            e.preventDefault();
+            setPsychDebugOpen(false);
           } else {
             (e.target as HTMLElement).blur();
           }
@@ -761,6 +808,7 @@ export default function App() {
         if (searchOpen) setSearchOpen(false);
         else if (scratchpadOpen) setScratchpadOpen(false);
         else if (shortcutsOpen) setShortcutsOpen(false);
+        else if (psychDebugOpen) setPsychDebugOpen(false);
         else if (puzzleFocus) setPuzzleFocus(false);
         else if (terminalOpen) setTerminalOpen(false);
         else if (assistOpen) setAssistOpen(false);
@@ -804,6 +852,7 @@ export default function App() {
     searchOpen,
     scratchpadOpen,
     shortcutsOpen,
+    psychDebugOpen,
     terminalOpen,
     assistOpen,
     moreOpen,
@@ -820,24 +869,16 @@ export default function App() {
   ]);
 
   /* ---------------- GAMEPLAY HANDLERS ---------------- */
-  const handleStartNewGame = (playerName: string, difficulty?: PuzzleDifficulty) => {
+  const handleStartNewGame = (
+    playerName: string,
+    difficulty?: PuzzleDifficulty,
+    perks?: SecondCycleCarryoverOptions
+  ) => {
     const activeDiff = difficulty ?? settings.puzzleDifficulty;
     if (difficulty && difficulty !== settings.puzzleDifficulty) {
       updateSettings({ puzzleDifficulty: difficulty });
     }
-    const fresh = createInitialGameState(playerName);
-    fresh.started = true;
-    fresh.lastSavedAt = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-    // Preserve meta unlocks (arcade scores, secrets, visited branches, endings, achievements) across fresh timelines
-    // Current-cycle characterStates/promises/contradictions/logs stay freshly reset for strict cycle isolation
-    fresh.arcade = state.arcade;
-    fresh.unlockedEndings = state.unlockedEndings;
-    fresh.unlockedAchievements = state.unlockedAchievements;
-    fresh.unlockedArcadeSecrets = state.unlockedArcadeSecrets;
-    fresh.visitedChoiceIds = state.visitedChoiceIds;
-    fresh.cycleCount =
-      state.unlockedEndings.length > 0 ? (state.cycleCount ?? 1) + 1 : 1;
-    fresh.checkpoints[0] = makeCheckpoint(fresh, 0);
+    const fresh = buildNewCycleState(state, playerName, perks);
     setState(fresh);
     persistState(fresh);
     setPanel('storyPanel');
@@ -848,8 +889,10 @@ export default function App() {
     soundEngine.setRadioMonitor(false);
     setPuzzleFocus(false);
     const diffMeta = DIFFICULTY_META[activeDiff];
+    const cycleNum = fresh.cycleCount ?? 1;
+    const cycleBanner = cycleNum > 1 ? `CYCLE ${cycleNum} · SECOND CYCLE ACTIVE\n` : '';
     runTemporalBoot(
-      `SIGNAL_OS // CARRIER LOCK 86.6 FM\nTARGET: BLACKWOOD · NOV 06, 1986 · 23:41\nINVESTIGATOR: ${playerName.toUpperCase()}\nPROTOCOL: ${diffMeta.label.toUpperCase()} (${diffMeta.code})\n\n> EVERY SIGNAL HAS ALREADY HAPPENED.`,
+      `SIGNAL_OS // CARRIER LOCK 86.6 FM\n${cycleBanner}TARGET: BLACKWOOD · NOV 06, 1986 · 23:41\nINVESTIGATOR: ${playerName.toUpperCase()}\nPROTOCOL: ${diffMeta.label.toUpperCase()} (${diffMeta.code})\n\n> EVERY SIGNAL HAS ALREADY HAPPENED.`,
       () => setScreen('game')
     );
   };
@@ -1611,7 +1654,7 @@ export default function App() {
         ? prev.visitedChoiceIds
         : [...prev.visitedChoiceIds, choice.id];
 
-      return {
+      const nextBase: GameState = {
         ...prev,
         stats: applyDelta(prev.stats, choice.statDelta),
         routeScores,
@@ -1631,6 +1674,20 @@ export default function App() {
         onboardingStep: 4,
         lastSavedAt: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
       };
+
+      if (choice.endingId) {
+        const finalRoute = computeRoute(nextBase).id;
+        const finalCasePct = computeCaseResolution(nextBase);
+        const archiveEntry = createCycleArchiveEntry(
+          nextBase,
+          choice.endingId,
+          finalRoute,
+          finalCasePct
+        );
+        nextBase.cycleHistory = appendCycleArchiveEntry(prev.cycleHistory, archiveEntry);
+      }
+
+      return nextBase;
     });
     pendingSnapshotReasonRef.current = 'DECISION_MADE';
 
@@ -2329,18 +2386,6 @@ export default function App() {
   };
 
   /* ---------------- PSYCHOLOGICAL IMMERSION & ATMOSPHERE DIRECTOR (v1.33.0) ---------------- */
-  // Hidden internal Atmosphere Director inspector shortcut: Ctrl+Shift+D
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'd') {
-        e.preventDefault();
-        setPsychDebugOpen((prev) => !prev);
-      }
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, []);
-
   // Track deliberate location visits & surface return-visit Environmental Memory shifts
   useEffect(() => {
     if (screen !== 'game') return;
@@ -2348,20 +2393,37 @@ export default function App() {
     if (lastVisitedEpKeyRef.current === visitKey) return;
     lastVisitedEpKeyRef.current = visitKey;
     const arch = resolveEpisodeArchetype(episode.id, episode.locationId);
+    const snapshot = stateRef.current;
+    const preview = recordLocationVisit(
+      getPsychologicalState(snapshot),
+      episode.locationId,
+      arch,
+      episode
+    );
+
+    if (memoryShiftTimerRef.current !== null) {
+      window.clearTimeout(memoryShiftTimerRef.current);
+      memoryShiftTimerRef.current = null;
+    }
+
     setState((p) => {
       const curPsych = getPsychologicalState(p);
-      const { next, surfacedShift } = recordLocationVisit(curPsych, episode.locationId, arch, episode);
+      const { next } = recordLocationVisit(curPsych, episode.locationId, arch, episode);
       const tension = computePsychologicalTension(p, episode, 0, settings);
-      if (surfacedShift) {
-        window.setTimeout(() => setActiveMemoryShift(surfacedShift), 650);
-      } else {
-        setActiveMemoryShift(null);
-      }
       return {
         ...p,
         psychological: { ...next, tensionLevel: tension.level, tensionScore: tension.score },
       };
     });
+
+    if (preview.surfacedShift) {
+      const shiftToSurface = preview.surfacedShift;
+      memoryShiftTimerRef.current = window.setTimeout(() => {
+        setActiveMemoryShift(shiftToSurface);
+      }, 650);
+    } else {
+      setActiveMemoryShift(null);
+    }
   }, [episode, screen, settings]);
 
   const handleSceneDwellChange = useCallback(
@@ -2370,16 +2432,20 @@ export default function App() {
       archetype: LocationArchetype,
       safety: { activePuzzle: boolean; evidenceInspection: boolean; mandatoryDialogueChoice: boolean }
     ) => {
-      setSceneDwellInfo({ sec, archetype, ...safety });
+      const next = { sec, archetype, ...safety };
+      sceneDwellRef.current = next;
+      if (import.meta.env.DEV && psychDebugOpen) {
+        setSceneDwellInfo(next);
+      }
     },
-    []
+    [psychDebugOpen]
   );
 
   const handleAnomalyTriggered = useCallback(
     (anomaly: EnvironmentalAnomalyDef, archetype: LocationArchetype) => {
       setState((p) => {
         const cur = getPsychologicalState(p);
-        const tension = computePsychologicalTension(p, episode, sceneDwellInfo.sec, settings);
+        const tension = computePsychologicalTension(p, episode, sceneDwellRef.current.sec, settings);
         const updated = recordTriggeredAnomaly(
           { ...cur, tensionLevel: tension.level, tensionScore: tension.score },
           anomaly,
@@ -2391,7 +2457,7 @@ export default function App() {
         return { ...p, psychological: updated };
       });
     },
-    [episode, sceneDwellInfo.sec, settings]
+    [episode, settings]
   );
 
   const handleEchoTriggered = useCallback(
@@ -2824,7 +2890,10 @@ export default function App() {
   };
 
   return (
-    <div className="min-h-dvh overflow-x-clip bg-[#07090d] text-[#e6eaef]">
+    <div
+      data-arcade-active={screen === 'arcade' ? 'true' : 'false'}
+      className="min-h-dvh overflow-x-clip bg-[#07090d] text-[#e6eaef]"
+    >
       <a href="#app" className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-[100] bg-[#d99b43] px-3 py-1.5 text-xs font-semibold text-[#07090d]">
         Skip to game
       </a>
@@ -2958,6 +3027,10 @@ export default function App() {
           <SetupScreen
             initialName={state.playerName}
             initialDifficulty={settings.puzzleDifficulty}
+            isSecondCycleUnlocked={state.unlockedEndings.length > 0 || (state.cycleCount ?? 1) >= 2}
+            nextCycleNumber={state.unlockedEndings.length > 0 ? (state.cycleCount ?? 1) + 1 : 1}
+            initialPerks={state.secondCyclePerks}
+            cycleHistory={state.cycleHistory}
             onStart={handleStartNewGame}
             onBack={() => setScreen('landing')}
           />
@@ -3025,7 +3098,14 @@ export default function App() {
         )}
 
         {screen === 'gallery' && (
-          <EndingGalleryScreen state={state} onBack={() => setScreen('landing')} />
+          <EndingGalleryScreen
+            state={state}
+            onBack={() => setScreen('landing')}
+            onOpenChapters={() => {
+              setChapterReturnTo('landing');
+              setScreen('chapterSelect');
+            }}
+          />
         )}
 
         {screen === 'ending' && (
@@ -3070,7 +3150,7 @@ export default function App() {
           <div
             className={`mx-auto flex max-w-[1600px] min-h-[calc(100dvh-56px)] pb-16 lg:pb-0 ${
               panel === 'storyPanel' && (settings.layoutMode ?? 'cockpit') !== 'feed'
-                ? 'lg:h-[calc(100dvh-56px)] lg:overflow-hidden'
+                ? 'viewport-lock-lg'
                 : ''
             }`}
           >
@@ -3762,6 +3842,12 @@ export default function App() {
                         boardLayout: { ...(p.boardLayout ?? {}), [nodeId]: { x, y } },
                       }))
                     }
+                    onApplyBoardLayout={(layout) =>
+                      setState((p) => ({
+                        ...p,
+                        boardLayout: { ...(p.boardLayout ?? {}), ...layout },
+                      }))
+                    }
                     onResetBoardLayout={() =>
                       setState((p) => ({ ...p, boardLayout: {} }))
                     }
@@ -4107,7 +4193,7 @@ export default function App() {
             setScreen('landing');
           }}
           onResetTimeline={handleResetTimeline}
-          onOpenDebugInspector={() => setPsychDebugOpen(true)}
+          onOpenDebugInspector={import.meta.env.DEV ? () => setPsychDebugOpen(true) : undefined}
         />
       )}
 
@@ -4160,7 +4246,7 @@ export default function App() {
                         }),
                         episodeCode: episode.code,
                         year: episode.year,
-                        archetype: sceneDwellInfo.archetype,
+                        archetype: sceneDwellRef.current.archetype,
                         tensionLevel: cur.tensionLevel,
                         kind: 'sequence' as const,
                         refId: finished.seq.id,
@@ -4176,7 +4262,7 @@ export default function App() {
         />
       )}
 
-      {psychDebugOpen && (
+      {import.meta.env.DEV && psychDebugOpen && (
         <AtmosphereDebugPanel
           state={state}
           episode={episode}
@@ -4359,7 +4445,15 @@ export default function App() {
 
       {/* AUDIO CAPTION BAR */}
       {caption && settings.audioCaptions && (
-        <div className="safe-bottom-toast pointer-events-none fixed left-1/2 z-[60] max-w-[calc(100vw-1.5rem)] -translate-x-1/2 truncate border border-[#2c3849] bg-[#070a0f]/95 px-3 py-1.5 font-mono text-[11px] text-[#cbd5e1] sm:px-4 sm:text-xs" role="status" aria-live="polite">
+        <div
+          className={`${
+            (screen === 'game' && bgTape && (panel !== 'storyPanel' || !cassetteOpen)) || toast
+              ? 'safe-bottom-toast-raised'
+              : 'safe-bottom-toast'
+          } pointer-events-none fixed left-1/2 z-[61] max-w-[calc(100vw-1.5rem)] -translate-x-1/2 truncate border border-[#2c3849] bg-[#070a0f]/95 px-3 py-1.5 font-mono text-[11px] text-[#cbd5e1] sm:px-4 sm:text-xs`}
+          role="status"
+          aria-live="polite"
+        >
           <span className="mr-1.5 text-[#d99b43] sm:mr-2">♪</span>
           <span>{caption}</span>
         </div>
@@ -4427,7 +4521,15 @@ export default function App() {
 
       {/* FEEDBACK TOAST */}
       {toast && (
-        <div className="safe-bottom-toast fixed inset-x-3 z-[60] border border-[#d99b43]/70 bg-[#0c1118]/98 px-3.5 py-2.5 shadow-xl sm:inset-x-auto sm:right-4 sm:max-w-xs sm:px-4 sm:py-3" role="status" aria-live="polite">
+        <div
+          className={`${
+            screen === 'game' && bgTape && (panel !== 'storyPanel' || !cassetteOpen)
+              ? 'safe-bottom-toast-raised'
+              : 'safe-bottom-toast'
+          } fixed inset-x-3 z-[60] border border-[#d99b43]/70 bg-[#0c1118]/98 px-3.5 py-2.5 shadow-xl sm:inset-x-auto sm:right-4 sm:max-w-xs sm:px-4 sm:py-3`}
+          role="status"
+          aria-live="polite"
+        >
           <span className="block font-mono text-[10px] tracking-widest text-[#d99b43]">{toast.type}</span>
           <strong className="block text-sm text-[#f0f4f8]">{toast.title}</strong>
           <span className="block text-xs text-[#939fae]">{toast.body}</span>

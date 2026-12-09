@@ -45,29 +45,71 @@ body {
    so hover states (e.g. hover:bg-[#d99b43] hover:text-[#07090d]) and translucent
    variants (bg-[#d99b43]/15) are never overridden or falsely matched. */
 @layer utilities {
-  html:not([data-high-visibility="true"]) .text-\[\#667282\]:not(:hover),
-  html:not([data-high-visibility="true"]) .text-\[\#586575\]:not(:hover),
+  html:not([data-high-visibility="true"]) .text-\[\#455365\]:not(:hover),
+  html:not([data-high-visibility="true"]) .text-\[\#465263\]:not(:hover),
+  html:not([data-high-visibility="true"]) .text-\[\#465466\]:not(:hover),
+  html:not([data-high-visibility="true"]) .text-\[\#4a596c\]:not(:hover),
+  html:not([data-high-visibility="true"]) .text-\[\#4a5a70\]:not(:hover),
+  html:not([data-high-visibility="true"]) .text-\[\#4b5868\]:not(:hover),
+  html:not([data-high-visibility="true"]) .text-\[\#4b5a6d\]:not(:hover),
+  html:not([data-high-visibility="true"]) .text-\[\#4e5968\]:not(:hover),
+  html:not([data-high-visibility="true"]) .text-\[\#4e5b6c\]:not(:hover),
+  html:not([data-high-visibility="true"]) .text-\[\#4f5c6d\]:not(:hover),
   html:not([data-high-visibility="true"]) .text-\[\#556272\]:not(:hover),
+  html:not([data-high-visibility="true"]) .text-\[\#586575\]:not(:hover),
+  html:not([data-high-visibility="true"]) .text-\[\#5c6878\]:not(:hover),
+  html:not([data-high-visibility="true"]) .text-\[\#5c6b7e\]:not(:hover),
+  html:not([data-high-visibility="true"]) .text-\[\#5c6d82\]:not(:hover),
   html:not([data-high-visibility="true"]) .text-\[\#5e6a7a\]:not(:hover),
-  html:not([data-high-visibility="true"]) .text-\[\#5e6b7c\]:not(:hover) {
-    color: #93a3b7;
+  html:not([data-high-visibility="true"]) .text-\[\#5e6b7c\]:not(:hover),
+  html:not([data-high-visibility="true"]) .text-\[\#607082\]:not(:hover),
+  html:not([data-high-visibility="true"]) .text-\[\#64748b\]:not(:hover),
+  html:not([data-high-visibility="true"]) .text-\[\#667282\]:not(:hover),
+  html:not([data-high-visibility="true"]) .text-\[\#69798b\]:not(:hover),
+  html:not([data-high-visibility="true"]) .text-\[\#6c7b8c\]:not(:hover),
+  html:not([data-high-visibility="true"]) .text-\[\#6c7c8e\]:not(:hover),
+  html:not([data-high-visibility="true"]) .text-\[\#6d7d91\]:not(:hover),
+  html:not([data-high-visibility="true"]) .text-\[\#6f8094\]:not(:hover),
+  html:not([data-high-visibility="true"]) .text-\[\#728294\]:not(:hover),
+  html:not([data-high-visibility="true"]) .text-\[\#738396\]:not(:hover) {
+    color: #97a8bd;
   }
 
-  html:not([data-high-visibility="true"]) .text-\[\#939fae\]:not(:hover),
-  html:not([data-high-visibility="true"]) .text-\[\#9aa6b4\]:not(:hover),
+  html:not([data-high-visibility="true"]) .text-\[\#788696\]:not(:hover),
+  html:not([data-high-visibility="true"]) .text-\[\#7a8796\]:not(:hover),
+  html:not([data-high-visibility="true"]) .text-\[\#7b8999\]:not(:hover),
   html:not([data-high-visibility="true"]) .text-\[\#7b8a9b\]:not(:hover),
-  html:not([data-high-visibility="true"]) .text-\[\#7c8a9b\]:not(:hover) {
-    color: #b7c4d3;
+  html:not([data-high-visibility="true"]) .text-\[\#7c8999\]:not(:hover),
+  html:not([data-high-visibility="true"]) .text-\[\#7c8a9b\]:not(:hover),
+  html:not([data-high-visibility="true"]) .text-\[\#7c8da0\]:not(:hover),
+  html:not([data-high-visibility="true"]) .text-\[\#7c8ea3\]:not(:hover),
+  html:not([data-high-visibility="true"]) .text-\[\#7d8a9a\]:not(:hover),
+  html:not([data-high-visibility="true"]) .text-\[\#7f90a3\]:not(:hover),
+  html:not([data-high-visibility="true"]) .text-\[\#7f91a6\]:not(:hover),
+  html:not([data-high-visibility="true"]) .text-\[\#8091a4\]:not(:hover),
+  html:not([data-high-visibility="true"]) .text-\[\#8292a4\]:not(:hover),
+  html:not([data-high-visibility="true"]) .text-\[\#8391a3\]:not(:hover),
+  html:not([data-high-visibility="true"]) .text-\[\#8394a6\]:not(:hover),
+  html:not([data-high-visibility="true"]) .text-\[\#8592a3\]:not(:hover),
+  html:not([data-high-visibility="true"]) .text-\[\#8a98a8\]:not(:hover),
+  html:not([data-high-visibility="true"]) .text-\[\#8b98a8\]:not(:hover),
+  html:not([data-high-visibility="true"]) .text-\[\#8c9aab\]:not(:hover),
+  html:not([data-high-visibility="true"]) .text-\[\#8c9bae\]:not(:hover),
+  html:not([data-high-visibility="true"]) .text-\[\#8d9cb0\]:not(:hover),
+  html:not([data-high-visibility="true"]) .text-\[\#8ea0b5\]:not(:hover),
+  html:not([data-high-visibility="true"]) .text-\[\#939fae\]:not(:hover),
+  html:not([data-high-visibility="true"]) .text-\[\#9aa6b4\]:not(:hover) {
+    color: #b9c6d6;
   }
 
   html:not([data-high-visibility="true"]) .text-\[\#a9b4c2\]:not(:hover),
   html:not([data-high-visibility="true"]) .text-\[\#cbd5e1\]:not(:hover) {
-    color: #dae3ee;
+    color: #dde6f0;
   }
 
   html:not([data-high-visibility="true"]) .text-\[\#e6eaef\]:not(:hover),
   html:not([data-high-visibility="true"]) .text-\[\#e2e7ed\]:not(:hover) {
-    color: #f2f6fa;
+    color: #f3f7fb;
   }
 
   html:not([data-high-visibility="true"]) .text-\[\#d99b43\]:not(:hover) {
@@ -95,16 +137,22 @@ body {
   }
 
   html:not([data-high-visibility="true"]) .border-\[\#1f2733\]:not(:hover) {
-    border-color: #283548;
+    border-color: #29364a;
   }
 
   html:not([data-high-visibility="true"]) .border-\[\#1a222d\]:not(:hover) {
-    border-color: #232f40;
+    border-color: #243041;
   }
 }
 
-/* Text size accessibility tiers (adjust reading copy without distorting layout) */
-html[data-text-size="compact"] { --reading-scale: 0.92; }
+input::placeholder,
+textarea::placeholder {
+  color: #8c9bae;
+  opacity: 0.9;
+}
+
+/* Text size accessibility tiers (adjust reading & narrative prose cleanly without distorting HUD chrome) */
+html[data-text-size="compact"] { --reading-scale: 0.93; }
 html[data-text-size="standard"] { --reading-scale: 1; }
 html[data-text-size="large"] { --reading-scale: 1.12; }
 html[data-text-size="xlarge"] { --reading-scale: 1.24; }
@@ -116,7 +164,19 @@ html[data-text-size="xlarge"] { --reading-scale: 1.24; }
 
 .reading-copy-sm {
   font-size: calc(0.875rem * var(--reading-scale));
-  line-height: 1.6;
+  line-height: 1.62;
+}
+
+html[data-text-size="large"] :where(main, [role="dialog"]) :where(p.text-sm, li.text-sm, blockquote.text-sm),
+html[data-text-size="xlarge"] :where(main, [role="dialog"]) :where(p.text-sm, li.text-sm, blockquote.text-sm) {
+  font-size: calc(0.875rem * var(--reading-scale));
+  line-height: 1.65;
+}
+
+html[data-text-size="large"] :where(main, [role="dialog"]) :where(p.text-xs, li.text-xs):not(.font-mono),
+html[data-text-size="xlarge"] :where(main, [role="dialog"]) :where(p.text-xs, li.text-xs):not(.font-mono) {
+  font-size: calc(0.75rem * var(--reading-scale));
+  line-height: 1.58;
 }
 
 /* Open / dyslexia-friendly reading font mode */
@@ -183,23 +243,38 @@ html[data-high-visibility="true"] .border-\[\#3d2522\] {
   border-color: #ff9485 !important;
 }
 
-html[data-high-visibility="true"] .text-\[\#667282\]:not(:hover),
-html[data-high-visibility="true"] .text-\[\#586575\]:not(:hover),
-html[data-high-visibility="true"] .text-\[\#556272\]:not(:hover),
+html[data-high-visibility="true"] .text-\[\#455365\]:not(:hover),
+html[data-high-visibility="true"] .text-\[\#465263\]:not(:hover),
+html[data-high-visibility="true"] .text-\[\#465466\]:not(:hover),
+html[data-high-visibility="true"] .text-\[\#4a596c\]:not(:hover),
 html[data-high-visibility="true"] .text-\[\#4b5868\]:not(:hover),
 html[data-high-visibility="true"] .text-\[\#4b5a6d\]:not(:hover),
 html[data-high-visibility="true"] .text-\[\#4e5968\]:not(:hover),
-html[data-high-visibility="true"] .text-\[\#8c9bae\]:not(:hover) {
-  color: #c2d0e0 !important;
+html[data-high-visibility="true"] .text-\[\#556272\]:not(:hover),
+html[data-high-visibility="true"] .text-\[\#586575\]:not(:hover),
+html[data-high-visibility="true"] .text-\[\#5c6d82\]:not(:hover),
+html[data-high-visibility="true"] .text-\[\#64748b\]:not(:hover),
+html[data-high-visibility="true"] .text-\[\#667282\]:not(:hover),
+html[data-high-visibility="true"] .text-\[\#788696\]:not(:hover),
+html[data-high-visibility="true"] .text-\[\#8c9bae\]:not(:hover),
+html[data-high-visibility="true"] .text-\[\#8ea0b5\]:not(:hover) {
+  color: #cbd8e8 !important;
 }
 
 html[data-high-visibility="true"] .text-\[\#939fae\]:not(:hover),
 html[data-high-visibility="true"] .text-\[\#7b8a9b\]:not(:hover),
+html[data-high-visibility="true"] .text-\[\#7c8a9b\]:not(:hover),
 html[data-high-visibility="true"] .text-\[\#9aa6b4\]:not(:hover),
 html[data-high-visibility="true"] .text-\[\#a9b4c2\]:not(:hover),
 html[data-high-visibility="true"] .text-\[\#b4c0cf\]:not(:hover),
 html[data-high-visibility="true"] .text-\[\#9fb0c2\]:not(:hover) {
-  color: #e4ecf5 !important;
+  color: #e9f0f8 !important;
+}
+
+html[data-high-visibility="true"] input::placeholder,
+html[data-high-visibility="true"] textarea::placeholder {
+  color: #c2d0e0 !important;
+  opacity: 1 !important;
 }
 
 html[data-high-visibility="true"] .text-\[\#d99b43\]:not(:hover),
@@ -216,7 +291,7 @@ html[data-high-visibility="true"] .text-\[\#70c7c4\]:not(:hover) {
 html[data-high-visibility="true"] [class*="opacity-60"],
 html[data-high-visibility="true"] [class*="opacity-65"],
 html[data-high-visibility="true"] [class*="opacity-55"] {
-  opacity: 0.9;
+  opacity: 0.92;
 }
 
 html[data-high-visibility="true"] :focus-visible {
@@ -256,39 +331,49 @@ html[data-reduced-motion="true"] *::after {
   }
 }
 
-/* Subtle film grain & CRT scanlines */
+/* Lightweight stipple film grain & CRT scanlines (no expensive feTurbulence filter) */
 .grain-overlay {
   position: fixed;
   inset: 0;
   pointer-events: none;
+  contain: strict;
   z-index: 40;
-  opacity: 0.035;
-  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  opacity: 0.032;
+  background-image:
+    radial-gradient(rgba(255, 255, 255, 0.45) 0.55px, transparent 0.55px),
+    radial-gradient(rgba(255, 255, 255, 0.3) 0.5px, transparent 0.5px);
+  background-size: 7px 7px, 11px 11px;
+  background-position: 0 0, 3px 5px;
 }
 
 .scanline-overlay {
   position: fixed;
   inset: 0;
   pointer-events: none;
+  contain: strict;
   z-index: 39;
-  opacity: 0.06;
+  opacity: 0.055;
   background: repeating-linear-gradient(
     to bottom,
     transparent 0px,
     transparent 2px,
-    rgba(0, 0, 0, 0.45) 3px
+    rgba(0, 0, 0, 0.42) 3px
   );
 }
 
 html[data-high-visibility="true"] .grain-overlay,
 html[data-high-visibility="true"] .scanline-overlay,
 html[data-film-grain="false"] .grain-overlay,
-html[data-crt-scanlines="false"] .scanline-overlay {
+html[data-crt-scanlines="false"] .scanline-overlay,
+html[data-graphics-preset="performance"] .grain-overlay,
+html[data-graphics-preset="performance"] .scanline-overlay,
+[data-arcade-active="true"] .grain-overlay,
+[data-arcade-active="true"] .scanline-overlay {
   display: none;
 }
 
 html[data-graphics-preset="cinematic"] .grain-overlay {
-  opacity: 0.048;
+  opacity: 0.045;
 }
 
 /* Cinematic Camera & Transition Engine animations */
@@ -715,6 +800,19 @@ summary:focus-visible,
   background: #3d4d64;
 }
 
+/* Height-aware desktop viewport lock: short viewports (<660px tall) scroll naturally instead of clipping */
+@media (min-width: 1024px) and (min-height: 660px) {
+  .viewport-lock-lg {
+    height: calc(100dvh - 56px);
+    overflow: hidden;
+  }
+
+  .cockpit-stage-pane {
+    aspect-ratio: auto !important;
+    flex: 1 1 0% !important;
+  }
+}
+
 /* Mobile gesture-bar safe-area padding */
 .safe-bottom-nav {
   padding-bottom: env(safe-area-inset-bottom, 0px);
@@ -729,6 +827,10 @@ summary:focus-visible,
   bottom: calc(4.75rem + env(safe-area-inset-bottom, 0px));
 }
 
+.safe-bottom-toast-raised {
+  bottom: calc(9.25rem + env(safe-area-inset-bottom, 0px));
+}
+
 .modal-safe-pad {
   padding-top: max(0.625rem, env(safe-area-inset-top, 0px));
   padding-right: max(0.625rem, env(safe-area-inset-right, 0px));
@@ -741,6 +843,10 @@ summary:focus-visible,
     padding: max(1rem, env(safe-area-inset-top, 0px)) max(1rem, env(safe-area-inset-right, 0px))
       max(1rem, env(safe-area-inset-bottom, 0px)) max(1rem, env(safe-area-inset-left, 0px));
   }
+
+  .safe-bottom-toast-raised {
+    bottom: 5rem;
+  }
 }
 
 @media (min-width: 1024px) {
@@ -750,6 +856,10 @@ summary:focus-visible,
 
   .safe-bottom-toast {
     bottom: 1.5rem;
+  }
+
+  .safe-bottom-toast-raised {
+    bottom: 4.5rem;
   }
 }
 

@@ -1134,5 +1134,5 @@ export function pickPsychologicalEvent(
   return safePool[Math.floor(Math.random() * safePool.length)];
 }
 
-export const RELEASE_VERSION = 'v1.33.0';
-export const RELEASE_CODENAME = 'Psychological Immersion · The Observer Effect';
+export const RELEASE_VERSION = 'v1.34.0';
+export const RELEASE_CODENAME = 'Second Cycle · Final Transmission';

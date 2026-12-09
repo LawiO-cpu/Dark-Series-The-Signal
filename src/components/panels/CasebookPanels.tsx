@@ -39,6 +39,12 @@ import {
 } from '../../data/immersiveSystems';
 import type { GameState, InvestigatorTag, PuzzleDifficulty, YearKey } from '../../types/game';
 import { computeRoute, computeSeriesCompletion } from '../../state/gameReducer';
+import {
+  MASTER_ARCHIVE_CODA,
+  computeCompletionMetrics,
+  getCycleTierInfo,
+  toRomanCycle,
+} from '../../data/secondCycleData';
 import { CHARACTER_PROFILES, EMOTION_META } from '../../data/characterIntelligence';
 import {
   describeRelationship,
@@ -58,6 +64,7 @@ import {
   Flashlight,
   FileImage,
   Cpu,
+  Sparkles,
   Coins,
   BadgeCheck,
   RotateCcw,
@@ -2038,6 +2045,8 @@ export function AchievementsPanel({ state }: { state: GameState }) {
 export function EndingsPanel({ state }: { state: GameState }) {
   const discoveredCount = state.unlockedEndings.length;
   const currentRoute = computeRoute(state);
+  const metrics = computeCompletionMetrics(state);
+  const tier = getCycleTierInfo(state);
   const routeKeys = ['OBSERVER', 'TRUTHSEEKER', 'PROTECTOR', 'PARADOXIST', 'ARCHITECT'] as const;
   const maxRouteScore = Math.max(2, ...routeKeys.map((k) => state.routeScores[k] ?? 0));
   const decidedEpisodes = EPISODES.filter((ep) => !!state.episodeDecisions[ep.id]);
@@ -2047,15 +2056,58 @@ export function EndingsPanel({ state }: { state: GameState }) {
     <div className="space-y-8">
       <header className="flex flex-wrap items-end justify-between gap-4 border-b border-[#1f2733] pb-5">
         <div>
-          <p className="font-mono text-xs tracking-[0.18em] text-[#d99b43]">ENDING ARCHIVE &amp; BRANCH MAP</p>
+          <p className="font-mono text-xs tracking-[0.18em] text-[#d99b43]">
+            ENDING ARCHIVE &amp; BRANCH MAP · CYCLE {tier.roman}
+          </p>
           <h2 className="mt-1 font-display text-3xl font-semibold text-[#f0f4f8] sm:text-4xl">
             Every way the signal can end.
           </h2>
+          <p className="mt-1 font-mono text-[11px] text-[#939fae]">
+            {tier.designation} · {metrics.overallMasteryPct}% archive mastery · {metrics.branchesVisited}/{metrics.totalBranches} timeline forks
+          </p>
         </div>
         <strong className="font-mono text-2xl tabular-nums text-[#eab867]">
           {discoveredCount} / {ENDINGS.length}
         </strong>
       </header>
+
+      {/* Completion Mastery Telemetry */}
+      <section className="grid grid-cols-2 gap-3 border border-[#1f2733] bg-[#0b1017] p-4 font-mono text-[11px] sm:grid-cols-4">
+        <div>
+          <span className="block text-[10px] text-[#7c8a9b]">EPISODES</span>
+          <strong className="text-sm text-[#f0f4f8]">{metrics.episodesPct}%</strong>
+        </div>
+        <div>
+          <span className="block text-[10px] text-[#7c8a9b]">BRANCHES LIVED</span>
+          <strong className="text-sm text-[#eab867]">{metrics.branchesVisited} / {metrics.totalBranches}</strong>
+        </div>
+        <div>
+          <span className="block text-[10px] text-[#7c8a9b]">OBSERVER CLUES</span>
+          <strong className="text-sm text-[#70c7c4]">{metrics.observerCluesCount} / {metrics.totalObserverClues}</strong>
+        </div>
+        <div>
+          <span className="block text-[10px] text-[#7c8a9b]">SIDE MISSIONS</span>
+          <strong className="text-sm text-[#77c294]">{metrics.missionsCount} / {metrics.totalMissions}</strong>
+        </div>
+      </section>
+
+      {tier.allEndingsUnlocked && (
+        <aside className="border border-[#eab867]/60 bg-[#15110a] p-5 space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2 font-mono text-[10px]">
+            <span className="inline-flex items-center gap-1.5 tracking-[0.18em] text-[#eab867]">
+              <Sparkles className="h-3.5 w-3.5" />
+              {MASTER_ARCHIVE_CODA.code}
+            </span>
+            <span className="text-[#70c7c4]">{MASTER_ARCHIVE_CODA.signalState}</span>
+          </div>
+          <h3 className="font-display text-2xl font-semibold text-[#f8f3e8]">
+            {MASTER_ARCHIVE_CODA.title}
+          </h3>
+          <p className="text-xs leading-relaxed text-[#dfd2b8] sm:text-sm">
+            {MASTER_ARCHIVE_CODA.body}
+          </p>
+        </aside>
+      )}
 
       {/* Route Alignment & Decision Path Map */}
       <section className="grid gap-6 border border-[#232d3b] bg-[#0b1017] p-5 lg:grid-cols-[1fr_1.3fr]">
@@ -2128,6 +2180,37 @@ export function EndingsPanel({ state }: { state: GameState }) {
           )}
         </div>
       </section>
+
+      {(state.cycleHistory?.length ?? 0) > 0 && (
+        <section className="space-y-2.5">
+          <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-[#1f2733] pb-2">
+            <h3 className="font-mono text-xs tracking-[0.18em] text-[#eab867]">
+              RECORDED TIMELINE CYCLES
+            </h3>
+            <span className="font-mono text-[10px] text-[#7c8a9b]">
+              {state.cycleHistory!.length} ARCHIVED RUN{state.cycleHistory!.length > 1 ? 'S' : ''}
+            </span>
+          </div>
+          <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+            {state.cycleHistory!.map((entry) => (
+              <div
+                key={`${entry.cycleNumber}_${entry.endingId}`}
+                className="flex items-center justify-between gap-3 border border-[#1a222d] bg-[#0a0e14] px-3.5 py-2.5 font-mono text-[11px]"
+              >
+                <div className="min-w-0">
+                  <strong className="block truncate text-[#f0f4f8]">
+                    CYCLE {toRomanCycle(entry.cycleNumber)} · {entry.endingTitle}
+                  </strong>
+                  <span className="text-[10px] text-[#8ea0b5]">
+                    {entry.playerName} · {entry.route} · {entry.casePct}% Case
+                  </span>
+                </div>
+                <span className="shrink-0 text-[10px] text-[#70c7c4]">{entry.completedAt}</span>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
 
       <div className="grid gap-4 md:grid-cols-2">
         {ENDINGS.map((end) => {
