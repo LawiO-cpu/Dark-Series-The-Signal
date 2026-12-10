@@ -617,7 +617,7 @@ export function OwnerTelemetryModal({ onClose }: { onClose: () => void }) {
                     onClick={() => void loadAllTelemetry()}
                     disabled={loadingData}
                     aria-label="Refresh telemetry"
-                    className="inline-flex min-h-[36px] items-center gap-1.5 whitespace-nowrap shrink-0 border border-[#222e3e] bg-[#0c121b] px-2.5 py-1.5 font-mono text-xs text-[#dce3ec] transition-colors hover:border-[#d99b43] hover:text-[#f0f4f8] disabled:opacity-50 sm:px-3"
+                    className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center gap-1.5 whitespace-nowrap shrink-0 border border-[#222e3e] bg-[#0c121b] px-2.5 py-1.5 font-mono text-xs text-[#dce3ec] transition-colors touch-manipulation hover:border-[#d99b43] hover:text-[#f0f4f8] disabled:opacity-50 sm:min-h-[36px] sm:min-w-0 sm:px-3"
                   >
                     <RefreshCw className={`h-3.5 w-3.5 text-[#5ba4a4] ${loadingData ? 'animate-spin' : ''}`} />
                     <span className="hidden sm:inline">Refresh</span>
@@ -635,7 +635,7 @@ export function OwnerTelemetryModal({ onClose }: { onClose: () => void }) {
                     type="button"
                     onClick={() => void handleSignOut()}
                     aria-label="Sign out"
-                    className="inline-flex min-h-[36px] items-center gap-1.5 whitespace-nowrap shrink-0 border border-[#3a2525] bg-[#160d0d] px-2.5 py-1.5 font-mono text-xs text-[#fca5a5] transition-colors hover:border-[#ef4444] sm:px-3"
+                    className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center gap-1.5 whitespace-nowrap shrink-0 border border-[#3a2525] bg-[#160d0d] px-2.5 py-1.5 font-mono text-xs text-[#fca5a5] transition-colors touch-manipulation hover:border-[#ef4444] sm:min-h-[36px] sm:min-w-0 sm:px-3"
                   >
                     <LogOut className="h-3.5 w-3.5" />
                     <span className="hidden sm:inline">Sign Out</span>
@@ -646,7 +646,7 @@ export function OwnerTelemetryModal({ onClose }: { onClose: () => void }) {
                 type="button"
                 onClick={onClose}
                 aria-label="Close operator telemetry console"
-                className="flex min-h-[36px] min-w-[36px] items-center justify-center text-[#9aa7b8] transition-colors hover:text-[#f0f4f8]"
+                className="flex min-h-[44px] min-w-[44px] items-center justify-center text-[#9aa7b8] transition-colors touch-manipulation hover:text-[#f0f4f8] sm:min-h-[36px] sm:min-w-[36px]"
               >
                 <X className="h-5 w-5" />
               </button>
@@ -685,7 +685,7 @@ export function OwnerTelemetryModal({ onClose }: { onClose: () => void }) {
                 type="button"
                 onClick={() => void handleSignIn()}
                 disabled={authBusy}
-                className="w-full bg-[#d99b43] px-4 py-2.5 text-xs font-semibold tracking-[0.14em] text-[#07090d] transition-colors hover:bg-[#eab867] disabled:opacity-50"
+                className="min-h-[44px] w-full bg-[#d99b43] px-4 py-2.5 text-xs font-semibold tracking-[0.14em] text-[#07090d] transition-colors touch-manipulation hover:bg-[#eab867] disabled:opacity-50"
               >
                 {authBusy ? 'Opening Google Sign-In...' : 'Sign In with Google'}
               </button>
@@ -700,7 +700,7 @@ export function OwnerTelemetryModal({ onClose }: { onClose: () => void }) {
               <button
                 type="button"
                 onClick={() => void handleSignOut()}
-                className="border border-[#3a2626] bg-[#1f1012] px-4 py-2 font-mono text-xs text-[#fca5a5] hover:border-red-400"
+                className="min-h-[44px] border border-[#3a2626] bg-[#1f1012] px-4 py-2 font-mono text-xs text-[#fca5a5] touch-manipulation hover:border-red-400"
               >
                 Sign Out
               </button>
@@ -792,7 +792,7 @@ export function OwnerTelemetryModal({ onClose }: { onClose: () => void }) {
                       key={t.id}
                       type="button"
                       onClick={() => setActiveTab(t.id)}
-                      className={`whitespace-nowrap shrink-0 border px-3 py-1.5 font-mono text-xs transition-colors sm:px-3.5 ${
+                      className={`inline-flex min-h-[44px] items-center whitespace-nowrap shrink-0 border px-3 font-mono text-xs transition-colors touch-manipulation sm:min-h-[36px] sm:px-3.5 ${
                         activeTab === t.id
                           ? 'border-[#d99b43] bg-[#d99b43]/16 font-medium text-[#f7dfad]'
                           : 'border-[#1f2937] bg-[#0b1017] text-[#9aa7b8] hover:border-[#334155] hover:text-[#f0f4f8]'
@@ -812,14 +812,14 @@ export function OwnerTelemetryModal({ onClose }: { onClose: () => void }) {
                         value={searchQuery}
                         onChange={(e) => setSearchQuery(e.target.value)}
                         placeholder="Filter visitor, episode..."
-                        className="w-full border border-[#1f2937] bg-[#0b1017] py-1.5 pr-2.5 pl-8 font-mono text-xs text-[#f0f4f8] placeholder-[#8f9cab] focus:border-[#d99b43] focus:outline-none sm:w-52"
+                        className="min-h-[44px] w-full border border-[#1f2937] bg-[#0b1017] py-1.5 pr-2.5 pl-8 font-mono text-base text-[#f0f4f8] placeholder-[#8f9cab] focus:border-[#d99b43] focus:outline-none sm:min-h-[36px] sm:w-52 sm:text-xs"
                       />
                     </div>
                     <select
                       value={eventFilter}
                       onChange={(e) => setEventFilter(e.target.value)}
                       aria-label="Filter telemetry event type"
-                      className="w-full border border-[#1f2937] bg-[#0b1017] px-2.5 py-1.5 font-mono text-xs text-[#dce3ec] focus:border-[#d99b43] focus:outline-none sm:w-auto"
+                      className="min-h-[44px] w-full border border-[#1f2937] bg-[#0b1017] px-2.5 py-1.5 font-mono text-base text-[#dce3ec] focus:border-[#d99b43] focus:outline-none sm:min-h-[36px] sm:w-auto sm:text-xs"
                     >
                       <option value="all">All Events</option>
                       <option value="session_start">Session Starts</option>
@@ -841,7 +841,7 @@ export function OwnerTelemetryModal({ onClose }: { onClose: () => void }) {
                       <button
                         type="button"
                         onClick={() => setChartWindow('hourly')}
-                        className={`whitespace-nowrap shrink-0 border px-2.5 py-1 font-mono text-[11px] transition-colors ${
+                        className={`inline-flex min-h-[40px] items-center whitespace-nowrap shrink-0 border px-3 font-mono text-[11px] transition-colors touch-manipulation sm:min-h-[30px] sm:px-2.5 ${
                           chartWindow === 'hourly'
                             ? 'border-[#d99b43] bg-[#d99b43]/15 text-[#f7dfad]'
                             : 'border-[#1f2937] bg-[#0b1017] text-[#9aa7b8] hover:text-[#f0f4f8]'
@@ -852,7 +852,7 @@ export function OwnerTelemetryModal({ onClose }: { onClose: () => void }) {
                       <button
                         type="button"
                         onClick={() => setChartWindow('daily')}
-                        className={`whitespace-nowrap shrink-0 border px-2.5 py-1 font-mono text-[11px] transition-colors ${
+                        className={`inline-flex min-h-[40px] items-center whitespace-nowrap shrink-0 border px-3 font-mono text-[11px] transition-colors touch-manipulation sm:min-h-[30px] sm:px-2.5 ${
                           chartWindow === 'daily'
                             ? 'border-[#d99b43] bg-[#d99b43]/15 text-[#f7dfad]'
                             : 'border-[#1f2937] bg-[#0b1017] text-[#9aa7b8] hover:text-[#f0f4f8]'
@@ -899,7 +899,7 @@ export function OwnerTelemetryModal({ onClose }: { onClose: () => void }) {
                               key={dim.id}
                               type="button"
                               onClick={() => setClientDimension(dim.id)}
-                              className={`whitespace-nowrap shrink-0 border px-2.5 py-1 font-mono text-[11px] transition-colors ${
+                              className={`inline-flex min-h-[40px] items-center whitespace-nowrap shrink-0 border px-3 font-mono text-[11px] transition-colors touch-manipulation sm:min-h-[30px] sm:px-2.5 ${
                                 clientDimension === dim.id
                                   ? 'border-[#5ba4a4] bg-[#5ba4a4]/15 text-[#70c7c4]'
                                   : 'border-[#1f2937] bg-[#0b1017] text-[#9aa7b8] hover:text-[#f0f4f8]'
@@ -976,7 +976,7 @@ export function OwnerTelemetryModal({ onClose }: { onClose: () => void }) {
                     </div>
 
                     <div className="mt-3 max-h-72 overflow-auto cockpit-scroll">
-                      <table className="w-full text-left font-mono text-xs">
+                      <table className="w-full min-w-[420px] text-left font-mono text-xs sm:min-w-0">
                         <thead className="sticky top-0 bg-[#0b1017]">
                           <tr className="border-b border-[#1c2635] text-[11px] text-[#939fae]">
                             <th className="py-2 pr-3 font-normal">Visitor</th>
@@ -1061,7 +1061,7 @@ export function OwnerTelemetryModal({ onClose }: { onClose: () => void }) {
                   </div>
 
                   <div className="mt-3 max-h-[380px] overflow-auto cockpit-scroll">
-                    <table className="w-full text-left font-mono text-xs">
+                    <table className="w-full min-w-[440px] text-left font-mono text-xs sm:min-w-0">
                       <thead className="sticky top-0 bg-[#0b1017]">
                         <tr className="border-b border-[#1c2635] text-[11px] text-[#939fae]">
                           <th className="py-2 pr-3 font-normal">Timestamp</th>
@@ -1088,7 +1088,17 @@ export function OwnerTelemetryModal({ onClose }: { onClose: () => void }) {
                               className="h-10 border-b border-[#131b26] text-[#dce3ec] transition-colors hover:bg-[#101722]"
                             >
                               <td className="py-2 pr-3 whitespace-nowrap tabular-nums text-[#9aa7b8]">
-                                {new Date(r.createdAtMs).toLocaleString()}
+                                <span className="sm:hidden">
+                                  {new Date(r.createdAtMs).toLocaleString([], {
+                                    month: 'short',
+                                    day: 'numeric',
+                                    hour: '2-digit',
+                                    minute: '2-digit',
+                                  })}
+                                </span>
+                                <span className="hidden sm:inline">
+                                  {new Date(r.createdAtMs).toLocaleString()}
+                                </span>
                               </td>
                               <td className="py-2 pr-3 text-[#eab867]">{r.eventType}</td>
                               <td className="py-2 pr-3">
@@ -1129,7 +1139,7 @@ export function OwnerTelemetryModal({ onClose }: { onClose: () => void }) {
                       maxLength={500}
                       rows={4}
                       placeholder="Log release dates, promotional links, or observed player drop-off points..."
-                      className="mt-3 w-full border border-[#1f2937] bg-[#070a0f] p-3 text-xs leading-relaxed text-[#f0f4f8] focus:border-[#d99b43] focus:outline-none"
+                      className="mt-3 w-full border border-[#1f2937] bg-[#070a0f] p-3 text-base leading-relaxed text-[#f0f4f8] focus:border-[#d99b43] focus:outline-none sm:text-xs"
                     />
                     <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
                       <span className="font-mono text-[11px] tabular-nums text-[#939fae]">
@@ -1139,7 +1149,7 @@ export function OwnerTelemetryModal({ onClose }: { onClose: () => void }) {
                         type="button"
                         disabled={savingNote}
                         onClick={() => void handleSaveConfig()}
-                        className="bg-[#d99b43] px-4 py-2 text-xs font-semibold tracking-[0.12em] text-[#07090d] transition-colors hover:bg-[#eab867] disabled:opacity-50"
+                        className="min-h-[44px] w-full bg-[#d99b43] px-4 py-2 text-xs font-semibold tracking-[0.12em] text-[#07090d] transition-colors touch-manipulation hover:bg-[#eab867] disabled:opacity-50 sm:min-h-[36px] sm:w-auto"
                       >
                         {savingNote ? 'Saving...' : 'Save Note'}
                       </button>
@@ -1173,12 +1183,12 @@ export function OwnerTelemetryModal({ onClose }: { onClose: () => void }) {
                       </div>
                     </div>
 
-                    <div className="flex flex-wrap gap-2.5 pt-1">
+                    <div className="flex flex-col gap-2 pt-1 sm:flex-row sm:flex-wrap sm:gap-2.5">
                       <button
                         type="button"
                         aria-pressed={autoPulseExpress}
                         onClick={() => setAutoPulseExpress((v) => !v)}
-                        className={`inline-flex items-center gap-2 border px-3.5 py-2 font-mono text-xs transition-colors ${
+                        className={`inline-flex min-h-[44px] w-full items-center justify-center gap-2 border px-3.5 py-2 font-mono text-xs transition-colors touch-manipulation sm:min-h-[36px] sm:w-auto ${
                           autoPulseExpress
                             ? 'border-[#5ba4a4] bg-[#5ba4a4]/15 text-[#70c7c4]'
                             : 'border-[#253244] bg-[#0e1520] text-[#e2e8f0] hover:border-[#5ba4a4]'
@@ -1191,7 +1201,7 @@ export function OwnerTelemetryModal({ onClose }: { onClose: () => void }) {
                         type="button"
                         onClick={handleExportReport}
                         disabled={!expressStats && cloudRows.length === 0}
-                        className="inline-flex items-center gap-2 border border-[#253244] bg-[#0e1520] px-3.5 py-2 font-mono text-xs text-[#e2e8f0] hover:border-[#d99b43] disabled:opacity-50"
+                        className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 border border-[#253244] bg-[#0e1520] px-3.5 py-2 font-mono text-xs text-[#e2e8f0] touch-manipulation hover:border-[#d99b43] disabled:opacity-50 sm:min-h-[36px] sm:w-auto"
                       >
                         <Download className="h-3.5 w-3.5 text-[#d99b43]" />
                         Download JSON Snapshot
@@ -1199,7 +1209,7 @@ export function OwnerTelemetryModal({ onClose }: { onClose: () => void }) {
                       <button
                         type="button"
                         onClick={() => void handleResetExpressBuffer()}
-                        className="inline-flex items-center gap-2 border border-[#3a2424] bg-[#160c0c] px-3.5 py-2 font-mono text-xs text-[#fca5a5] hover:border-[#ef4444]"
+                        className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 border border-[#3a2424] bg-[#160c0c] px-3.5 py-2 font-mono text-xs text-[#fca5a5] touch-manipulation hover:border-[#ef4444] sm:min-h-[36px] sm:w-auto"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
                         Reset Live Buffer

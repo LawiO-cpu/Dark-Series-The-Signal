@@ -1,6 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { EPISODES } from './data/episodes';
 import {
+  ACHIEVEMENTS,
   CABINET_09_SYMBOLS,
   CABINET_09_SYMBOL_THRESHOLD,
   ENDINGS,
@@ -13,6 +14,10 @@ import {
   THEORIES,
   TIMELINE_EVENTS,
 } from './data/world';
+import {
+  computeAchievementSummary,
+  evaluateSatisfiedAchievements,
+} from './data/achievements';
 import {
   ITEM_INSPECTIONS,
   MAP_ANOMALY_SCANS,
@@ -140,6 +145,7 @@ import {
   type RadioStationDef,
 } from './data/immersiveSystems';
 import { OfflineIndicator, PWAUpdateToast } from './components/pwa/PWAControls';
+import { AchievementUnlockToast } from './components/overlays/AchievementToast';
 
 import { MiniSignalBars, OscilloscopeCanvas } from './components/visuals/SignalVisualizers';
 import {
@@ -312,6 +318,7 @@ export default function App() {
   const [assistRequest, setAssistRequest] = useState<PuzzleAssistRequest | null>(null);
   const [scrollToPuzzleSignal, setScrollToPuzzleSignal] = useState(0);
   const [toast, setToast] = useState<{ type: string; title: string; body: string } | null>(null);
+  const [achievementQueue, setAchievementQueue] = useState<string[]>([]);
   const [caption, setCaption] = useState<string | null>(null);
   const [unlockBanner, setUnlockBanner] = useState<{ title: string; text: string; action: () => void } | null>(null);
   const [mapFocus, setMapFocus] = useState<MapFocusTarget | null>(null);
@@ -332,6 +339,9 @@ export default function App() {
   const navSeqRef = useRef(0);
   const pendingSnapshotReasonRef = useRef<RecoverySnapshot['reason'] | null>(null);
   const memoryShiftTimerRef = useRef<number | null>(null);
+  const prevAchievementsRef = useRef<Set<string>>(new Set(state.unlockedAchievements));
+  const suppressBadgeFanfareRef = useRef<boolean>(false);
+  const lastSoundedBadgeIdRef = useRef<string | null>(null);
   const stateRef = useRef(state);
   stateRef.current = state;
 
@@ -355,6 +365,62 @@ export default function App() {
     const t = window.setTimeout(() => setToast(null), 3200);
     return () => window.clearTimeout(t);
   }, [toast]);
+
+  // Evaluate retroactive & multi-step achievements continuously
+  useEffect(() => {
+    const evaluated = evaluateSatisfiedAchievements(state);
+    if (evaluated.length > state.unlockedAchievements.length) {
+      setState((prev) => {
+        const merged = evaluateSatisfiedAchievements(prev);
+        if (merged.length <= prev.unlockedAchievements.length) return prev;
+        return { ...prev, unlockedAchievements: merged };
+      });
+    }
+  }, [state]);
+
+  // Enqueue celebratory badge toast for newly unlocked achievements
+  useEffect(() => {
+    const prevSet = prevAchievementsRef.current;
+    const nextIds = state.unlockedAchievements;
+    const suppressed = suppressBadgeFanfareRef.current || screen === 'landing' || !state.started;
+
+    const newlyUnlocked = nextIds.filter((id) => !prevSet.has(id));
+    prevAchievementsRef.current = new Set(nextIds);
+    suppressBadgeFanfareRef.current = false;
+
+    if (!suppressed && newlyUnlocked.length > 0) {
+      setAchievementQueue((q) => {
+        const merged = [...q];
+        for (const id of newlyUnlocked) {
+          if (!merged.includes(id)) merged.push(id);
+        }
+        return merged;
+      });
+    }
+  }, [state.unlockedAchievements, state.started, screen]);
+
+  const activeAchievementDef = useMemo(
+    () => (achievementQueue.length > 0 ? ACHIEVEMENTS.find((a) => a.id === achievementQueue[0]) ?? null : null),
+    [achievementQueue]
+  );
+
+  useEffect(() => {
+    if (!activeAchievementDef) {
+      lastSoundedBadgeIdRef.current = null;
+      return;
+    }
+    if (lastSoundedBadgeIdRef.current !== activeAchievementDef.id) {
+      lastSoundedBadgeIdRef.current = activeAchievementDef.id;
+      soundEngine.playAchievementUnlock(
+        activeAchievementDef.tier,
+        `Commendation unlocked: ${activeAchievementDef.title}`
+      );
+    }
+    const t = window.setTimeout(() => {
+      setAchievementQueue((q) => q.slice(1));
+    }, 4400);
+    return () => window.clearTimeout(t);
+  }, [activeAchievementDef]);
 
   useEffect(() => {
     soundEngine.setCaptionListener((txt) => {
@@ -399,6 +465,7 @@ export default function App() {
         }
         if (backup.state && backup.state.started) {
           const restored = normalizeGameState(backup.state, true);
+          suppressBadgeFanfareRef.current = true;
           setState(restored);
           persistState(restored);
           const restoredEp = EPISODES[restored.currentEpisodeIndex] ?? EPISODES[0];
@@ -974,9 +1041,6 @@ export default function App() {
 
     const willUnlockArcade = !!hs.unlocksArcade && !state.arcadeUnlocked;
     const willBeFirstEvidence = !!hs.evidenceId && state.discoveredEvidence.length === 0;
-    const willEarnFirstClue =
-      (!!hs.evidenceId || state.discoveredEvidence.length >= 1) &&
-      !state.unlockedAchievements.includes('ach_first_clue');
 
     setState((prev) => {
       const epId = episode.id;
@@ -1068,9 +1132,6 @@ export default function App() {
           selectPanel('caseFilePanel');
         },
       });
-    }
-    if (willEarnFirstClue) {
-      showToast('ACHIEVEMENT', 'First Trace', 'Milestone recorded in this timeline.');
     }
   };
 
@@ -1290,8 +1351,6 @@ export default function App() {
   );
 
   const handleDialogueOption = (opt: DialogueOption) => {
-    const willEarnPresent =
-      !!opt.isPresentEvidence && !state.unlockedAchievements.includes('ach_evidence_present');
     setState((prev) => {
       const epId = episode.id;
       const idx = prev.dialogueIndexByEpisode[epId] ?? 0;
@@ -1330,17 +1389,10 @@ export default function App() {
         lastSavedAt: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
       };
     });
-    if (willEarnPresent) {
-      showToast('ACHIEVEMENT', 'Caught in the Wire', 'Confronted a witness with recovered evidence.');
-    }
   };
 
   const handlePresentEvidence = (personId: string, targetId: string) => {
     const preview = evaluateAndApplyEvidencePresentation(state, episode, personId, targetId);
-    const earnPresent =
-      preview.matched &&
-      !preview.alreadyPresented &&
-      !state.unlockedAchievements.includes('ach_evidence_present');
 
     if (!preview.alreadyPresented) {
       setState((prev) => {
@@ -1360,9 +1412,7 @@ export default function App() {
       });
     }
 
-    if (earnPresent) {
-      showToast('ACHIEVEMENT', 'Caught in the Wire', 'Confronted a witness with recovered evidence.');
-    } else if (preview.unlockedContradiction) {
+    if (preview.unlockedContradiction) {
       soundEngine.playDiscovery('Witness contradiction recorded');
       showToast(
         'UPDATE',
@@ -1552,14 +1602,6 @@ export default function App() {
       priorAttempts.every((a) => a.includes('✓'));
 
     const willUnlockTerminal = !isReplay && !!episode.unlocksTerminal && !state.terminalUnlocked;
-    const willEarn866 =
-      pid === 'puz_radio' && !skipped && !state.unlockedAchievements.includes('ach_866_lock');
-    const willEarnArchivist =
-      !skipped &&
-      activeDiff === 'archivist' &&
-      !state.unlockedAchievements.includes('ach_archivist_lock');
-    const willEarnClean =
-      willBeClean && !state.unlockedAchievements.includes('ach_clean_sweep');
 
     setState((prev) => {
       const cur = prev.puzzleState[pid] ?? {
@@ -1657,17 +1699,9 @@ export default function App() {
       });
     }
 
-    const earnedAchTitle = willEarnArchivist
-      ? 'Deep Vein Decoder'
-      : willEarn866
-      ? '86.6 Locked'
-      : willEarnClean
-      ? 'Steady Hand'
-      : null;
-
     showToast(
-      earnedAchTitle ? 'ACHIEVEMENT' : skipped ? 'ASSIST' : isReplay ? 'UPGRADED' : 'SOLVED',
-      earnedAchTitle ?? episode.puzzle.title,
+      skipped ? 'ASSIST' : isReplay ? 'UPGRADED' : 'SOLVED',
+      episode.puzzle.title,
       skipped
         ? isReplay
           ? 'Replay exited. Original lock record kept.'
@@ -1676,10 +1710,6 @@ export default function App() {
         ? `Archivist lock unsealed (+${bonusEvidence} bonus Evidence) · Intercept addendum decrypted.`
         : isReplay
         ? `Replay cleared on ${DIFFICULTY_META[activeDiff].label} protocol.`
-        : earnedAchTitle === '86.6 Locked'
-        ? 'Carrier locked. Step 4 decision is ready.'
-        : earnedAchTitle === 'Steady Hand'
-        ? 'Clean first-pass solve with no assists. Step 4 is ready.'
         : 'Obstacle cleared & Seam Intercept unsealed. Step 4 is ready.'
     );
   };
@@ -1687,15 +1717,6 @@ export default function App() {
   const handleMakeDecision = (choice: EpisodeChoice) => {
     if (state.episodeDecisions[episode.id]) return;
     soundEngine.playDiscovery('Decision recorded & autosaved');
-
-    const newAchTitle =
-      choice.endingId && !state.unlockedAchievements.includes('ach_ending')
-        ? 'Final Carrier'
-        : episode.id === 's1e5' && !state.unlockedAchievements.includes('ach_season1')
-        ? 'Through the Seam'
-        : episode.id === 's2e5' && !state.unlockedAchievements.includes('ach_season2')
-        ? 'Between Years'
-        : null;
 
     setState((prev) => {
       if (prev.episodeDecisions[episode.id]) return prev;
@@ -1767,10 +1788,6 @@ export default function App() {
       return nextBase;
     });
     pendingSnapshotReasonRef.current = 'DECISION_MADE';
-
-    if (newAchTitle) {
-      showToast('ACHIEVEMENT', newAchTitle, 'Milestone recorded in this timeline.');
-    }
   };
 
   const enterEpisode = useCallback((nextIdx: number, useCheckpoint = false) => {
@@ -2427,7 +2444,6 @@ export default function App() {
       soundEngine.playError('Terminal command error');
     }
     const willUnlockArcade = res.action === 'unlock_arcade';
-    const willEarnTerminal = !state.unlockedAchievements.includes('ach_terminal');
     setState((p) => {
       const osPrev = getSignalOsState(p);
       const nextCodes =
@@ -2457,9 +2473,6 @@ export default function App() {
         },
       };
     });
-    if (willEarnTerminal) {
-      showToast('ACHIEVEMENT', 'SignalOS Access', 'Milestone recorded in this timeline.');
-    }
   };
 
   /* ---------------- PSYCHOLOGICAL IMMERSION & ATMOSPHERE DIRECTOR (v1.33.0) ---------------- */
@@ -2907,6 +2920,7 @@ export default function App() {
     const slot = slots[slotNum - 1];
     if (!slot) return;
     const normalized = normalizeGameState(slot.state, true);
+    suppressBadgeFanfareRef.current = true;
     setState(normalized);
     persistState(normalized);
     setPauseOpen(false);
@@ -2929,6 +2943,7 @@ export default function App() {
       }
     );
     const normalized = normalizeGameState(snap.state, true);
+    suppressBadgeFanfareRef.current = true;
     setState(normalized);
     persistState(normalized);
     setPauseOpen(false);
@@ -2947,6 +2962,8 @@ export default function App() {
     void clearVaultStorage();
     setRecoverySnapshots([]);
     setSlots([null, null, null]);
+    suppressBadgeFanfareRef.current = true;
+    setAchievementQueue([]);
     setState(createInitialGameState());
     setPauseOpen(false);
     setScreen('landing');
@@ -3674,8 +3691,13 @@ export default function App() {
                     {(
                       [
                         { id: 'seasonPanel', label: 'Seasons', sub: 'All 15 episodes', icon: Layers },
-                        { id: 'achievementsPanel', label: `Achievements (${state.unlockedAchievements.length})`, sub: 'Unlocked milestones', icon: Trophy },
-                        { id: 'endingsPanel', label: `Endings (${state.unlockedEndings.length}/6)`, sub: 'Known outcomes', icon: InfinityIcon },
+                        {
+                          id: 'achievementsPanel',
+                          label: `Badges (${state.unlockedAchievements.length}/${ACHIEVEMENTS.length})`,
+                          sub: `${computeAchievementSummary(state).rank.title} · ${computeAchievementSummary(state).earnedPoints} pts`,
+                          icon: Trophy,
+                        },
+                        { id: 'endingsPanel', label: `Endings (${state.unlockedEndings.length}/${ENDINGS.length})`, sub: 'Known outcomes', icon: InfinityIcon },
                       ] as const
                     ).map((m) => {
                       const Icon = m.icon;
@@ -3881,15 +3903,11 @@ export default function App() {
                     onReplayPuzzle={(targetDiff) => handleReplayPuzzle(episode.index, targetDiff)}
                     onCancelPuzzleReplay={handleCancelPuzzleReplay}
                     onCassetteComplete={(tapeId) => {
-                      const willEarnCassette = !state.unlockedAchievements.includes('ach_cassette');
                       setState((p) => ({
                         ...p,
                         playedCassettes: p.playedCassettes.includes(tapeId) ? p.playedCassettes : [...p.playedCassettes, tapeId],
                         unlockedAchievements: addAchievement(p.unlockedAchievements, 'ach_cassette'),
                       }));
-                      if (willEarnCassette) {
-                        showToast('ACHIEVEMENT', 'Magnetic Ghost', 'Milestone recorded in this timeline.');
-                      }
                     }}
                     onMakeDecision={handleMakeDecision}
                     onContinueNextEpisode={handleContinueNextEpisode}
@@ -4168,7 +4186,7 @@ export default function App() {
                           ['puzzleNotebookPanel', 'Puzzle Notebook'],
                           ['sideMissionsPanel', 'Side Missions'],
                           ['seasonPanel', 'Seasons'],
-                          ['achievementsPanel', 'Achievements'],
+                          ['achievementsPanel', `Badges (${state.unlockedAchievements.length}/${ACHIEVEMENTS.length})`],
                           ['endingsPanel', 'Endings'],
                         ] as [PanelId, string][]
                       ).map(([id, label]) => (
@@ -4176,7 +4194,7 @@ export default function App() {
                           key={id}
                           type="button"
                           onClick={() => selectPanel(id)}
-                          className="border border-[#232f40] bg-[#0b1018] px-3 py-2 text-left text-[#dbe5f0] hover:border-[#d99b43]"
+                          className="min-h-[44px] border border-[#232f40] bg-[#0b1018] px-3 py-2 text-left text-[#dbe5f0] touch-manipulation hover:border-[#d99b43]"
                         >
                           {label}
                         </button>
@@ -4622,6 +4640,22 @@ export default function App() {
             <X className="h-3.5 w-3.5" />
           </button>
         </aside>
+      )}
+
+      {/* ACHIEVEMENT UNLOCK CELEBRATION */}
+      {activeAchievementDef && (
+        <AchievementUnlockToast
+          badge={activeAchievementDef}
+          queueRemaining={Math.max(0, achievementQueue.length - 1)}
+          onInspectHall={() => {
+            setAchievementQueue([]);
+            if (screen !== 'game') {
+              setScreen('game');
+            }
+            selectPanel('achievementsPanel');
+          }}
+          onDismiss={() => setAchievementQueue((q) => q.slice(1))}
+        />
       )}
 
       {/* FEEDBACK TOAST */}

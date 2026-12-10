@@ -242,7 +242,7 @@ export function LandingSettingsModal({
               <button
                 type="button"
                 onClick={onOpenOwnerTelemetry}
-                className="font-mono text-[10px] tracking-widest text-[#667282] underline decoration-[#2c3849] underline-offset-4 transition-colors hover:text-[#d99b43]"
+                className="inline-flex min-h-[36px] items-center px-1.5 font-mono text-[10px] tracking-widest text-[#667282] underline decoration-[#2c3849] underline-offset-4 transition-colors touch-manipulation hover:text-[#d99b43] sm:min-h-0 sm:px-0"
               >
                 OPERATOR
               </button>
@@ -735,7 +735,7 @@ export function PauseOverlay({
                     onClose();
                     onOpenGlobalMap();
                   }}
-                  className="border border-[#2c3849] bg-[#131922] py-2.5 text-xs font-medium text-[#9ff3ea] hover:border-[#5ce1d4]"
+                  className="min-h-[44px] border border-[#2c3849] bg-[#131922] py-2.5 text-xs font-medium text-[#9ff3ea] touch-manipulation hover:border-[#5ce1d4]"
                 >
                   Global Relays Map
                 </button>
@@ -743,7 +743,7 @@ export function PauseOverlay({
               <button
                 type="button"
                 onClick={onReturnTitle}
-                className={`${onOpenGlobalMap ? 'sm:col-span-2 ' : ''}border border-[#2c3849] bg-[#131922] py-2.5 text-xs font-medium text-[#e6eaef] hover:border-[#d99b43]`}
+                className={`${onOpenGlobalMap ? 'sm:col-span-2 ' : ''}min-h-[44px] border border-[#2c3849] bg-[#131922] py-2.5 text-xs font-medium text-[#e6eaef] touch-manipulation hover:border-[#d99b43]`}
               >
                 Return to Title
               </button>

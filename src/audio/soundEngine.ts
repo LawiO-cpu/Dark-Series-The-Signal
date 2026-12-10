@@ -1,5 +1,6 @@
 import type {
   AccessibilitySettings,
+  AchievementTier,
   AmbientPropKind,
   LocationArchetype,
   PsychologicalAudioCueKind,
@@ -845,6 +846,21 @@ class SignalSoundEngine {
     const notes = [293.66, 369.99, 440, 587.33];
     notes.forEach((n, idx) => {
       window.setTimeout(() => this.playTone(n, 0.32, 'triangle', 'signal', 0.13), idx * 95);
+    });
+  }
+
+  public playAchievementUnlock(tier: AchievementTier = 'field', label = 'Commendation seal unlocked') {
+    this.emitCaption(label);
+    const chordByTier: Record<AchievementTier, number[]> = {
+      field: [440, 554.37, 659.25],
+      classified: [493.88, 622.25, 739.99, 987.77],
+      archivist: [523.25, 659.25, 783.99, 1046.5],
+      anomaly: [433, 649.5, 866, 1299],
+    };
+    const notes = chordByTier[tier] ?? chordByTier.field;
+    notes.forEach((n, idx) => {
+      const wave: OscillatorType = idx === notes.length - 1 ? 'sine' : 'triangle';
+      window.setTimeout(() => this.playTone(n, 0.38, wave, 'sfx', 0.115), idx * 78);
     });
   }
 

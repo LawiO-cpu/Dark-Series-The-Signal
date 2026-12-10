@@ -210,7 +210,7 @@ export function GlobalRelayMapModal({
               onClick={() => void loadMap()}
               disabled={loading}
               aria-label="Refresh global relay map"
-              className="inline-flex min-h-[36px] items-center gap-1.5 border border-[#283548] bg-[#0d141e] px-2.5 py-1.5 font-mono text-[11px] text-[#cbd5e1] transition-colors hover:border-[#5ce1d4] hover:text-[#f0f4f8] disabled:opacity-50 sm:px-3"
+              className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center gap-1.5 border border-[#283548] bg-[#0d141e] px-2.5 py-1.5 font-mono text-[11px] text-[#cbd5e1] transition-colors touch-manipulation hover:border-[#5ce1d4] hover:text-[#f0f4f8] disabled:opacity-50 sm:min-h-[36px] sm:min-w-0 sm:px-3"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin text-[#5ce1d4]' : 'text-[#5ce1d4]'}`} />
               <span className="hidden sm:inline">Refresh</span>
@@ -219,7 +219,7 @@ export function GlobalRelayMapModal({
               type="button"
               onClick={onClose}
               aria-label="Close global relay map"
-              className="inline-flex min-h-[36px] min-w-[36px] items-center justify-center border border-[#283548] bg-[#0d141e] p-1.5 text-[#9aa7b8] transition-colors hover:border-[#d99b43] hover:text-[#f0f4f8]"
+              className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center border border-[#283548] bg-[#0d141e] p-1.5 text-[#9aa7b8] transition-colors touch-manipulation hover:border-[#d99b43] hover:text-[#f0f4f8] sm:min-h-[36px] sm:min-w-[36px]"
             >
               <X className="h-4 w-4" />
             </button>
@@ -251,7 +251,7 @@ export function GlobalRelayMapModal({
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-2 border border-[#1f2937] bg-[#0b1017] px-3 py-2 sm:px-4">
+            <div className="flex flex-col items-stretch justify-between gap-2.5 border border-[#1f2937] bg-[#0b1017] px-3 py-2.5 sm:flex-row sm:items-center sm:px-4 sm:py-2">
               <div className="flex min-w-0 items-center gap-2 text-xs">
                 <ShieldCheck className="h-4 w-4 shrink-0 text-[#5ce1d4]" />
                 <div className="min-w-0">
@@ -271,7 +271,7 @@ export function GlobalRelayMapModal({
                 type="button"
                 onClick={onToggleBroadcast}
                 aria-pressed={broadcastLocation}
-                className={`inline-flex shrink-0 items-center gap-1.5 border px-2.5 py-1.5 font-mono text-[10px] transition-colors whitespace-nowrap ${
+                className={`inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1.5 border px-3 py-1.5 font-mono text-[10px] transition-colors whitespace-nowrap touch-manipulation sm:min-h-[34px] sm:px-2.5 ${
                   broadcastLocation
                     ? 'border-[#5ce1d4]/60 bg-[#0b1f22] text-[#9ff3ea] hover:bg-[#5ce1d4] hover:text-[#07090d]'
                     : 'border-[#334155] bg-[#0f151f] text-[#9aa7b8] hover:border-[#d99b43] hover:text-[#f0f4f8]'
@@ -288,8 +288,8 @@ export function GlobalRelayMapModal({
             {/* Map Canvas Panel */}
             <div className="flex flex-col border border-[#1f2b3a] bg-[#060a0f]">
               {/* Map Toolbar */}
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#17212e] bg-[#0a1018] px-3 py-2">
-                <div className="flex items-center gap-1 overflow-x-auto cockpit-scroll">
+              <div className="flex flex-col gap-2 border-b border-[#17212e] bg-[#0a1018] px-3 py-2 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
+                <div className="flex flex-nowrap items-center gap-1 overflow-x-auto cockpit-scroll pb-0.5 sm:pb-0">
                   {(Object.keys(REGION_VIEWBOX) as MapRegionPreset[]).map((key) => (
                     <button
                       key={key}
@@ -298,7 +298,7 @@ export function GlobalRelayMapModal({
                         setRegionPreset(key);
                         setZoomScale(1);
                       }}
-                      className={`whitespace-nowrap px-2.5 py-1 font-mono text-[10px] transition-colors ${
+                      className={`inline-flex min-h-[40px] shrink-0 items-center whitespace-nowrap px-3 font-mono text-[10px] transition-colors touch-manipulation sm:min-h-[30px] sm:px-2.5 ${
                         regionPreset === key
                           ? 'border border-[#5ce1d4]/60 bg-[#0c2024] text-[#a7f5ec]'
                           : 'border border-transparent text-[#939fae] hover:text-[#f0f4f8]'
@@ -309,12 +309,12 @@ export function GlobalRelayMapModal({
                   ))}
                 </div>
 
-                <div className="flex items-center gap-1.5">
+                <div className="flex w-full items-center justify-between gap-2 sm:w-auto sm:justify-end sm:gap-1.5">
                   <div className="flex border border-[#243142] bg-[#070b10]">
                     <button
                       type="button"
                       onClick={() => setFilterMode('all')}
-                      className={`px-2 py-1 font-mono text-[10px] whitespace-nowrap ${
+                      className={`inline-flex min-h-[40px] items-center px-3 font-mono text-[10px] whitespace-nowrap touch-manipulation sm:min-h-[30px] sm:px-2.5 ${
                         filterMode === 'all' ? 'bg-[#1a150c] text-[#eab867]' : 'text-[#939fae] hover:text-[#f0f4f8]'
                       }`}
                     >
@@ -323,7 +323,7 @@ export function GlobalRelayMapModal({
                     <button
                       type="button"
                       onClick={() => setFilterMode('live')}
-                      className={`border-l border-[#243142] px-2 py-1 font-mono text-[10px] whitespace-nowrap ${
+                      className={`inline-flex min-h-[40px] items-center border-l border-[#243142] px-3 font-mono text-[10px] whitespace-nowrap touch-manipulation sm:min-h-[30px] sm:px-2.5 ${
                         filterMode === 'live' ? 'bg-[#0b2124] text-[#5ce1d4]' : 'text-[#939fae] hover:text-[#f0f4f8]'
                       }`}
                     >
@@ -337,7 +337,7 @@ export function GlobalRelayMapModal({
                       aria-label="Zoom out"
                       onClick={() => setZoomScale((z) => Math.max(1, Number((z - 0.35).toFixed(2))))}
                       disabled={zoomScale <= 1}
-                      className="p-1 text-[#cbd5e1] hover:text-[#5ce1d4] disabled:opacity-35"
+                      className="inline-flex min-h-[40px] min-w-[40px] items-center justify-center text-[#cbd5e1] touch-manipulation hover:text-[#5ce1d4] disabled:opacity-35 sm:min-h-[30px] sm:min-w-[30px]"
                     >
                       <ZoomOut className="h-3.5 w-3.5" />
                     </button>
@@ -346,7 +346,7 @@ export function GlobalRelayMapModal({
                       aria-label="Zoom in"
                       onClick={() => setZoomScale((z) => Math.min(2.2, Number((z + 0.35).toFixed(2))))}
                       disabled={zoomScale >= 2.2}
-                      className="border-l border-[#243142] p-1 text-[#cbd5e1] hover:text-[#5ce1d4] disabled:opacity-35"
+                      className="inline-flex min-h-[40px] min-w-[40px] items-center justify-center border-l border-[#243142] text-[#cbd5e1] touch-manipulation hover:text-[#5ce1d4] disabled:opacity-35 sm:min-h-[30px] sm:min-w-[30px]"
                     >
                       <ZoomIn className="h-3.5 w-3.5" />
                     </button>
@@ -354,8 +354,9 @@ export function GlobalRelayMapModal({
                 </div>
               </div>
 
-              {/* SVG Projection Viewport */}
-              <div className="relative aspect-[16/9] min-h-[220px] w-full flex-1 overflow-hidden bg-[#05080d] sm:min-h-[300px]">
+              {/* SVG Projection Viewport (HUD sits below map on <sm so map pins are never obscured) */}
+              <div className="relative flex flex-1 flex-col bg-[#05080d]">
+                <div className="relative aspect-[16/10] min-h-[210px] w-full flex-1 overflow-hidden sm:aspect-[16/9] sm:min-h-[300px] lg:min-h-[360px]">
                 <svg
                   viewBox={viewBoxStr}
                   className="h-full w-full select-none"
@@ -500,9 +501,24 @@ export function GlobalRelayMapModal({
                   </g>
                 </svg>
 
-                {/* Bottom Overlay HUD Readout */}
-                {inspectedEntry ? (
-                  <div className="pointer-events-none absolute inset-x-2.5 bottom-2.5 flex flex-wrap items-center justify-between gap-2 border border-[#233245] bg-[#070b11]/92 px-3 py-1.5 font-mono text-[11px] backdrop-blur-xs">
+                {!inspectedEntry && (
+                  <div className="pointer-events-none absolute inset-0 flex items-center justify-center p-4 text-center">
+                    <div className="border border-[#233245] bg-[#070b11]/92 px-4 py-3 font-mono text-xs text-[#9aa7b8]">
+                      {loading
+                        ? 'Scanning global 86.6 FM carrier frequencies...'
+                        : error
+                        ? error
+                        : filterMode === 'live'
+                        ? 'No live operators broadcasting in the last 90s. Switch to 24h + Live.'
+                        : 'No relay beacons recorded yet in this window.'}
+                    </div>
+                  </div>
+                )}
+                </div>
+
+                {/* Inspected Node Readout (stacks cleanly below map on mobile, overlays as HUD on sm+) */}
+                {inspectedEntry && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#17212e] bg-[#070b11]/95 px-3 py-2 font-mono text-[11px] sm:pointer-events-none sm:absolute sm:inset-x-2.5 sm:bottom-2.5 sm:border sm:border-[#233245] sm:bg-[#070b11]/92 sm:py-1.5 sm:backdrop-blur-xs">
                     <div className="min-w-0">
                       <span className="font-semibold text-[#f3f6fa]">
                         {inspectedEntry.node.city}, {inspectedEntry.node.countryName}
@@ -519,18 +535,6 @@ export function GlobalRelayMapModal({
                       </span>
                       <span className="text-[#cbd5e1]">{getEpisodeTitle(inspectedEntry.node.topEpisode)}</span>
                       <span className="text-[#8f9cab]">{formatRelativeAge(inspectedEntry.node.lastSeenAt)}</span>
-                    </div>
-                  </div>
-                ) : (
-                  <div className="pointer-events-none absolute inset-0 flex items-center justify-center p-4 text-center">
-                    <div className="border border-[#233245] bg-[#070b11]/92 px-4 py-3 font-mono text-xs text-[#9aa7b8]">
-                      {loading
-                        ? 'Scanning global 86.6 FM carrier frequencies...'
-                        : error
-                        ? error
-                        : filterMode === 'live'
-                        ? 'No live operators broadcasting in the last 90s. Switch to 24h + Live.'
-                        : 'No relay beacons recorded yet in this window.'}
                     </div>
                   </div>
                 )}
@@ -561,7 +565,7 @@ export function GlobalRelayMapModal({
             </div>
 
             {/* Right Column: Regional Relay Directory */}
-            <aside className="flex min-h-[220px] max-h-[420px] flex-col border border-[#1f2b3a] bg-[#0a0f16] lg:max-h-none">
+            <aside className="flex min-h-[200px] max-h-[340px] flex-col border border-[#1f2b3a] bg-[#0a0f16] lg:h-[clamp(340px,56dvh,540px)] lg:max-h-none">
               <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[#182230] px-3.5 py-2.5">
                 <div className="flex items-center gap-2 font-mono text-[11px] font-semibold tracking-wider text-[#eab867]">
                   <Radio className="h-3.5 w-3.5" />
@@ -588,7 +592,7 @@ export function GlobalRelayMapModal({
                         key={node.id}
                         type="button"
                         onClick={() => setSelectedId(node.id)}
-                        className={`flex w-full items-center justify-between gap-2.5 px-3.5 py-2.5 text-left transition-colors ${
+                        className={`flex min-h-[54px] w-full items-center justify-between gap-2.5 px-3.5 py-2.5 text-left transition-colors touch-manipulation ${
                           selected ? 'bg-[#121c29]' : 'hover:bg-[#0e1520]'
                         }`}
                       >

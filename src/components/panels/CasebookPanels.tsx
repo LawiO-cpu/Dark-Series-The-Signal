@@ -7,7 +7,6 @@ import type {
   AnomalyInvestigationStatus,
 } from '../../types/game';
 import {
-  ACHIEVEMENTS,
   ENDINGS,
   EVIDENCE_NODES,
   INVENTORY_ITEMS,
@@ -2003,43 +2002,7 @@ export function SeasonsPanel({
 }
 
 /* ========================= ACHIEVEMENTS PANEL ========================= */
-export function AchievementsPanel({ state }: { state: GameState }) {
-  return (
-    <div className="space-y-6">
-      <header className="flex flex-wrap items-end justify-between gap-4 border-b border-[#1f2733] pb-5">
-        <div>
-          <p className="font-mono text-xs tracking-[0.18em] text-[#d99b43]">ACHIEVEMENTS</p>
-          <h2 className="mt-1 font-display text-3xl font-semibold text-[#f0f4f8] sm:text-4xl">
-            What this timeline remembers.
-          </h2>
-        </div>
-        <strong className="font-mono text-2xl tabular-nums text-[#eab867]">
-          {state.unlockedAchievements.length} / {ACHIEVEMENTS.length}
-        </strong>
-      </header>
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-        {ACHIEVEMENTS.map((a) => {
-          const unlocked = state.unlockedAchievements.includes(a.id);
-          return (
-            <article
-              key={a.id}
-              className={`border p-4 space-y-1.5 ${
-                unlocked ? 'border-[#d99b43]/60 bg-[#14110c]' : 'border-[#1a222d] bg-[#0a0d13] opacity-60'
-              }`}
-            >
-              <div className="flex items-center justify-between font-mono text-[10px]">
-                <span className="text-[#939fae]">{a.category}</span>
-                {unlocked ? <Check className="h-3.5 w-3.5 text-[#eab867]" /> : <Lock className="h-3 w-3 text-[#667282]" />}
-              </div>
-              <strong className="block text-sm text-[#f0f4f8]">{a.title}</strong>
-              <p className="text-xs text-[#939fae]">{a.description}</p>
-            </article>
-          );
-        })}
-      </div>
-    </div>
-  );
-}
+export { AchievementsPanel } from './AchievementsPanel';
 
 /* ========================= ENDINGS & BRANCHING MAP PANEL ========================= */
 export function EndingsPanel({ state }: { state: GameState }) {

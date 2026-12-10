@@ -15,6 +15,7 @@ import {
   getCycleTierInfo,
   toRomanCycle,
 } from '../../data/secondCycleData';
+import { computeAchievementSummary } from '../../data/achievements';
 import type {
   CycleArchiveEntry,
   GameState,
@@ -67,6 +68,7 @@ export function LandingScreen({
   const route = computeRoute(state);
   const casePct = computeCaseResolution(state);
   const cycleTier = getCycleTierInfo(state);
+  const achSummary = computeAchievementSummary(state);
   const s2Unlocked = state.highestEpisodeIndex >= 5;
   const s3Unlocked = state.highestEpisodeIndex >= 10;
 
@@ -93,7 +95,7 @@ export function LandingScreen({
             <button
               type="button"
               onClick={onOpenGlobalMap}
-              className="inline-flex items-center gap-1.5 border border-[#253040] bg-[#0c1118] px-2.5 py-1 font-mono text-[10px] text-[#cbd5e1] transition-colors hover:border-[#5ce1d4] hover:text-[#f0f4f8] sm:px-3 sm:py-1.5 sm:text-[11px]"
+              className="inline-flex min-h-[40px] items-center gap-1.5 whitespace-nowrap border border-[#253040] bg-[#0c1118] px-2.5 py-1 font-mono text-[10px] text-[#cbd5e1] transition-colors touch-manipulation hover:border-[#5ce1d4] hover:text-[#f0f4f8] sm:min-h-[32px] sm:px-3 sm:py-1.5 sm:text-[11px]"
             >
               <Globe2 className="h-3.5 w-3.5 text-[#5ce1d4]" />
               <span>Global Relays</span>
@@ -102,7 +104,7 @@ export function LandingScreen({
           <button
             type="button"
             onClick={onOpenSettings}
-            className="inline-flex items-center gap-1.5 border border-[#253040] bg-[#0c1118] px-2.5 py-1 font-mono text-[10px] text-[#cbd5e1] transition-colors hover:border-[#d99b43] hover:text-[#f0f4f8] sm:px-3 sm:py-1.5 sm:text-[11px]"
+            className="inline-flex min-h-[40px] items-center gap-1.5 whitespace-nowrap border border-[#253040] bg-[#0c1118] px-2.5 py-1 font-mono text-[10px] text-[#cbd5e1] transition-colors touch-manipulation hover:border-[#d99b43] hover:text-[#f0f4f8] sm:min-h-[32px] sm:px-3 sm:py-1.5 sm:text-[11px]"
           >
             <SlidersHorizontal className="h-3.5 w-3.5 text-[#d99b43]" />
             Settings
@@ -151,7 +153,7 @@ export function LandingScreen({
           </p>
 
           {hasSave && (
-            <div className="flex flex-wrap items-center justify-between gap-2.5 border border-[#2b3647] bg-[#0c1118] px-3 py-2 sm:gap-3 sm:px-3.5 sm:py-2.5">
+            <div className="flex flex-col gap-2 border border-[#2b3647] bg-[#0c1118] px-3 py-2.5 sm:flex-row sm:items-center sm:justify-between sm:gap-3 sm:px-3.5">
               <div className="min-w-0 flex-1">
                 <span className="font-mono text-[10px] tracking-widest text-[#d99b43]">WELCOME BACK</span>
                 <strong className="block truncate text-sm text-[#f0f4f8]">{state.playerName || 'Investigator'}</strong>
@@ -159,7 +161,7 @@ export function LandingScreen({
                   S{ep.season} E{ep.episodeNum} · {ep.title}
                 </p>
               </div>
-              <div className="flex shrink-0 gap-3.5 font-mono text-right tabular-nums sm:gap-4">
+              <div className="grid grid-cols-3 gap-2 border-t border-[#1b2432] pt-2 font-mono text-left tabular-nums sm:flex sm:shrink-0 sm:gap-4 sm:border-t-0 sm:pt-0 sm:text-right">
                 <div>
                   <strong className="block text-xs text-[#eab867]">{route.id}</strong>
                   <small className="text-[10px] text-[#667282]">ROUTE</small>
@@ -167,6 +169,12 @@ export function LandingScreen({
                 <div>
                   <strong className="block text-xs text-[#f0f4f8]">{casePct}%</strong>
                   <small className="text-[10px] text-[#667282]">CASE</small>
+                </div>
+                <div>
+                  <strong className="block text-xs" style={{ color: achSummary.rank.accent }}>
+                    {achSummary.unlockedCount}/{achSummary.totalCount}
+                  </strong>
+                  <small className="text-[10px] text-[#667282]">BADGES</small>
                 </div>
               </div>
             </div>
@@ -178,7 +186,7 @@ export function LandingScreen({
                 <button
                   type="button"
                   onClick={onContinue}
-                  className="inline-flex items-center justify-center gap-2 whitespace-nowrap bg-[#d99b43] px-4 py-2.5 text-xs font-semibold tracking-[0.14em] text-[#07090d] transition-colors hover:bg-[#eab867] sm:px-6 sm:py-3 sm:tracking-[0.16em]"
+                  className="inline-flex min-h-[44px] items-center justify-center gap-2 whitespace-nowrap bg-[#d99b43] px-4 py-2.5 text-xs font-semibold tracking-[0.14em] text-[#07090d] transition-colors touch-manipulation hover:bg-[#eab867] sm:min-h-[42px] sm:px-6 sm:py-3 sm:tracking-[0.16em]"
                 >
                   CONTINUE INVESTIGATION
                   <ArrowRight className="h-4 w-4 shrink-0" />
@@ -186,7 +194,7 @@ export function LandingScreen({
                 <button
                   type="button"
                   onClick={onNewGame}
-                  className="whitespace-nowrap border border-[#2c3849] bg-[#0e141d] px-4 py-2.5 text-xs font-semibold tracking-[0.14em] text-[#e6eaef] transition-colors hover:border-[#d99b43] sm:px-5 sm:py-3 sm:tracking-[0.16em]"
+                  className="min-h-[44px] whitespace-nowrap border border-[#2c3849] bg-[#0e141d] px-4 py-2.5 text-xs font-semibold tracking-[0.14em] text-[#e6eaef] transition-colors touch-manipulation hover:border-[#d99b43] sm:min-h-[42px] sm:px-5 sm:py-3 sm:tracking-[0.16em]"
                 >
                   {cycleTier.isSecondCycle ? 'SECOND CYCLE (NG+)' : 'NEW GAME'}
                 </button>
@@ -195,7 +203,7 @@ export function LandingScreen({
               <button
                 type="button"
                 onClick={onNewGame}
-                className="inline-flex items-center justify-center gap-2 whitespace-nowrap bg-[#d99b43] px-5 py-2.5 text-xs font-semibold tracking-[0.14em] text-[#07090d] transition-colors hover:bg-[#eab867] sm:px-7 sm:py-3 sm:tracking-[0.16em]"
+                className="inline-flex min-h-[44px] items-center justify-center gap-2 whitespace-nowrap bg-[#d99b43] px-5 py-2.5 text-xs font-semibold tracking-[0.14em] text-[#07090d] transition-colors touch-manipulation hover:bg-[#eab867] sm:min-h-[42px] sm:px-7 sm:py-3 sm:tracking-[0.16em]"
               >
                 BEGIN INVESTIGATION
                 <ArrowRight className="h-4 w-4 shrink-0" />
@@ -204,11 +212,11 @@ export function LandingScreen({
           </div>
 
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[#939fae] sm:gap-x-4">
-            <button type="button" onClick={onOpenChapters} className="underline-offset-4 hover:text-[#eab867] hover:underline">
+            <button type="button" onClick={onOpenChapters} className="inline-flex min-h-[36px] items-center underline-offset-4 hover:text-[#eab867] hover:underline sm:min-h-0">
               Chapter Select
             </button>
             <span aria-hidden="true">·</span>
-            <button type="button" onClick={onOpenGallery} className="underline-offset-4 hover:text-[#eab867] hover:underline">
+            <button type="button" onClick={onOpenGallery} className="inline-flex min-h-[36px] items-center underline-offset-4 hover:text-[#eab867] hover:underline sm:min-h-0">
               Ending Gallery
             </button>
             <span className="hidden text-[#4e5968] sm:inline" aria-hidden="true">|</span>
@@ -764,6 +772,7 @@ export function EndingScreen({
   const casePct = computeCaseResolution(state);
   const tier = getCycleTierInfo(state);
   const metrics = computeCompletionMetrics(state);
+  const achSummary = computeAchievementSummary(state);
   const archivistSolves = Object.values(state.puzzleState).filter(
     (p) => p.solved && !p.skipped && (p.bestSolvedDifficulty ?? p.solvedDifficulty) === 'archivist'
   ).length;
@@ -895,6 +904,15 @@ export function EndingScreen({
           <div>
             <span className="block text-[#7c8a9b]">SIDE MISSIONS</span>
             <strong className="text-xs text-[#77c294]">{metrics.missionsCount} / {metrics.totalMissions} RESOLVED</strong>
+          </div>
+          <div className="col-span-2 flex flex-col items-start gap-1 border-t border-[#161f2b] pt-2.5 sm:col-span-4 sm:flex-row sm:items-center sm:justify-between sm:gap-2">
+            <span className="text-[#7c8a9b]">
+              CLEARANCE {achSummary.rank.roman} ·{' '}
+              <strong style={{ color: achSummary.rank.accent }}>{achSummary.rank.title.toUpperCase()}</strong>
+            </span>
+            <strong className="text-xs text-[#f7cf80] tabular-nums">
+              {achSummary.unlockedCount} / {achSummary.totalCount} BADGES · {achSummary.earnedPoints} / {achSummary.maxPoints} PTS
+            </strong>
           </div>
         </div>
 

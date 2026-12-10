@@ -544,11 +544,44 @@ export interface SideMissionDef {
   rewardStat: StatDelta;
 }
 
+export type AchievementTier = 'field' | 'classified' | 'archivist' | 'anomaly';
+
+export type AchievementEmblemKind =
+  | 'trace'
+  | 'carrier866'
+  | 'redthread'
+  | 'hypothesis'
+  | 'cassette'
+  | 'terminal'
+  | 'quarter'
+  | 'maze'
+  | 'seam'
+  | 'cycle'
+  | 'dossier'
+  | 'clean'
+  | 'cipher'
+  | 'witness'
+  | 'ghostcab'
+  | 'finalwave'
+  | 'radioband'
+  | 'constellation'
+  | 'allthreads'
+  | 'ironvault'
+  | 'cab09'
+  | 'sovereign';
+
 export interface AchievementDef {
   id: string;
+  code: string;
   title: string;
   description: string;
   category: 'STORY' | 'DEDUCTION' | 'PUZZLE' | 'ARCADE' | 'TIMELINE';
+  tier: AchievementTier;
+  points: number;
+  emblem: AchievementEmblemKind;
+  hint: string;
+  rewardNote: string;
+  secret?: boolean;
 }
 
 export interface EndingDef {

@@ -98,7 +98,7 @@ export function SignalActivityChart({
         <div className="mt-2.5">
           <svg
             viewBox={`0 0 ${width} ${height}`}
-            className="h-36 w-full overflow-visible sm:h-44 lg:h-48"
+            className="h-40 w-full overflow-visible touch-manipulation sm:h-48 lg:h-52"
             role="img"
             aria-label={title}
             onMouseLeave={() => setHoverIdx(null)}
@@ -283,7 +283,7 @@ export function EpisodeFunnelMatrix({
             Starts vs. solved mysteries across all 15 episodes
           </p>
         </div>
-        <div className="flex flex-nowrap items-center gap-1 overflow-x-auto border border-[#1f2b3a] bg-[#070b11] p-1">
+        <div className="flex w-full flex-nowrap items-center gap-1 overflow-x-auto cockpit-scroll border border-[#1f2b3a] bg-[#070b11] p-1 sm:w-auto">
           {(
             [
               { id: 'all', label: 'All' },
@@ -296,7 +296,7 @@ export function EpisodeFunnelMatrix({
               key={String(opt.id)}
               type="button"
               onClick={() => setSeasonFilter(opt.id)}
-              className={`whitespace-nowrap shrink-0 px-2.5 py-1 font-mono text-[11px] transition-colors ${
+              className={`inline-flex min-h-[40px] flex-1 items-center justify-center whitespace-nowrap shrink-0 px-3 font-mono text-[11px] transition-colors touch-manipulation sm:min-h-[30px] sm:flex-initial sm:px-2.5 ${
                 seasonFilter === opt.id
                   ? 'bg-[#d99b43] font-semibold text-[#07090d]'
                   : 'text-[#939fae] hover:text-[#f0f4f8]'
@@ -320,7 +320,7 @@ export function EpisodeFunnelMatrix({
             return (
               <div
                 key={r.id}
-                className="grid grid-cols-[minmax(118px,148px)_1fr_52px] items-center gap-2.5 text-xs sm:grid-cols-[minmax(160px,220px)_1fr_64px] sm:gap-3"
+                className="grid grid-cols-[minmax(108px,43%)_1fr_48px] items-center gap-2 text-xs sm:grid-cols-[minmax(160px,220px)_1fr_64px] sm:gap-3"
               >
                 <div className="flex min-w-0 items-center">
                   <span className="shrink-0 font-mono text-[11px] text-[#eab867]">{r.code}</span>
@@ -456,7 +456,7 @@ export function DonutDistributionChart({
             </div>
           </div>
 
-          <div className="w-full min-w-0 flex-1 space-y-2">
+          <div className="w-full min-w-0 flex-1 space-y-1">
             {segments.map((seg) => (
               <button
                 key={seg.key}
@@ -464,7 +464,7 @@ export function DonutDistributionChart({
                 onMouseEnter={() => setActiveKey(seg.key)}
                 onClick={() => setActiveKey((prev) => (prev === seg.key ? null : seg.key))}
                 onMouseLeave={() => setActiveKey(null)}
-                className={`flex w-full items-center justify-between gap-2 border-b border-[#161f2b] pb-1.5 text-left text-xs transition-colors ${
+                className={`flex min-h-[40px] w-full items-center justify-between gap-2 border-b border-[#161f2b] py-1.5 text-left text-xs transition-colors touch-manipulation sm:min-h-[32px] ${
                   activeKey === seg.key ? 'text-[#f0f4f8]' : 'text-[#dce3ec]'
                 }`}
               >

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { EPISODES } from '../src/data/episodes';
 import {
+  ACHIEVEMENTS,
   CONTRADICTIONS,
   ENDINGS,
   EVIDENCE_LINKS,
@@ -12,6 +13,11 @@ import {
   THEORIES,
   TIMELINE_EVENTS,
 } from '../src/data/world';
+import {
+  computeAchievementSummary,
+  evaluateSatisfiedAchievements,
+  getAchievementProgress,
+} from '../src/data/achievements';
 import {
   DIFFICULTY_META,
   PUZZLE_INTERCEPTS,
@@ -1236,6 +1242,55 @@ test('Second Cycle & Final Transmission save migration and export/import round-t
     assert.equal(parsed.state.secondCyclePerks?.retainSignalOs, true);
     assert.equal(parsed.state.secondCyclePerks?.retainAnomalies, false);
   }
+});
+
+test('Achievements catalog, clearance ranks, live progress, and retroactive badge evaluation', () => {
+  const ids = new Set(ACHIEVEMENTS.map((a) => a.id));
+  assert.equal(ids.size, ACHIEVEMENTS.length);
+  assert.ok(ACHIEVEMENTS.length >= 22);
+  for (const a of ACHIEVEMENTS) {
+    assert.ok(a.code.length >= 5);
+    assert.ok(a.points >= 15);
+    assert.ok(a.hint.length >= 10);
+    assert.ok(a.rewardNote.length >= 10);
+  }
+
+  const base = createInitialGameState('Hannah');
+  const startSummary = computeAchievementSummary(base);
+  assert.equal(startSummary.rank.level, 1);
+  assert.equal(startSummary.earnedPoints, 0);
+
+  const partial = {
+    ...base,
+    tunedFrequencies: ['st_862_weather', 'st_866_carrier', 'st_871_morse'],
+    arcade: { ...base.arcade, cabinet09Symbols: ['maze', 'runner'] as ('maze' | 'runner')[] },
+  };
+  const radioProg = getAchievementProgress('ach_radio_scanner', partial);
+  assert.equal(radioProg.current, 3);
+  assert.equal(radioProg.target, 5);
+  assert.equal(radioProg.pct, 60);
+
+  const partialSummary = computeAchievementSummary(partial);
+  assert.ok(partialSummary.spotlightLocked.some((item) => item.def.id === 'ach_cab09_driver'));
+
+  const mastered = {
+    ...base,
+    tunedFrequencies: ['st_862_weather', 'st_866_carrier', 'st_871_morse', 'st_875_emil', 'st_880_arcade'],
+    confirmedTheories: THEORIES.map((t) => t.id),
+    completedMissions: SIDE_MISSIONS.map((m) => m.id),
+    unlockedEndings: ENDINGS.map((e) => e.id),
+    arcade: { ...base.arcade, gamesPlayed: 5, mazeMaxStage: 3, cabinet09Unlocked: true },
+  };
+  const evaluated = evaluateSatisfiedAchievements(mastered);
+  assert.ok(evaluated.includes('ach_radio_scanner'));
+  assert.ok(evaluated.includes('ach_evidence_web'));
+  assert.ok(evaluated.includes('ach_all_missions'));
+  assert.ok(evaluated.includes('ach_cab09_driver'));
+  assert.ok(evaluated.includes('ach_all_endings'));
+
+  const highSummary = computeAchievementSummary({ ...mastered, unlockedAchievements: evaluated });
+  assert.ok(highSummary.rank.level >= 4);
+  assert.ok(highSummary.earnedPoints >= 350);
 });
 
 console.log(`\nAll ${passed} integrity & logic suites passed.`);
