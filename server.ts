@@ -1,0 +1,870 @@
+import express, { type NextFunction, type Request, type Response } from 'express';
+import fs from 'fs';
+import http from 'http';
+import path from 'path';
+import geoip from 'geoip-lite';
+import { getApp, getApps, initializeApp } from 'firebase-admin/app';
+import { getAuth, type Auth } from 'firebase-admin/auth';
+import {
+  getCountryName,
+  resolveTimezoneHub,
+  roundCoarseCoord,
+  type CoarseGeoHub,
+} from './src/data/geoHubs.ts';
+
+const PORT = Number(process.env.PORT) || 3000;
+const HOST = '0.0.0.0';
+const ROOT_DIR = import.meta.dirname;
+const DIST_DIR = path.resolve(ROOT_DIR, 'dist');
+const OWNER_EMAIL = (process.env.OWNER_EMAIL || 'schizoidlawi@gmail.com').trim().toLowerCase();
+
+const ALLOWED_EVENTS = new Set([
+  'session_start',
+  'screen_view',
+  'episode_start',
+  'puzzle_solved',
+  'ending_reached',
+  'arcade_played',
+  'heartbeat',
+]);
+const ALLOWED_DEVICES = new Set(['mobile', 'tablet', 'desktop']);
+const SAFE_ID_RE = /^[a-zA-Z0-9_-]{8,64}$/;
+const SAFE_SLUG_RE = /^[a-zA-Z0-9_-]{0,48}$/;
+
+interface FirebaseAppletConfig {
+  projectId?: string;
+}
+
+function initFirebaseAdminAuth(): Auth | null {
+  try {
+    const configPath = path.resolve(ROOT_DIR, 'firebase-applet-config.json');
+    if (!fs.existsSync(configPath)) return null;
+    const raw = fs.readFileSync(configPath, 'utf-8');
+    const parsed = JSON.parse(raw) as FirebaseAppletConfig;
+    if (!parsed.projectId || parsed.projectId === 'remixed-project-id') {
+      return null;
+    }
+    const adminApp = getApps().length
+      ? getApp()
+      : initializeApp({ projectId: parsed.projectId });
+    return getAuth(adminApp);
+  } catch {
+    return null;
+  }
+}
+
+const adminAuth = initFirebaseAdminAuth();
+
+interface ActiveSession {
+  sessionId: string;
+  visitorId: string;
+  currentScreen: string;
+  currentEpisode: string;
+  deviceType: string;
+  browser: string;
+  os: string;
+  referrerHost: string;
+  cycle: number;
+  startedAt: number;
+  lastSeenAt: number;
+  eventsCount: number;
+  geo: CoarseGeoHub | null;
+}
+
+interface RecentGeoBucket {
+  id: string;
+  countryCode: string;
+  countryName: string;
+  city: string;
+  lat: number;
+  lng: number;
+  recentSessionIds: Set<string>;
+  episodeCounts: Record<string, number>;
+  lastSeenAt: number;
+}
+
+interface LiveEventEntry {
+  id: string;
+  timestamp: string;
+  visitorId: string;
+  sessionId: string;
+  eventType: string;
+  episodeId: string;
+  detail: string;
+  deviceType: string;
+  browser: string;
+  os: string;
+  referrerHost: string;
+  cycle: number;
+}
+
+interface DailyStat {
+  date: string;
+  httpHits: number;
+  sessions: number;
+  puzzlesSolved: number;
+  endingsReached: number;
+}
+
+const SERVER_STARTED_AT = Date.now();
+const MAX_RECENT_EVENTS = 160;
+const MAX_ACTIVE_SESSIONS = 2000;
+const SESSION_TTL_MS = 90_000;
+const GEO_RECENT_TTL_MS = 24 * 60 * 60 * 1000;
+const MAX_GEO_BUCKETS = 450;
+const MAX_UNIQUE_TRACKED = 20_000;
+
+let totalHttpPageHits = 0;
+const uniqueVisitorIds = new Set<string>();
+const activeSessions = new Map<string, ActiveSession>();
+const recentGeoBuckets = new Map<string, RecentGeoBucket>();
+const recentEvents: LiveEventEntry[] = [];
+const eventCounts: Record<string, number> = {};
+const episodeStarts: Record<string, number> = {};
+const puzzlesSolved: Record<string, number> = {};
+const endingsReached: Record<string, number> = {};
+const screenViews: Record<string, number> = {};
+const arcadePlayed: Record<string, number> = {};
+const deviceCounts: Record<string, number> = {};
+const browserCounts: Record<string, number> = {};
+const osCounts: Record<string, number> = {};
+const referrerCounts: Record<string, number> = {};
+const countryCounts: Record<string, number> = {};
+const dailyStats = new Map<string, DailyStat>();
+
+// Sliding-window rate limiter per coarse bucket for public ingest routes
+const rateWindows = new Map<string, { count: number; resetAt: number }>();
+
+function checkRateLimit(bucketKey: string, limitPerMin = 120): boolean {
+  const now = Date.now();
+  if (rateWindows.size > 5000) {
+    for (const [k, v] of rateWindows.entries()) {
+      if (v.resetAt <= now) rateWindows.delete(k);
+    }
+  }
+  const existing = rateWindows.get(bucketKey);
+  if (!existing || existing.resetAt <= now) {
+    rateWindows.set(bucketKey, { count: 1, resetAt: now + 60_000 });
+    return true;
+  }
+  if (existing.count >= limitPerMin) return false;
+  existing.count += 1;
+  return true;
+}
+
+function getTodayKey(): string {
+  return new Date().toISOString().slice(0, 10);
+}
+
+function ensureDailyStat(dateKey: string): DailyStat {
+  let entry = dailyStats.get(dateKey);
+  if (!entry) {
+    if (dailyStats.size >= 90) {
+      const oldestKey = dailyStats.keys().next().value;
+      if (oldestKey) dailyStats.delete(oldestKey);
+    }
+    entry = { date: dateKey, httpHits: 0, sessions: 0, puzzlesSolved: 0, endingsReached: 0 };
+    dailyStats.set(dateKey, entry);
+  }
+  return entry;
+}
+
+function incrementCounter(map: Record<string, number>, key: string, maxKeys = 120): void {
+  if (!key) return;
+  if (!(key in map) && Object.keys(map).length >= maxKeys) return;
+  map[key] = (map[key] || 0) + 1;
+}
+
+function parseUserAgent(uaRaw: string | undefined): {
+  isBot: boolean;
+  browser: string;
+  os: string;
+  deviceType: 'mobile' | 'tablet' | 'desktop';
+} {
+  const ua = (uaRaw || '').slice(0, 320);
+  const lower = ua.toLowerCase();
+  const isBot = /bot|crawler|spider|headless|curl|wget|python-requests|googlehc|uptime/i.test(lower);
+
+  let browser = 'Other';
+  if (lower.includes('edg/')) browser = 'Edge';
+  else if (lower.includes('opr/') || lower.includes('opera')) browser = 'Opera';
+  else if (lower.includes('firefox/')) browser = 'Firefox';
+  else if (lower.includes('chrome/') && !lower.includes('edg/')) browser = 'Chrome';
+  else if (lower.includes('safari/') && !lower.includes('chrome/')) browser = 'Safari';
+
+  let os = 'Other';
+  if (lower.includes('iphone') || lower.includes('ipad') || lower.includes('ios')) os = 'iOS';
+  else if (lower.includes('android')) os = 'Android';
+  else if (lower.includes('windows')) os = 'Windows';
+  else if (lower.includes('mac os') || lower.includes('macintosh')) os = 'macOS';
+  else if (lower.includes('linux')) os = 'Linux';
+
+  let deviceType: 'mobile' | 'tablet' | 'desktop' = 'desktop';
+  if (lower.includes('ipad') || lower.includes('tablet')) deviceType = 'tablet';
+  else if (lower.includes('mobile') || lower.includes('iphone') || lower.includes('android')) deviceType = 'mobile';
+
+  return { isBot, browser, os, deviceType };
+}
+
+function sanitizeReferrerHost(rawRef: unknown, fallbackHeader?: string): string {
+  const candidate = typeof rawRef === 'string' && rawRef.trim() ? rawRef.trim() : fallbackHeader || '';
+  if (!candidate) return 'direct';
+  if (/^[a-zA-Z0-9.-]{1,100}$/.test(candidate)) {
+    return candidate.toLowerCase();
+  }
+  try {
+    const u = new URL(candidate);
+    return u.hostname.slice(0, 100).toLowerCase() || 'direct';
+  } catch {
+    return 'direct';
+  }
+}
+
+function sanitizeShortText(value: unknown, maxLen = 96): string {
+  if (typeof value !== 'string') return '';
+  return value
+    .replace(/[\u0000-\u001f\u007f<>]/g, '')
+    .trim()
+    .slice(0, maxLen);
+}
+
+function pruneExpiredSessions(now = Date.now()): void {
+  for (const [sid, session] of activeSessions.entries()) {
+    if (now - session.lastSeenAt > SESSION_TTL_MS) {
+      activeSessions.delete(sid);
+    }
+  }
+  for (const [bucketId, bucket] of recentGeoBuckets.entries()) {
+    if (now - bucket.lastSeenAt > GEO_RECENT_TTL_MS) {
+      recentGeoBuckets.delete(bucketId);
+    }
+  }
+}
+
+function isPrivateOrLoopbackIp(ip: string): boolean {
+  const normalized = ip.replace(/^::ffff:/, '').trim();
+  if (!normalized || normalized === '::1' || normalized === '127.0.0.1' || normalized === '0.0.0.0') {
+    return true;
+  }
+  if (
+    normalized.startsWith('10.') ||
+    normalized.startsWith('192.168.') ||
+    normalized.startsWith('fc') ||
+    normalized.startsWith('fd') ||
+    normalized.startsWith('fe80:')
+  ) {
+    return true;
+  }
+  const octets = normalized.split('.');
+  if (octets.length === 4 && octets[0] === '172') {
+    const second = Number(octets[1]);
+    if (second >= 16 && second <= 31) return true;
+  }
+  return false;
+}
+
+function extractClientIpTransient(req: Request): string {
+  const xff = req.headers['x-forwarded-for'];
+  if (typeof xff === 'string' && xff.trim()) {
+    const parts = xff.split(',').map((p) => p.trim()).filter(Boolean);
+    const firstPublic = parts.find((p) => !isPrivateOrLoopbackIp(p));
+    if (firstPublic) return firstPublic.replace(/^::ffff:/, '');
+  }
+  const reqIp = (req.ip || '').replace(/^::ffff:/, '').trim();
+  return reqIp;
+}
+
+function resolveCoarseGeoTransient(req: Request, bodyTimeZone: unknown): CoarseGeoHub | null {
+  // 1. Platform / CDN edge geo headers (zero latency, coarse)
+  const gaeCountry = typeof req.headers['x-appengine-country'] === 'string'
+    ? req.headers['x-appengine-country'].trim().toUpperCase()
+    : '';
+  const gaeLatLng = typeof req.headers['x-appengine-citylatlong'] === 'string'
+    ? req.headers['x-appengine-citylatlong'].trim()
+    : '';
+  const gaeCity = typeof req.headers['x-appengine-city'] === 'string'
+    ? sanitizeShortText(req.headers['x-appengine-city'], 48)
+    : '';
+
+  if (/^[A-Z]{2}$/.test(gaeCountry) && gaeCountry !== 'ZZ' && gaeLatLng.includes(',')) {
+    const [latStr, lngStr] = gaeLatLng.split(',');
+    const lat = Number(latStr);
+    const lng = Number(lngStr);
+    if (Number.isFinite(lat) && Number.isFinite(lng) && lat >= -85 && lat <= 85 && lng >= -180 && lng <= 180) {
+      return {
+        countryCode: gaeCountry,
+        countryName: getCountryName(gaeCountry),
+        city: gaeCity || getCountryName(gaeCountry),
+        lat: roundCoarseCoord(lat),
+        lng: roundCoarseCoord(lng),
+      };
+    }
+  }
+
+  // 2. Offline MaxMind GeoLite2 lookup on transient public IP (IP is discarded immediately)
+  const ip = extractClientIpTransient(req);
+  if (ip && !isPrivateOrLoopbackIp(ip)) {
+    try {
+      const hit = geoip.lookup(ip);
+      if (hit && hit.country && Array.isArray(hit.ll) && hit.ll.length === 2) {
+        const [rawLat, rawLng] = hit.ll;
+        if (Number.isFinite(rawLat) && Number.isFinite(rawLng)) {
+          const code = hit.country.toUpperCase();
+          const tzHub = hit.timezone ? resolveTimezoneHub(hit.timezone) : null;
+          const cleanCity = sanitizeShortText(hit.city, 48) || tzHub?.city || getCountryName(code);
+          return {
+            countryCode: code,
+            countryName: getCountryName(code),
+            city: cleanCity,
+            lat: roundCoarseCoord(rawLat),
+            lng: roundCoarseCoord(rawLng),
+          };
+        }
+      }
+    } catch {
+      // Fall through to timezone fallback
+    }
+  }
+
+  // 3. Coarse IANA timezone fallback (privacy-safe, zero GPS, works behind local/private proxies)
+  return resolveTimezoneHub(typeof bodyTimeZone === 'string' ? bodyTimeZone : null);
+}
+
+function makeGeoBucketId(geo: CoarseGeoHub): string {
+  const safeCity = geo.city.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 24) || 'hub';
+  return `${geo.countryCode}_${safeCity}_${geo.lat.toFixed(1)}_${geo.lng.toFixed(1)}`;
+}
+
+function maskVisitorId(id: string): string {
+  if (id.length <= 10) return id;
+  return `${id.slice(0, 6)}...${id.slice(-4)}`;
+}
+
+async function requireOwner(req: Request, res: Response, next: NextFunction): Promise<void> {
+  res.setHeader('Cache-Control', 'no-store, max-age=0');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+
+  if (!adminAuth) {
+    res.status(503).json({ error: 'Firebase authentication is not configured on this server.' });
+    return;
+  }
+
+  const authHeader = req.headers.authorization;
+  if (!authHeader || !authHeader.startsWith('Bearer ')) {
+    res.status(401).json({ error: 'Owner authentication required.' });
+    return;
+  }
+
+  const idToken = authHeader.slice(7).trim();
+  if (!idToken || idToken.length > 4096) {
+    res.status(401).json({ error: 'Invalid authentication token.' });
+    return;
+  }
+
+  try {
+    const decoded = await adminAuth.verifyIdToken(idToken);
+    const email = (decoded.email || '').trim().toLowerCase();
+    if (!decoded.email_verified || email !== OWNER_EMAIL) {
+      res.status(403).json({ error: 'Forbidden: personal owner access only.' });
+      return;
+    }
+    (req as Request & { ownerUser?: { uid: string; email: string } }).ownerUser = {
+      uid: decoded.uid,
+      email,
+    };
+    next();
+  } catch {
+    res.status(401).json({ error: 'Authentication token expired or invalid.' });
+  }
+}
+
+async function startServer(): Promise<void> {
+  const app = express();
+  app.disable('x-powered-by');
+  app.set('trust proxy', 1);
+  app.use(express.json({ limit: '16kb' }));
+
+  // First-party HTTP page hit counter (ad-blocker-proof)
+  app.use((req, _res, next) => {
+    if (
+      req.method === 'GET' &&
+      !req.path.startsWith('/api/') &&
+      !req.path.startsWith('/@') &&
+      !req.path.startsWith('/src/') &&
+      !req.path.startsWith('/node_modules/') &&
+      !req.path.includes('.')
+    ) {
+      const ua = parseUserAgent(req.headers['user-agent']);
+      if (!ua.isBot) {
+        totalHttpPageHits += 1;
+        const today = ensureDailyStat(getTodayKey());
+        today.httpHits += 1;
+      }
+    }
+    next();
+  });
+
+  // Public minimal health check
+  app.get('/api/health', (_req, res) => {
+    res.json({ ok: true, service: 'signal-1986-express', uptimeSec: Math.floor((Date.now() - SERVER_STARTED_AT) / 1000) });
+  });
+
+  // Public first-party telemetry endpoint
+  app.post('/api/telemetry/collect', (req, res) => {
+    const body = req.body;
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      res.status(400).json({ error: 'Invalid telemetry payload.' });
+      return;
+    }
+
+    const visitorId = typeof body.visitorId === 'string' ? body.visitorId.trim() : '';
+    const sessionId = typeof body.sessionId === 'string' ? body.sessionId.trim() : '';
+    const eventType = typeof body.eventType === 'string' ? body.eventType.trim() : '';
+
+    if (!SAFE_ID_RE.test(visitorId) || !SAFE_ID_RE.test(sessionId) || !ALLOWED_EVENTS.has(eventType)) {
+      res.status(400).json({ error: 'Malformed telemetry identifiers or event type.' });
+      return;
+    }
+
+    if (!checkRateLimit(`collect:${sessionId}`, 140)) {
+      res.status(429).json({ error: 'Rate limit exceeded.' });
+      return;
+    }
+
+    const ua = parseUserAgent(req.headers['user-agent']);
+    const deviceType =
+      typeof body.deviceType === 'string' && ALLOWED_DEVICES.has(body.deviceType)
+        ? body.deviceType
+        : ua.deviceType;
+    const episodeId =
+      typeof body.episodeId === 'string' && SAFE_SLUG_RE.test(body.episodeId)
+        ? body.episodeId
+        : '';
+    const detail = sanitizeShortText(body.detail, 96);
+    const referrerHost = sanitizeReferrerHost(body.referrerHost, req.headers.referer);
+    const cycleNum =
+      typeof body.cycle === 'number' && Number.isFinite(body.cycle)
+        ? Math.max(1, Math.min(99, Math.floor(body.cycle)))
+        : 1;
+    const shareGeo = body.shareGeo !== false;
+    const resolvedGeo = shareGeo ? resolveCoarseGeoTransient(req, body.timeZone) : null;
+
+    const now = Date.now();
+    pruneExpiredSessions(now);
+
+    if (uniqueVisitorIds.size < MAX_UNIQUE_TRACKED) {
+      uniqueVisitorIds.add(visitorId);
+    }
+
+    let session = activeSessions.get(sessionId);
+    if (!session) {
+      if (activeSessions.size >= MAX_ACTIVE_SESSIONS) {
+        const oldestSid = activeSessions.keys().next().value;
+        if (oldestSid) activeSessions.delete(oldestSid);
+      }
+      session = {
+        sessionId,
+        visitorId,
+        currentScreen: detail || 'landing',
+        currentEpisode: episodeId || 's1e1',
+        deviceType,
+        browser: ua.browser,
+        os: ua.os,
+        referrerHost,
+        cycle: cycleNum,
+        startedAt: now,
+        lastSeenAt: now,
+        eventsCount: 0,
+        geo: resolvedGeo,
+      };
+      activeSessions.set(sessionId, session);
+    }
+
+    session.lastSeenAt = now;
+    session.eventsCount += 1;
+    session.cycle = cycleNum;
+    session.geo = shareGeo ? resolvedGeo ?? session.geo : null;
+    if (episodeId) session.currentEpisode = episodeId;
+    if (eventType === 'screen_view' && detail) session.currentScreen = detail;
+
+    if (shareGeo && session.geo) {
+      const bucketId = makeGeoBucketId(session.geo);
+      let bucket = recentGeoBuckets.get(bucketId);
+      if (!bucket) {
+        if (recentGeoBuckets.size >= MAX_GEO_BUCKETS) {
+          const oldestKey = recentGeoBuckets.keys().next().value;
+          if (oldestKey) recentGeoBuckets.delete(oldestKey);
+        }
+        bucket = {
+          id: bucketId,
+          countryCode: session.geo.countryCode,
+          countryName: session.geo.countryName,
+          city: session.geo.city,
+          lat: session.geo.lat,
+          lng: session.geo.lng,
+          recentSessionIds: new Set<string>(),
+          episodeCounts: {},
+          lastSeenAt: now,
+        };
+        recentGeoBuckets.set(bucketId, bucket);
+      }
+      bucket.lastSeenAt = now;
+      if (bucket.recentSessionIds.size < 500) {
+        bucket.recentSessionIds.add(sessionId);
+      }
+      if (episodeId) {
+        incrementCounter(bucket.episodeCounts, episodeId, 24);
+      }
+    }
+
+    if (eventType !== 'heartbeat') {
+      incrementCounter(eventCounts, eventType);
+      const today = ensureDailyStat(getTodayKey());
+
+      if (eventType === 'session_start') {
+        today.sessions += 1;
+        incrementCounter(deviceCounts, deviceType);
+        incrementCounter(browserCounts, ua.browser);
+        incrementCounter(osCounts, ua.os);
+        incrementCounter(referrerCounts, referrerHost);
+        if (session.geo) {
+          incrementCounter(countryCounts, session.geo.countryName);
+        }
+      } else if (eventType === 'screen_view' && detail) {
+        incrementCounter(screenViews, detail);
+      } else if (eventType === 'episode_start' && episodeId) {
+        incrementCounter(episodeStarts, episodeId);
+      } else if (eventType === 'puzzle_solved' && detail) {
+        today.puzzlesSolved += 1;
+        incrementCounter(puzzlesSolved, detail);
+      } else if (eventType === 'ending_reached' && detail) {
+        today.endingsReached += 1;
+        incrementCounter(endingsReached, detail);
+      } else if (eventType === 'arcade_played' && episodeId) {
+        incrementCounter(arcadePlayed, episodeId);
+      }
+
+      recentEvents.unshift({
+        id: `${now}-${Math.random().toString(36).slice(2, 7)}`,
+        timestamp: new Date(now).toISOString(),
+        visitorId: maskVisitorId(visitorId),
+        sessionId: maskVisitorId(sessionId),
+        eventType,
+        episodeId,
+        detail,
+        deviceType,
+        browser: ua.browser,
+        os: ua.os,
+        referrerHost,
+        cycle: cycleNum,
+      });
+      if (recentEvents.length > MAX_RECENT_EVENTS) {
+        recentEvents.length = MAX_RECENT_EVENTS;
+      }
+    }
+
+    res.status(202).json({
+      ok: true,
+      geo: shareGeo ? session.geo : null,
+    });
+  });
+
+  // Public anonymized global relay map endpoint (zero PII, coarse city/region hubs only)
+  app.get('/api/network/map', (req, res) => {
+    if (!checkRateLimit(`netmap:${req.headers['accept-language']?.slice(0, 16) || 'global'}`, 180)) {
+      res.status(429).json({ error: 'Too many map requests.' });
+      return;
+    }
+
+    const now = Date.now();
+    pruneExpiredSessions(now);
+
+    const nodeMap = new Map<
+      string,
+      {
+        id: string;
+        countryCode: string;
+        countryName: string;
+        city: string;
+        lat: number;
+        lng: number;
+        liveCount: number;
+        recentCount: number;
+        episodeCounts: Record<string, number>;
+        lastSeenAtMs: number;
+      }
+    >();
+
+    for (const bucket of recentGeoBuckets.values()) {
+      nodeMap.set(bucket.id, {
+        id: bucket.id,
+        countryCode: bucket.countryCode,
+        countryName: bucket.countryName,
+        city: bucket.city,
+        lat: bucket.lat,
+        lng: bucket.lng,
+        liveCount: 0,
+        recentCount: bucket.recentSessionIds.size,
+        episodeCounts: { ...bucket.episodeCounts },
+        lastSeenAtMs: bucket.lastSeenAt,
+      });
+    }
+
+    for (const session of activeSessions.values()) {
+      if (!session.geo) continue;
+      const id = makeGeoBucketId(session.geo);
+      let node = nodeMap.get(id);
+      if (!node) {
+        node = {
+          id,
+          countryCode: session.geo.countryCode,
+          countryName: session.geo.countryName,
+          city: session.geo.city,
+          lat: session.geo.lat,
+          lng: session.geo.lng,
+          liveCount: 0,
+          recentCount: 0,
+          episodeCounts: {},
+          lastSeenAtMs: session.lastSeenAt,
+        };
+        nodeMap.set(id, node);
+      }
+      node.liveCount += 1;
+      node.recentCount = Math.max(node.recentCount, node.liveCount);
+      node.lastSeenAtMs = Math.max(node.lastSeenAtMs, session.lastSeenAt);
+      if (session.currentEpisode) {
+        node.episodeCounts[session.currentEpisode] = (node.episodeCounts[session.currentEpisode] || 0) + 1;
+      }
+    }
+
+    const countries = new Set<string>();
+    let liveTotal = 0;
+    let recentTotal = 0;
+
+    const nodes = Array.from(nodeMap.values())
+      .map((n) => {
+        countries.add(n.countryCode);
+        liveTotal += n.liveCount;
+        recentTotal += n.recentCount;
+        const topEpEntry = Object.entries(n.episodeCounts).sort((a, b) => b[1] - a[1])[0];
+        return {
+          id: n.id,
+          countryCode: n.countryCode,
+          countryName: n.countryName,
+          city: n.city,
+          lat: n.lat,
+          lng: n.lng,
+          liveCount: n.liveCount,
+          recentCount: n.recentCount,
+          topEpisode: topEpEntry?.[0] || 's1e1',
+          lastSeenAt: new Date(n.lastSeenAtMs).toISOString(),
+        };
+      })
+      .sort((a, b) => b.liveCount - a.liveCount || b.recentCount - a.recentCount)
+      .slice(0, 180);
+
+    res.setHeader('Cache-Control', 'no-store, max-age=0');
+    res.json({
+      generatedAt: new Date(now).toISOString(),
+      liveCount: liveTotal,
+      recentCount: recentTotal,
+      countriesCount: countries.size,
+      nodes,
+    });
+  });
+
+  // Owner-only: verify identity
+  app.get('/api/owner/verify', requireOwner, (req, res) => {
+    const ownerUser = (req as Request & { ownerUser?: { uid: string; email: string } }).ownerUser;
+    res.json({
+      authorized: true,
+      email: ownerUser?.email || OWNER_EMAIL,
+      uid: ownerUser?.uid || '',
+      serverStartedAt: new Date(SERVER_STARTED_AT).toISOString(),
+      uptimeSec: Math.floor((Date.now() - SERVER_STARTED_AT) / 1000),
+    });
+  });
+
+  // Owner-only: full Express server telemetry dashboard payload
+  app.get('/api/owner/stats', requireOwner, (_req, res) => {
+    const now = Date.now();
+    pruneExpiredSessions(now);
+
+    const liveSessions = Array.from(activeSessions.values())
+      .sort((a, b) => b.lastSeenAt - a.lastSeenAt)
+      .slice(0, 100)
+      .map((s) => ({
+        sessionId: maskVisitorId(s.sessionId),
+        visitorId: maskVisitorId(s.visitorId),
+        currentScreen: s.currentScreen,
+        currentEpisode: s.currentEpisode,
+        deviceType: s.deviceType,
+        browser: s.browser,
+        os: s.os,
+        referrerHost: s.referrerHost,
+        cycle: s.cycle,
+        idleSec: Math.max(0, Math.round((now - s.lastSeenAt) / 1000)),
+        durationSec: Math.max(0, Math.round((now - s.startedAt) / 1000)),
+        eventsCount: s.eventsCount,
+      }));
+
+    res.json({
+      serverStartedAt: new Date(SERVER_STARTED_AT).toISOString(),
+      uptimeSec: Math.floor((now - SERVER_STARTED_AT) / 1000),
+      activeNow: activeSessions.size,
+      totalHttpPageHits,
+      uniqueVisitorsSinceBoot: uniqueVisitorIds.size,
+      eventCounts,
+      episodeStarts,
+      puzzlesSolved,
+      endingsReached,
+      screenViews,
+      arcadePlayed,
+      deviceCounts,
+      browserCounts,
+      osCounts,
+      referrerCounts,
+      countryCounts,
+      daily: Array.from(dailyStats.values()),
+      liveSessions,
+      recentEvents,
+    });
+  });
+
+  // Owner-only: reset in-memory Express live buffer
+  app.post('/api/owner/reset', requireOwner, (_req, res) => {
+    totalHttpPageHits = 0;
+    uniqueVisitorIds.clear();
+    activeSessions.clear();
+    recentGeoBuckets.clear();
+    recentEvents.length = 0;
+    for (const bucket of [
+      eventCounts,
+      episodeStarts,
+      puzzlesSolved,
+      endingsReached,
+      screenViews,
+      arcadePlayed,
+      deviceCounts,
+      browserCounts,
+      osCounts,
+      referrerCounts,
+      countryCounts,
+    ]) {
+      for (const k of Object.keys(bucket)) delete bucket[k];
+    }
+    dailyStats.clear();
+    res.json({ ok: true, resetAt: new Date().toISOString() });
+  });
+
+  // Never serve unknown /api routes as HTML
+  app.use('/api', (_req, res) => {
+    res.status(404).json({ error: 'API route not found.' });
+  });
+
+  const httpServer = http.createServer(app);
+  const isProduction = process.env.NODE_ENV === 'production';
+  const disableHmr = process.env.DISABLE_HMR === 'true' || Boolean(process.env.K_SERVICE);
+  if (!isProduction) {
+    if (disableHmr) {
+      process.env.DISABLE_HMR = 'true';
+    }
+    const { createServer: createViteServer } = await import('vite');
+    const vite = await createViteServer({
+      server: {
+        middlewareMode: true,
+        hmr: disableHmr ? false : { server: httpServer },
+        ws: disableHmr ? false : { server: httpServer },
+        watch: disableHmr ? null : {},
+      },
+      appType: 'spa',
+    });
+    if (disableHmr) {
+      app.get('/@vite/client', (_req, res) => {
+        res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+        res.setHeader('Cache-Control', 'no-store');
+        res.send(`
+const sheetsMap = new Map();
+const linkSheetsMap = new Map();
+if ("document" in globalThis) {
+  document.querySelectorAll("style[data-vite-dev-id]").forEach((el) => {
+    sheetsMap.set(el.getAttribute("data-vite-dev-id"), el);
+  });
+  document.querySelectorAll('link[rel="stylesheet"][data-vite-dev-id]').forEach((el) => {
+    linkSheetsMap.set(el.getAttribute("data-vite-dev-id"), el);
+  });
+}
+let lastInsertedStyle;
+export function updateStyle(id, content) {
+  if (linkSheetsMap.has(id)) return;
+  let style = sheetsMap.get(id);
+  if (!style) {
+    style = document.createElement("style");
+    style.setAttribute("type", "text/css");
+    style.setAttribute("data-vite-dev-id", id);
+    style.textContent = content;
+    if (!lastInsertedStyle) {
+      document.head.appendChild(style);
+      setTimeout(() => { lastInsertedStyle = undefined; }, 0);
+    } else {
+      lastInsertedStyle.insertAdjacentElement("afterend", style);
+    }
+    lastInsertedStyle = style;
+  } else if (style.textContent !== content) {
+    style.textContent = content;
+  }
+  sheetsMap.set(id, style);
+}
+export function removeStyle(id) {
+  if (linkSheetsMap.has(id)) {
+    document.querySelectorAll(\`link[rel="stylesheet"][data-vite-dev-id="\${CSS.escape(id)}"]\`).forEach((el) => el.remove());
+    linkSheetsMap.delete(id);
+  }
+  const style = sheetsMap.get(id);
+  if (style) {
+    document.head.removeChild(style);
+    sheetsMap.delete(id);
+  }
+}
+export function createHotContext() {
+  const ctx = {
+    data: {},
+    accept() {},
+    acceptExports() {},
+    dispose() {},
+    prune() {},
+    decline() {},
+    invalidate() {},
+    on() {},
+    off() {},
+    send() {},
+  };
+  return ctx;
+}
+export function injectQuery(url, queryToInject) {
+  if (url[0] !== "." && url[0] !== "/") return url;
+  const pathname = url.replace(/[?#].*$/, "");
+  const { search, hash } = new URL(url, "http://vite.dev");
+  return \`\${pathname}?\${queryToInject}\${search ? "&" + search.slice(1) : ""}\${hash || ""}\`;
+}
+export class ErrorOverlay extends HTMLElement {}
+`);
+      });
+    }
+    app.use(vite.middlewares);
+  } else {
+    app.use(express.static(DIST_DIR, { maxAge: '1h', index: false }));
+    app.get('/{*splat}', (_req, res) => {
+      res.sendFile(path.join(DIST_DIR, 'index.html'));
+    });
+  }
+
+  httpServer.listen(PORT, HOST, () => {
+    console.log(`Signal 1986 Express server listening on http://${HOST}:${PORT}`);
+  });
+}
+
+startServer().catch((err) => {
+  console.error('Failed to start Express server:', err);
+  process.exit(1);
+});

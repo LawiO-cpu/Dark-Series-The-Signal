@@ -289,6 +289,7 @@ export interface AccessibilitySettings {
   typewriterDialogue: boolean;
   psychIntensity?: PsychologicalIntensityPreset;
   psychEffects?: PsychologicalEffectToggles;
+  broadcastLocation?: boolean;
 }
 
 export interface StatDelta {

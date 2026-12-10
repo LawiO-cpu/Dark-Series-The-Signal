@@ -121,6 +121,9 @@ export default defineConfig(() => {
             if (norm.includes('node_modules/lucide-react/')) {
               return 'vendor-icons';
             }
+            if (norm.includes('node_modules/firebase/') || norm.includes('node_modules/@firebase/')) {
+              return 'vendor-firebase';
+            }
             if (norm.includes('/src/data/episodes.ts')) {
               return 'data-episodes';
             }

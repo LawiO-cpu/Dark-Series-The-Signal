@@ -1,0 +1,209 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global safety net: deny all unmatched paths
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Core primitives
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+
+    function isOwnerEmail() {
+      return isSignedIn() && request.auth.token.email == 'schizoidlawi@gmail.com';
+    }
+
+    function isAdmin() {
+      return isOwnerEmail() || (
+        isSignedIn() && exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    // Validation blueprint: TelemetryEvent (write-only for visitors, read/delete for owner)
+    function isValidTelemetryEvent(data) {
+      return data.keys().hasAll([
+          'visitorId',
+          'sessionId',
+          'eventType',
+          'episodeId',
+          'detail',
+          'deviceType',
+          'referrerHost',
+          'cycle',
+          'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'visitorId',
+          'sessionId',
+          'eventType',
+          'episodeId',
+          'detail',
+          'deviceType',
+          'referrerHost',
+          'cycle',
+          'createdAt'
+        ]) &&
+        data.visitorId is string &&
+        data.visitorId.size() >= 8 &&
+        data.visitorId.size() <= 64 &&
+        data.visitorId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.sessionId is string &&
+        data.sessionId.size() >= 8 &&
+        data.sessionId.size() <= 64 &&
+        data.sessionId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.eventType in ['session_start', 'episode_start', 'puzzle_solved', 'ending_reached', 'arcade_played'] &&
+        data.episodeId is string &&
+        data.episodeId.size() <= 32 &&
+        data.episodeId.matches('^[a-zA-Z0-9_\\-]*$') &&
+        data.detail is string &&
+        data.detail.size() <= 120 &&
+        data.deviceType in ['mobile', 'tablet', 'desktop'] &&
+        data.referrerHost is string &&
+        data.referrerHost.size() <= 120 &&
+        (data.cycle is int || data.cycle is float) &&
+        data.cycle >= 1 &&
+        data.cycle <= 99 &&
+        data.createdAt == request.time;
+    }
+
+    // Validation blueprint: OwnerConfig
+    function isValidOwnerConfig(data) {
+      return data.keys().hasAll([
+          'trackingEnabled',
+          'retentionDays',
+          'note',
+          'updatedBy',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'trackingEnabled',
+          'retentionDays',
+          'note',
+          'updatedBy',
+          'updatedAt'
+        ]) &&
+        data.trackingEnabled is bool &&
+        (data.retentionDays is int || data.retentionDays is float) &&
+        data.retentionDays >= 1 &&
+        data.retentionDays <= 3650 &&
+        data.note is string &&
+        data.note.size() <= 500 &&
+        data.updatedBy is string &&
+        data.updatedBy.size() <= 128 &&
+        data.updatedBy == request.auth.uid &&
+        data.updatedAt == request.time;
+    }
+
+    // Validation blueprint: AdminMember
+    function isValidAdminMember(data) {
+      return data.keys().hasAll(['email', 'role', 'createdAt']) &&
+        data.keys().hasOnly(['email', 'role', 'createdAt']) &&
+        data.email is string &&
+        data.email.size() >= 5 &&
+        data.email.size() <= 160 &&
+        data.email == 'schizoidlawi@gmail.com' &&
+        data.role == 'owner' &&
+        data.createdAt == request.time;
+    }
+
+    // Validation blueprint: WorldSignal (immutable coarse city beacon with zero PII)
+    function isValidWorldSignal(data) {
+      return data.keys().hasAll([
+          'countryCode',
+          'countryName',
+          'city',
+          'lat',
+          'lng',
+          'episodeId',
+          'year',
+          'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'countryCode',
+          'countryName',
+          'city',
+          'lat',
+          'lng',
+          'episodeId',
+          'year',
+          'createdAt'
+        ]) &&
+        data.countryCode is string &&
+        data.countryCode.size() == 2 &&
+        data.countryCode.matches('^[A-Z]{2}$') &&
+        data.countryName is string &&
+        data.countryName.size() >= 2 &&
+        data.countryName.size() <= 64 &&
+        data.city is string &&
+        data.city.size() >= 1 &&
+        data.city.size() <= 64 &&
+        (data.lat is int || data.lat is float) &&
+        data.lat >= -85 &&
+        data.lat <= 85 &&
+        (data.lng is int || data.lng is float) &&
+        data.lng >= -180 &&
+        data.lng <= 180 &&
+        data.episodeId is string &&
+        data.episodeId.size() >= 1 &&
+        data.episodeId.size() <= 32 &&
+        data.episodeId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.year in [1920, 1953, 1986, 2019] &&
+        data.createdAt == request.time;
+    }
+
+    match /telemetry_events/{eventId} {
+      allow get: if isAdmin() && isValidId(eventId);
+      allow list: if isAdmin();
+      allow create: if isValidId(eventId) && isValidTelemetryEvent(incoming());
+      allow update: if false;
+      allow delete: if isAdmin() && isValidId(eventId);
+    }
+
+    match /owner_settings/{settingId} {
+      allow get: if isAdmin() && isValidId(settingId);
+      allow list: if isAdmin();
+      allow create: if isAdmin() && isValidId(settingId) && isValidOwnerConfig(incoming());
+      allow update: if isAdmin() &&
+        isValidId(settingId) &&
+        isValidOwnerConfig(incoming()) &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'trackingEnabled',
+          'retentionDays',
+          'note',
+          'updatedBy',
+          'updatedAt'
+        ]);
+      allow delete: if isAdmin() && isValidId(settingId);
+    }
+
+    match /admins/{userId} {
+      allow get: if isOwnerEmail() && isValidId(userId);
+      allow list: if isOwnerEmail();
+      allow create: if isOwnerEmail() && isValidId(userId) && userId == request.auth.uid && isValidAdminMember(incoming());
+      allow update: if false;
+      allow delete: if isOwnerEmail() && isValidId(userId);
+    }
+
+    match /world_signals/{signalId} {
+      allow get: if isValidId(signalId);
+      allow list: if resource.data.createdAt is timestamp;
+      allow create: if isValidId(signalId) && isValidWorldSignal(incoming());
+      allow update: if false;
+      allow delete: if isAdmin() && isValidId(signalId);
+    }
+  }
+}

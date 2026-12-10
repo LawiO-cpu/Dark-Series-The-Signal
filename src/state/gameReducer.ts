@@ -66,6 +66,7 @@ export const DEFAULT_SETTINGS: AccessibilitySettings = {
   typewriterDialogue: true,
   psychIntensity: 'atmospheric',
   psychEffects: { ...DEFAULT_PSYCH_EFFECTS },
+  broadcastLocation: true,
 };
 
 export function getGraphicsPresetPatch(

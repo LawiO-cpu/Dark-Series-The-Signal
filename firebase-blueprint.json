@@ -1,0 +1,213 @@
+{
+  "entities": {
+    "TelemetryEvent": {
+      "title": "TelemetryEvent",
+      "description": "Anonymous gameplay and visitor milestone event recorded without PII for aggregate owner analytics.",
+      "type": "object",
+      "properties": {
+        "visitorId": {
+          "type": "string",
+          "description": "Anonymous persistent browser visitor token.",
+          "minLength": 8,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
+        "sessionId": {
+          "type": "string",
+          "description": "Per-tab anonymous session identifier.",
+          "minLength": 8,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
+        "eventType": {
+          "type": "string",
+          "description": "Categorized gameplay or visit milestone.",
+          "enum": [
+            "session_start",
+            "episode_start",
+            "puzzle_solved",
+            "ending_reached",
+            "arcade_played"
+          ]
+        },
+        "episodeId": {
+          "type": "string",
+          "description": "Optional episode or arcade game identifier.",
+          "maxLength": 32,
+          "pattern": "^[a-zA-Z0-9_-]*$"
+        },
+        "detail": {
+          "type": "string",
+          "description": "Short non-PII milestone detail such as puzzle slug or ending id.",
+          "maxLength": 120
+        },
+        "deviceType": {
+          "type": "string",
+          "description": "Coarse viewport device category.",
+          "enum": ["mobile", "tablet", "desktop"]
+        },
+        "referrerHost": {
+          "type": "string",
+          "description": "Sanitized referring hostname or direct.",
+          "maxLength": 120
+        },
+        "cycle": {
+          "type": "number",
+          "description": "Current story cycle count."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp enforced via request.time."
+        }
+      },
+      "required": [
+        "visitorId",
+        "sessionId",
+        "eventType",
+        "episodeId",
+        "detail",
+        "deviceType",
+        "referrerHost",
+        "cycle",
+        "createdAt"
+      ]
+    },
+    "OwnerConfig": {
+      "title": "OwnerConfig",
+      "description": "Private owner-only telemetry configuration and personal operator notes.",
+      "type": "object",
+      "properties": {
+        "trackingEnabled": {
+          "type": "boolean",
+          "description": "Whether client telemetry collection is enabled."
+        },
+        "retentionDays": {
+          "type": "number",
+          "description": "Preferred telemetry display window in days."
+        },
+        "note": {
+          "type": "string",
+          "description": "Private owner note.",
+          "maxLength": 500
+        },
+        "updatedBy": {
+          "type": "string",
+          "description": "UID of the verified owner updating the config.",
+          "maxLength": 128
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp enforced via request.time."
+        }
+      },
+      "required": [
+        "trackingEnabled",
+        "retentionDays",
+        "note",
+        "updatedBy",
+        "updatedAt"
+      ]
+    },
+    "AdminMember": {
+      "title": "AdminMember",
+      "description": "Authorized owner record for role-based verification.",
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string",
+          "description": "Verified owner email address.",
+          "maxLength": 160
+        },
+        "role": {
+          "type": "string",
+          "enum": ["owner"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["email", "role", "createdAt"]
+    },
+    "WorldSignal": {
+      "title": "WorldSignal",
+      "description": "Publicly visible coarse city-level relay beacon without PII or user identifiers for the Global Intercept Map.",
+      "type": "object",
+      "properties": {
+        "countryCode": {
+          "type": "string",
+          "description": "Two-letter uppercase ISO country code.",
+          "minLength": 2,
+          "maxLength": 2,
+          "pattern": "^[A-Z]{2}$"
+        },
+        "countryName": {
+          "type": "string",
+          "description": "Human-readable country or region label.",
+          "minLength": 2,
+          "maxLength": 64
+        },
+        "city": {
+          "type": "string",
+          "description": "Coarse city or regional relay label.",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "lat": {
+          "type": "number",
+          "description": "Coarse latitude rounded to 1 decimal place (-85 to 85)."
+        },
+        "lng": {
+          "type": "number",
+          "description": "Coarse longitude rounded to 1 decimal place (-180 to 180)."
+        },
+        "episodeId": {
+          "type": "string",
+          "description": "Active episode identifier.",
+          "minLength": 1,
+          "maxLength": 32,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
+        "year": {
+          "type": "number",
+          "description": "Active narrative timeline year (1920, 1953, 1986, or 2019)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp enforced via request.time."
+        }
+      },
+      "required": [
+        "countryCode",
+        "countryName",
+        "city",
+        "lat",
+        "lng",
+        "episodeId",
+        "year",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/telemetry_events/{eventId}": {
+      "schema": { "$ref": "#/entities/TelemetryEvent" },
+      "description": "Write-only for visitors (strictly validated schema, no PII); read/list/delete strictly restricted to the verified owner."
+    },
+    "/owner_settings/{settingId}": {
+      "schema": { "$ref": "#/entities/OwnerConfig" },
+      "description": "Owner-only telemetry settings and notes."
+    },
+    "/admins/{userId}": {
+      "schema": { "$ref": "#/entities/AdminMember" },
+      "description": "Owner allowlist documents."
+    },
+    "/world_signals/{signalId}": {
+      "schema": { "$ref": "#/entities/WorldSignal" },
+      "description": "Immutable coarse city-level relay beacons for the public Global Intercept World Map."
+    }
+  }
+}

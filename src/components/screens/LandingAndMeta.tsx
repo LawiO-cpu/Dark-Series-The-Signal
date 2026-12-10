@@ -34,6 +34,7 @@ import {
   Copy,
   Download,
   GitBranch,
+  Globe2,
   Lock,
   Printer,
   RotateCcw,
@@ -51,6 +52,7 @@ export function LandingScreen({
   onOpenChapters,
   onOpenGallery,
   onOpenSettings,
+  onOpenGlobalMap,
 }: {
   state: GameState;
   hasSave: boolean;
@@ -59,6 +61,7 @@ export function LandingScreen({
   onOpenChapters: () => void;
   onOpenGallery: () => void;
   onOpenSettings: () => void;
+  onOpenGlobalMap?: () => void;
 }) {
   const ep = EPISODES[state.currentEpisodeIndex];
   const route = computeRoute(state);
@@ -86,6 +89,16 @@ export function LandingScreen({
         </div>
         <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
           <PWAInstallButton compact />
+          {onOpenGlobalMap && (
+            <button
+              type="button"
+              onClick={onOpenGlobalMap}
+              className="inline-flex items-center gap-1.5 border border-[#253040] bg-[#0c1118] px-2.5 py-1 font-mono text-[10px] text-[#cbd5e1] transition-colors hover:border-[#5ce1d4] hover:text-[#f0f4f8] sm:px-3 sm:py-1.5 sm:text-[11px]"
+            >
+              <Globe2 className="h-3.5 w-3.5 text-[#5ce1d4]" />
+              <span>Global Relays</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={onOpenSettings}

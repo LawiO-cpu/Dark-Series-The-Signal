@@ -97,10 +97,12 @@ export function LandingSettingsModal({
   settings,
   onChange,
   onClose,
+  onOpenOwnerTelemetry,
 }: {
   settings: AccessibilitySettings;
   onChange: (patch: Partial<AccessibilitySettings>) => void;
   onClose: () => void;
+  onOpenOwnerTelemetry?: () => void;
 }) {
   const dialogRef = useRef<HTMLDivElement | null>(null);
   useFocusTrap(dialogRef);
@@ -224,13 +226,30 @@ export function LandingSettingsModal({
             on={settings.audioCaptions}
             onToggle={() => onChange({ audioCaptions: !settings.audioCaptions })}
           />
+          <SettingToggle
+            label="Broadcast Anonymous Region"
+            desc="Share your coarse city/region on the public Global Relays world map (no IP or GPS stored)"
+            on={settings.broadcastLocation ?? true}
+            onToggle={() => onChange({ broadcastLocation: !(settings.broadcastLocation ?? true) })}
+          />
           <GraphicsCinematicBlock settings={settings} onUpdate={onChange} />
         </div>
 
-        <p className="shrink-0 flex flex-wrap items-center justify-between gap-2 border-t border-[#1f2733] bg-[#090d14] px-4 py-3 text-[11px] text-[#667282] sm:px-6">
+        <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 border-t border-[#1f2733] bg-[#090d14] px-4 py-3 text-[11px] text-[#667282] sm:px-6">
           <span>Preferences save locally and can be adjusted anytime from Pause.</span>
-          <span className="font-mono text-[10px] tracking-widest text-[#939fae]">SIGNAL 1986 · {RELEASE_VERSION}</span>
-        </p>
+          <div className="flex items-center gap-3">
+            {onOpenOwnerTelemetry && (
+              <button
+                type="button"
+                onClick={onOpenOwnerTelemetry}
+                className="font-mono text-[10px] tracking-widest text-[#667282] underline decoration-[#2c3849] underline-offset-4 transition-colors hover:text-[#d99b43]"
+              >
+                OPERATOR
+              </button>
+            )}
+            <span className="font-mono text-[10px] tracking-widest text-[#939fae]">SIGNAL 1986 · {RELEASE_VERSION}</span>
+          </div>
+        </div>
       </div>
     </div>
   );
@@ -598,6 +617,7 @@ export function PauseOverlay({
   onReturnTitle,
   onResetTimeline,
   onOpenDebugInspector,
+  onOpenGlobalMap,
 }: {
   state: GameState;
   settings: AccessibilitySettings;
@@ -617,6 +637,7 @@ export function PauseOverlay({
   onReturnTitle: () => void;
   onResetTimeline: () => void;
   onOpenDebugInspector?: () => void;
+  onOpenGlobalMap?: () => void;
 }) {
   const dialogRef = useRef<HTMLElement | null>(null);
   useFocusTrap(dialogRef);
@@ -707,7 +728,23 @@ export function PauseOverlay({
               <button type="button" onClick={onOpenChapterSelect} className="border border-[#2c3849] bg-[#131922] py-2.5 text-xs font-medium text-[#e6eaef] hover:border-[#d99b43]">
                 Chapter Select
               </button>
-              <button type="button" onClick={onReturnTitle} className="border border-[#2c3849] bg-[#131922] py-2.5 text-xs font-medium text-[#e6eaef] hover:border-[#d99b43]">
+              {onOpenGlobalMap && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onOpenGlobalMap();
+                  }}
+                  className="border border-[#2c3849] bg-[#131922] py-2.5 text-xs font-medium text-[#9ff3ea] hover:border-[#5ce1d4]"
+                >
+                  Global Relays Map
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={onReturnTitle}
+                className={`${onOpenGlobalMap ? 'sm:col-span-2 ' : ''}border border-[#2c3849] bg-[#131922] py-2.5 text-xs font-medium text-[#e6eaef] hover:border-[#d99b43]`}
+              >
                 Return to Title
               </button>
             </div>
@@ -969,6 +1006,12 @@ export function PauseOverlay({
             <SettingToggle label="Audio Captions" desc="Visual text for non-speech audio cues" on={settings.audioCaptions} onToggle={() => onUpdateSettings({ audioCaptions: !settings.audioCaptions })} />
             <SettingToggle label="Glitch Effects" desc="Subtle Paradox distortion on high resonance" on={settings.glitchEffects} onToggle={() => onUpdateSettings({ glitchEffects: !settings.glitchEffects })} />
             <SettingToggle label="Puzzle Contrast" desc="Stronger borders and selection rings in puzzles" on={settings.puzzleContrast} onToggle={() => onUpdateSettings({ puzzleContrast: !settings.puzzleContrast })} />
+            <SettingToggle
+              label="Broadcast Anonymous Region"
+              desc="Share coarse city/region on the Global Relays map (no IP or GPS stored)"
+              on={settings.broadcastLocation ?? true}
+              onToggle={() => onUpdateSettings({ broadcastLocation: !(settings.broadcastLocation ?? true) })}
+            />
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#1a222d] py-2">
               <div>
                 <strong className="block text-sm font-medium text-[#f0f4f8]">Offline App (PWA)</strong>

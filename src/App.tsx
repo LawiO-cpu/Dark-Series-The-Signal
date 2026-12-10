@@ -111,6 +111,7 @@ import {
   normalizeCharacterStates,
 } from './logic/characterEngine';
 import { soundEngine } from './audio/soundEngine';
+import { setTelemetryShareGeo, trackTelemetryEvent } from './telemetry/telemetryClient';
 import {
   ChapterSelectScreen,
   EndingGalleryScreen,
@@ -228,6 +229,12 @@ const loadDetectiveTools = () => import('./components/overlays/DetectiveTools');
 const GlobalSearchModal = lazy(() => loadDetectiveTools().then((m) => ({ default: m.GlobalSearchModal })));
 const ScratchpadDrawer = lazy(() => loadDetectiveTools().then((m) => ({ default: m.ScratchpadDrawer })));
 const ShortcutHelpModal = lazy(() => loadDetectiveTools().then((m) => ({ default: m.ShortcutHelpModal })));
+const OwnerTelemetryModal = lazy(() =>
+  import('./components/modals/OwnerTelemetryModal').then((m) => ({ default: m.OwnerTelemetryModal }))
+);
+const GlobalRelayMapModal = lazy(() =>
+  import('./components/modals/GlobalRelayMapModal').then((m) => ({ default: m.GlobalRelayMapModal }))
+);
 
 function PanelLoader({
   label = 'TUNING SIGNAL...',
@@ -255,6 +262,10 @@ export default function App() {
   const [statusOpen, setStatusOpen] = useState(false);
   const [pauseOpen, setPauseOpen] = useState(false);
   const [landingSettingsOpen, setLandingSettingsOpen] = useState(false);
+  const [ownerConsoleOpen, setOwnerConsoleOpen] = useState(
+    () => typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('owner') === '1'
+  );
+  const [globalMapOpen, setGlobalMapOpen] = useState(false);
   const [recapOpen, setRecapOpen] = useState(false);
   const [signalOsLaunchApp, setSignalOsLaunchApp] = useState<SignalOsAppId | null>(null);
   const [activeDreamSeq, setActiveDreamSeq] = useState<{
@@ -363,6 +374,7 @@ export default function App() {
     applySettingsToDocument(settings);
     persistSettings(settings);
     soundEngine.syncSettings(settings);
+    setTelemetryShareGeo(settings.broadcastLocation ?? true);
   }, [settings]);
 
   // Hydrate durable IndexedDB mirror on mount (auto-recover if localStorage was wiped)
@@ -582,11 +594,16 @@ export default function App() {
   );
 
   const openArcadeWithTransition = useCallback(() => {
+    trackTelemetryEvent('arcade_played', {
+      episodeId: 'arcade_floor',
+      detail: 'orbit_arcade',
+      cycle: state.cycleCount ?? 1,
+    });
     triggerTransition(
       { kind: 'arcade', title: 'ORBIT ARCADE · POWERING CRT FLOOR' },
       () => setScreen('arcade')
     );
-  }, [triggerTransition]);
+  }, [state.cycleCount, triggerTransition]);
 
   const openTerminalWithTransition = useCallback(() => {
     triggerTransition(
@@ -612,10 +629,48 @@ export default function App() {
     }
   }, [screen, panel, episode.id, episode.locationId, episode.year, state.stats.paradox, state.stats.fear]);
 
-  // Smoothly duck ambience while pause or landing settings modal is open
+  // Smoothly duck ambience while pause, landing settings, global map, or owner console modal is open
   useEffect(() => {
-    soundEngine.setPausedDuck(pauseOpen || landingSettingsOpen);
-  }, [pauseOpen, landingSettingsOpen]);
+    soundEngine.setPausedDuck(pauseOpen || landingSettingsOpen || ownerConsoleOpen || globalMapOpen);
+  }, [pauseOpen, landingSettingsOpen, ownerConsoleOpen, globalMapOpen]);
+
+  // Anonymous first-party Express + Firestore telemetry lifecycle
+  useEffect(() => {
+    trackTelemetryEvent('session_start', {
+      episodeId: episode.id,
+      detail: screen,
+      cycle: state.cycleCount ?? 1,
+    });
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        trackTelemetryEvent('heartbeat', {
+          episodeId: episode.id,
+          detail: screen,
+          cycle: state.cycleCount ?? 1,
+        });
+      }
+    }, 45_000);
+    return () => window.clearInterval(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    trackTelemetryEvent('screen_view', {
+      episodeId: episode.id,
+      detail: screen,
+      cycle: state.cycleCount ?? 1,
+    });
+  }, [screen, episode.id, state.cycleCount]);
+
+  useEffect(() => {
+    if (screen === 'game') {
+      trackTelemetryEvent('episode_start', {
+        episodeId: episode.id,
+        detail: episode.code,
+        cycle: state.cycleCount ?? 1,
+      });
+    }
+  }, [screen, episode.id, episode.code, state.cycleCount]);
 
   // Silence continuous radio/cassette loops if navigating out of the active game screen
   useEffect(() => {
@@ -718,6 +773,8 @@ export default function App() {
     shortcutsOpen ||
     recapOpen ||
     landingSettingsOpen ||
+    ownerConsoleOpen ||
+    globalMapOpen ||
     psychDebugOpen ||
     puzzleFocus ||
     mobileMoreOpen;
@@ -761,6 +818,12 @@ export default function App() {
           e.preventDefault();
           setSearchOpen((o) => !o);
         }
+        return;
+      }
+
+      if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'o') {
+        e.preventDefault();
+        setOwnerConsoleOpen((o) => !o);
         return;
       }
 
@@ -815,6 +878,8 @@ export default function App() {
         else if (mobileMoreOpen) setMobileMoreOpen(false);
         else if (moreOpen) setMoreOpen(false);
         else if (statusOpen) setStatusOpen(false);
+        else if (ownerConsoleOpen) setOwnerConsoleOpen(false);
+        else if (globalMapOpen) setGlobalMapOpen(false);
         else if (landingSettingsOpen) setLandingSettingsOpen(false);
         else if (recapOpen) setRecapOpen(false);
         else if (radioOpen) setRadioOpen(false);
@@ -859,6 +924,8 @@ export default function App() {
     mobileMoreOpen,
     statusOpen,
     landingSettingsOpen,
+    ownerConsoleOpen,
+    globalMapOpen,
     recapOpen,
     radioOpen,
     cassetteOpen,
@@ -1573,6 +1640,11 @@ export default function App() {
       };
     });
     pendingSnapshotReasonRef.current = 'PUZZLE_SOLVED';
+    trackTelemetryEvent('puzzle_solved', {
+      episodeId: episode.id,
+      detail: skipped ? `${pid}_skip` : pid,
+      cycle: state.cycleCount ?? 1,
+    });
 
     if (willUnlockTerminal) {
       setUnlockBanner({
@@ -1642,6 +1714,11 @@ export default function App() {
           unlockedEndings = [...unlockedEndings, choice.endingId];
         }
         unlockedAchievements = addAchievement(unlockedAchievements, 'ach_ending');
+        trackTelemetryEvent('ending_reached', {
+          episodeId: episode.id,
+          detail: choice.endingId,
+          cycle: prev.cycleCount ?? 1,
+        });
       }
       if (episode.id === 's1e5') {
         unlockedAchievements = addAchievement(unlockedAchievements, 'ach_season1');
@@ -3020,6 +3097,7 @@ export default function App() {
             }}
             onOpenGallery={() => setScreen('gallery')}
             onOpenSettings={() => setLandingSettingsOpen(true)}
+            onOpenGlobalMap={() => setGlobalMapOpen(true)}
           />
         )}
 
@@ -4128,6 +4206,32 @@ export default function App() {
           settings={settings}
           onChange={updateSettings}
           onClose={() => setLandingSettingsOpen(false)}
+          onOpenOwnerTelemetry={() => {
+            setLandingSettingsOpen(false);
+            setOwnerConsoleOpen(true);
+          }}
+        />
+      )}
+
+      {ownerConsoleOpen && (
+        <OwnerTelemetryModal onClose={() => setOwnerConsoleOpen(false)} />
+      )}
+
+      {globalMapOpen && (
+        <GlobalRelayMapModal
+          broadcastLocation={settings.broadcastLocation ?? true}
+          reducedMotion={settings.reducedMotion}
+          onToggleBroadcast={() => {
+            const next = !(settings.broadcastLocation ?? true);
+            setTelemetryShareGeo(next);
+            updateSettings({ broadcastLocation: next });
+            trackTelemetryEvent('heartbeat', {
+              episodeId: episode.id,
+              detail: screen,
+              cycle: state.cycleCount ?? 1,
+            });
+          }}
+          onClose={() => setGlobalMapOpen(false)}
         />
       )}
 
@@ -4194,6 +4298,7 @@ export default function App() {
           }}
           onResetTimeline={handleResetTimeline}
           onOpenDebugInspector={import.meta.env.DEV ? () => setPsychDebugOpen(true) : undefined}
+          onOpenGlobalMap={() => setGlobalMapOpen(true)}
         />
       )}
 
