@@ -26,6 +26,7 @@ export type TelemetryEventType =
   | 'puzzle_solved'
   | 'ending_reached'
   | 'arcade_played'
+  | 'episode_share'
   | 'heartbeat';
 
 type FirestoreMilestoneType =
@@ -102,22 +103,35 @@ export function getClientTimeZone(): string {
   }
 }
 
+let isReturningVisitorCached: boolean | null = null;
+
 export function getTelemetryVisitorId(): string {
   if (cachedVisitorId) return cachedVisitorId;
   try {
     const existing = window.localStorage.getItem(VISITOR_STORAGE_KEY);
     if (existing && /^[a-zA-Z0-9_-]{8,64}$/.test(existing)) {
       cachedVisitorId = existing;
+      if (isReturningVisitorCached === null) {
+        const currentSess = window.sessionStorage.getItem(SESSION_STORAGE_KEY);
+        isReturningVisitorCached = !currentSess;
+      }
       return existing;
     }
     const created = makeRandomToken('vis');
     window.localStorage.setItem(VISITOR_STORAGE_KEY, created);
     cachedVisitorId = created;
+    isReturningVisitorCached = false;
     return created;
   } catch {
     cachedVisitorId = makeRandomToken('vis');
+    isReturningVisitorCached = false;
     return cachedVisitorId;
   }
+}
+
+export function isReturningTelemetryVisitor(): boolean {
+  getTelemetryVisitorId();
+  return Boolean(isReturningVisitorCached);
 }
 
 export function getTelemetrySessionId(): string {
@@ -262,6 +276,7 @@ export function trackTelemetryEvent(
   }
 
   const visitorId = getTelemetryVisitorId();
+  const isReturning = isReturningTelemetryVisitor();
   const sessionId = getTelemetrySessionId();
   const deviceType = detectDeviceType();
   const referrerHost = getReferrerHost();
@@ -289,6 +304,7 @@ export function trackTelemetryEvent(
       cycle,
       shareGeo,
       timeZone,
+      isReturning,
     }),
   })
     .then(async (res) => {

@@ -25,6 +25,7 @@ const ALLOWED_EVENTS = new Set([
   'puzzle_solved',
   'ending_reached',
   'arcade_played',
+  'episode_share',
   'heartbeat',
 ]);
 const ALLOWED_DEVICES = new Set(['mobile', 'tablet', 'desktop']);
@@ -98,6 +99,30 @@ interface LiveEventEntry {
   cycle: number;
 }
 
+interface SessionEngagementRecord {
+  sessionId: string;
+  visitorId: string;
+  isReturning: boolean;
+  channel: string;
+  startedAt: number;
+  lastSeenAt: number;
+  eventsCount: number;
+  visitedEpisodes: Set<string>;
+  puzzlesSolvedCount: number;
+  assistSolvesCount: number;
+  endingsCount: number;
+  sharesCount: number;
+  arcadeCount: number;
+}
+
+interface HourlyBucket {
+  hourKey: string; // YYYY-MM-DDTHH
+  label: string;   // HH:00
+  sessions: number;
+  events: number;
+  puzzles: number;
+}
+
 interface DailyStat {
   date: string;
   httpHits: number;
@@ -109,14 +134,20 @@ interface DailyStat {
 const SERVER_STARTED_AT = Date.now();
 const MAX_RECENT_EVENTS = 160;
 const MAX_ACTIVE_SESSIONS = 2000;
+const MAX_SESSION_RECORDS = 1500;
 const SESSION_TTL_MS = 90_000;
 const GEO_RECENT_TTL_MS = 24 * 60 * 60 * 1000;
 const MAX_GEO_BUCKETS = 450;
 const MAX_UNIQUE_TRACKED = 20_000;
 
 let totalHttpPageHits = 0;
+let directSolveCount = 0;
+let assistSolveCount = 0;
+let totalShares = 0;
 const uniqueVisitorIds = new Set<string>();
+const seenReturningVisitorIds = new Set<string>();
 const activeSessions = new Map<string, ActiveSession>();
+const sessionRecords = new Map<string, SessionEngagementRecord>();
 const recentGeoBuckets = new Map<string, RecentGeoBucket>();
 const recentEvents: LiveEventEntry[] = [];
 const eventCounts: Record<string, number> = {};
@@ -129,7 +160,13 @@ const deviceCounts: Record<string, number> = {};
 const browserCounts: Record<string, number> = {};
 const osCounts: Record<string, number> = {};
 const referrerCounts: Record<string, number> = {};
+const channelCounts: Record<string, number> = {};
 const countryCounts: Record<string, number> = {};
+const cityCounts: Record<string, number> = {};
+const sharesByEpisode: Record<string, number> = {};
+const shareMethodCounts: Record<string, number> = {};
+const cycleCounts: Record<string, number> = {};
+const hourlyStats = new Map<string, HourlyBucket>();
 const dailyStats = new Map<string, DailyStat>();
 
 // Sliding-window rate limiter per coarse bucket for public ingest routes
@@ -154,6 +191,40 @@ function checkRateLimit(bucketKey: string, limitPerMin = 120): boolean {
 
 function getTodayKey(): string {
   return new Date().toISOString().slice(0, 10);
+}
+
+function getHourKey(ts = Date.now()): { hourKey: string; label: string } {
+  const iso = new Date(ts).toISOString();
+  const hourKey = iso.slice(0, 13);
+  const label = `${iso.slice(11, 13)}:00`;
+  return { hourKey, label };
+}
+
+function ensureHourlyStat(ts = Date.now()): HourlyBucket {
+  const { hourKey, label } = getHourKey(ts);
+  let entry = hourlyStats.get(hourKey);
+  if (!entry) {
+    if (hourlyStats.size >= 48) {
+      const oldestKey = hourlyStats.keys().next().value;
+      if (oldestKey) hourlyStats.delete(oldestKey);
+    }
+    entry = { hourKey, label, sessions: 0, events: 0, puzzles: 0 };
+    hourlyStats.set(hourKey, entry);
+  }
+  return entry;
+}
+
+function classifyChannel(referrerHost: string): string {
+  const host = (referrerHost || 'direct').toLowerCase();
+  if (host === 'direct' || !host) return 'Direct';
+  if (host === 'internal') return 'Internal';
+  if (/(google\.|bing\.com|duckduckgo\.|yahoo\.|search\.|ecosia\.|yandex\.|baidu\.)/.test(host)) {
+    return 'Organic Search';
+  }
+  if (/(twitter\.com|x\.com|t\.co|reddit\.com|instagram\.com|facebook\.com|l\.instagram|fb\.|tiktok\.com|threads\.net|discord\.com|discord\.gg|youtube\.com|youtu\.be|linkedin\.com)/.test(host)) {
+    return 'Social Media';
+  }
+  return 'Referral';
 }
 
 function ensureDailyStat(dateKey: string): DailyStat {
@@ -452,9 +523,17 @@ async function startServer(): Promise<void> {
     const now = Date.now();
     pruneExpiredSessions(now);
 
+    const priorBootVisitor = uniqueVisitorIds.has(visitorId);
+    const clientReturning = body.isReturning === true;
+    const isReturningSession = priorBootVisitor || clientReturning;
     if (uniqueVisitorIds.size < MAX_UNIQUE_TRACKED) {
       uniqueVisitorIds.add(visitorId);
     }
+    if (isReturningSession && seenReturningVisitorIds.size < MAX_UNIQUE_TRACKED) {
+      seenReturningVisitorIds.add(visitorId);
+    }
+
+    const channel = classifyChannel(referrerHost);
 
     let session = activeSessions.get(sessionId);
     if (!session) {
@@ -480,12 +559,39 @@ async function startServer(): Promise<void> {
       activeSessions.set(sessionId, session);
     }
 
+    let engagementRec = sessionRecords.get(sessionId);
+    if (!engagementRec) {
+      if (sessionRecords.size >= MAX_SESSION_RECORDS) {
+        const oldestSid = sessionRecords.keys().next().value;
+        if (oldestSid) sessionRecords.delete(oldestSid);
+      }
+      engagementRec = {
+        sessionId,
+        visitorId,
+        isReturning: isReturningSession,
+        channel,
+        startedAt: now,
+        lastSeenAt: now,
+        eventsCount: 0,
+        visitedEpisodes: new Set<string>(),
+        puzzlesSolvedCount: 0,
+        assistSolvesCount: 0,
+        endingsCount: 0,
+        sharesCount: 0,
+        arcadeCount: 0,
+      };
+      sessionRecords.set(sessionId, engagementRec);
+    }
+
     session.lastSeenAt = now;
     session.eventsCount += 1;
     session.cycle = cycleNum;
     session.geo = shareGeo ? resolvedGeo ?? session.geo : null;
     if (episodeId) session.currentEpisode = episodeId;
     if (eventType === 'screen_view' && detail) session.currentScreen = detail;
+
+    engagementRec.lastSeenAt = now;
+    if (episodeId) engagementRec.visitedEpisodes.add(episodeId);
 
     if (shareGeo && session.geo) {
       const bucketId = makeGeoBucketId(session.geo);
@@ -518,17 +624,26 @@ async function startServer(): Promise<void> {
     }
 
     if (eventType !== 'heartbeat') {
+      engagementRec.eventsCount += 1;
       incrementCounter(eventCounts, eventType);
       const today = ensureDailyStat(getTodayKey());
+      const hourBucket = ensureHourlyStat(now);
+      hourBucket.events += 1;
 
       if (eventType === 'session_start') {
         today.sessions += 1;
+        hourBucket.sessions += 1;
         incrementCounter(deviceCounts, deviceType);
         incrementCounter(browserCounts, ua.browser);
         incrementCounter(osCounts, ua.os);
         incrementCounter(referrerCounts, referrerHost);
+        incrementCounter(channelCounts, channel);
+        incrementCounter(cycleCounts, cycleNum > 1 ? `Cycle ${cycleNum}` : 'Cycle 1');
         if (session.geo) {
           incrementCounter(countryCounts, session.geo.countryName);
+          if (session.geo.city) {
+            incrementCounter(cityCounts, `${session.geo.city}, ${session.geo.countryCode}`, 160);
+          }
         }
       } else if (eventType === 'screen_view' && detail) {
         incrementCounter(screenViews, detail);
@@ -536,12 +651,28 @@ async function startServer(): Promise<void> {
         incrementCounter(episodeStarts, episodeId);
       } else if (eventType === 'puzzle_solved' && detail) {
         today.puzzlesSolved += 1;
+        hourBucket.puzzles += 1;
         incrementCounter(puzzlesSolved, detail);
+        if (detail.includes('_skip')) {
+          assistSolveCount += 1;
+          engagementRec.assistSolvesCount += 1;
+        } else {
+          directSolveCount += 1;
+        }
+        engagementRec.puzzlesSolvedCount += 1;
       } else if (eventType === 'ending_reached' && detail) {
         today.endingsReached += 1;
         incrementCounter(endingsReached, detail);
+        engagementRec.endingsCount += 1;
       } else if (eventType === 'arcade_played' && episodeId) {
         incrementCounter(arcadePlayed, episodeId);
+        engagementRec.arcadeCount += 1;
+      } else if (eventType === 'episode_share') {
+        totalShares += 1;
+        engagementRec.sharesCount += 1;
+        if (episodeId) incrementCounter(sharesByEpisode, episodeId, 24);
+        const methodKey = detail.split(':')[0] || 'share';
+        incrementCounter(shareMethodCounts, methodKey, 24);
       }
 
       recentEvents.unshift({
@@ -708,6 +839,61 @@ async function startServer(): Promise<void> {
         eventsCount: s.eventsCount,
       }));
 
+    const records = Array.from(sessionRecords.values());
+    const totalTrackedSessions = Math.max(records.length, eventCounts.session_start || 0);
+    const durationsSec = records
+      .map((r) => Math.max(0, Math.round((r.lastSeenAt - r.startedAt) / 1000)))
+      .sort((a, b) => a - b);
+    const avgSessionDurationSec =
+      durationsSec.length > 0
+        ? Math.round(durationsSec.reduce((acc, s) => acc + s, 0) / durationsSec.length)
+        : 0;
+    const medianSessionDurationSec =
+      durationsSec.length > 0
+        ? durationsSec[Math.floor(durationsSec.length / 2)]
+        : 0;
+
+    let engagedCount = 0;
+    let bounceCount = 0;
+    let totalEventsAcrossSessions = 0;
+    let totalEpisodesAcrossSessions = 0;
+    let sessionsWithEnding = 0;
+    let returningSessionCount = 0;
+
+    for (const r of records) {
+      const durSec = (r.lastSeenAt - r.startedAt) / 1000;
+      const isEngaged =
+        durSec >= 30 ||
+        r.visitedEpisodes.size >= 2 ||
+        r.puzzlesSolvedCount >= 1 ||
+        r.endingsCount >= 1 ||
+        r.sharesCount >= 1 ||
+        r.arcadeCount >= 1;
+      if (isEngaged) engagedCount += 1;
+      else if (r.eventsCount <= 2 && durSec < 15) bounceCount += 1;
+
+      if (r.isReturning) returningSessionCount += 1;
+      if (r.endingsCount > 0) sessionsWithEnding += 1;
+      totalEventsAcrossSessions += r.eventsCount;
+      totalEpisodesAcrossSessions += r.visitedEpisodes.size;
+    }
+
+    const denom = Math.max(1, records.length);
+    const returningVisitorsCount = seenReturningVisitorIds.size;
+    const newVisitorsCount = Math.max(0, uniqueVisitorIds.size - returningVisitorsCount);
+    const totalPuzzleAll = directSolveCount + assistSolveCount;
+
+    // Build chronological last 24h hourly strip
+    const hourly24h: HourlyBucket[] = [];
+    for (let i = 23; i >= 0; i -= 1) {
+      const slotTs = now - i * 3600_000;
+      const { hourKey, label } = getHourKey(slotTs);
+      const found = hourlyStats.get(hourKey);
+      hourly24h.push(
+        found ? { ...found } : { hourKey, label, sessions: 0, events: 0, puzzles: 0 }
+      );
+    }
+
     res.json({
       serverStartedAt: new Date(SERVER_STARTED_AT).toISOString(),
       uptimeSec: Math.floor((now - SERVER_STARTED_AT) / 1000),
@@ -724,7 +910,41 @@ async function startServer(): Promise<void> {
       browserCounts,
       osCounts,
       referrerCounts,
+      channelCounts,
       countryCounts,
+      cityCounts,
+      sharesByEpisode,
+      shareMethodCounts,
+      cycleCounts,
+      hourly24h,
+      gaSummary: {
+        totalSessionsSinceBoot: totalTrackedSessions,
+        newVisitorsCount,
+        returningVisitorsCount,
+        returningSessionRatePct: records.length
+          ? Math.round((returningSessionCount / denom) * 1000) / 10
+          : 0,
+        engagedSessionsCount: engagedCount,
+        engagementRatePct: records.length ? Math.round((engagedCount / denom) * 1000) / 10 : 0,
+        bounceRatePct: records.length ? Math.round((bounceCount / denom) * 1000) / 10 : 0,
+        avgSessionDurationSec,
+        medianSessionDurationSec,
+        eventsPerSession: records.length
+          ? Math.round((totalEventsAcrossSessions / denom) * 10) / 10
+          : 0,
+        episodesPerSession: records.length
+          ? Math.round((totalEpisodesAcrossSessions / denom) * 10) / 10
+          : 0,
+        directSolveCount,
+        assistSolveCount,
+        directSolveRatePct: totalPuzzleAll
+          ? Math.round((directSolveCount / totalPuzzleAll) * 1000) / 10
+          : 100,
+        totalShares,
+        endingConversionPct: records.length
+          ? Math.round((sessionsWithEnding / denom) * 1000) / 10
+          : 0,
+      },
       daily: Array.from(dailyStats.values()),
       liveSessions,
       recentEvents,
@@ -734,8 +954,13 @@ async function startServer(): Promise<void> {
   // Owner-only: reset in-memory Express live buffer
   app.post('/api/owner/reset', requireOwner, (_req, res) => {
     totalHttpPageHits = 0;
+    directSolveCount = 0;
+    assistSolveCount = 0;
+    totalShares = 0;
     uniqueVisitorIds.clear();
+    seenReturningVisitorIds.clear();
     activeSessions.clear();
+    sessionRecords.clear();
     recentGeoBuckets.clear();
     recentEvents.length = 0;
     for (const bucket of [
@@ -749,10 +974,16 @@ async function startServer(): Promise<void> {
       browserCounts,
       osCounts,
       referrerCounts,
+      channelCounts,
       countryCounts,
+      cityCounts,
+      sharesByEpisode,
+      shareMethodCounts,
+      cycleCounts,
     ]) {
       for (const k of Object.keys(bucket)) delete bucket[k];
     }
+    hourlyStats.clear();
     dailyStats.clear();
     res.json({ ok: true, resetAt: new Date().toISOString() });
   });

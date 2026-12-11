@@ -17,26 +17,35 @@ import { auth, db, googleProvider } from '../../firebase';
 import { OperationType, handleFirestoreError } from '../../firestoreErrors';
 import { OscilloscopeCanvas } from '../visuals/SignalVisualizers';
 import {
+  CampaignFunnelExploration,
+  CohortQualitySplitCard,
   DonutDistributionChart,
   EpisodeFunnelMatrix,
   HorizontalBarBreakdown,
+  HourlyHeatmapStrip,
   SignalActivityChart,
   resolveEndingTitle,
   resolvePuzzleTitle,
+  type HourlyActivitySlot,
   type TimeSeriesBucket,
 } from './TelemetryCharts';
 import {
   Activity,
+  Award,
+  Clock,
   Cloud,
   Download,
+  FileSpreadsheet,
+  Globe2,
   Lock,
   LogOut,
   Radio,
   RefreshCw,
   Search,
-  Server,
+  Share2,
   ShieldAlert,
   Trash2,
+  TrendingUp,
   Users,
   X,
 } from 'lucide-react';
@@ -73,6 +82,25 @@ interface ExpressLiveEvent {
   cycle: number;
 }
 
+interface ExpressGaSummary {
+  totalSessionsSinceBoot: number;
+  newVisitorsCount: number;
+  returningVisitorsCount: number;
+  returningSessionRatePct: number;
+  engagedSessionsCount: number;
+  engagementRatePct: number;
+  bounceRatePct: number;
+  avgSessionDurationSec: number;
+  medianSessionDurationSec: number;
+  eventsPerSession: number;
+  episodesPerSession: number;
+  directSolveCount: number;
+  assistSolveCount: number;
+  directSolveRatePct: number;
+  totalShares: number;
+  endingConversionPct: number;
+}
+
 interface ExpressStatsPayload {
   serverStartedAt: string;
   uptimeSec: number;
@@ -89,6 +117,14 @@ interface ExpressStatsPayload {
   browserCounts: Record<string, number>;
   osCounts: Record<string, number>;
   referrerCounts: Record<string, number>;
+  channelCounts?: Record<string, number>;
+  countryCounts?: Record<string, number>;
+  cityCounts?: Record<string, number>;
+  sharesByEpisode?: Record<string, number>;
+  shareMethodCounts?: Record<string, number>;
+  cycleCounts?: Record<string, number>;
+  hourly24h?: HourlyActivitySlot[];
+  gaSummary?: ExpressGaSummary;
   daily: {
     date: string;
     httpHits: number;
@@ -113,11 +149,21 @@ interface FirestoreTelemetryRow {
   createdAtMs: number;
 }
 
+interface FirestoreWorldSignalRow {
+  countryCode: string;
+  countryName: string;
+  city: string;
+  episodeId: string;
+  createdAtMs: number;
+}
+
 interface OwnerConfigDoc {
   trackingEnabled: boolean;
   retentionDays: number;
   note: string;
 }
+
+type OperatorTab = 'overview' | 'acquisition' | 'behavior' | 'live' | 'cloud' | 'settings';
 
 function formatDuration(sec: number): string {
   if (sec < 60) return `${sec}s`;
@@ -136,10 +182,38 @@ function topEntries(record: Record<string, number>, max = 8): [string, number][]
 
 function mergeCounts(
   primary: Record<string, number>,
-  secondary: Record<string, number>,
+  secondary: Record<string, number>
 ): Record<string, number> {
   if (Object.keys(primary).length > 0) return primary;
   return secondary;
+}
+
+function classifyChannelClient(referrerHost: string): string {
+  const host = (referrerHost || 'direct').toLowerCase();
+  if (!host || host === 'direct') return 'Direct';
+  if (host === 'internal') return 'Internal';
+  if (/(google\.|bing\.com|duckduckgo\.|yahoo\.|search\.|ecosia\.|yandex\.|baidu\.)/.test(host)) {
+    return 'Organic Search';
+  }
+  if (
+    /(twitter\.com|x\.com|t\.co|reddit\.com|instagram\.com|facebook\.com|l\.instagram|fb\.|tiktok\.com|threads\.net|discord\.com|discord\.gg|youtube\.com|youtu\.be|linkedin\.com)/.test(
+      host
+    )
+  ) {
+    return 'Social Media';
+  }
+  return 'Referral';
+}
+
+function escapeCsvCell(value: string | number): string {
+  let str = String(value ?? '');
+  if (/^[=+\-@\t\r]/.test(str)) {
+    str = `'${str}`;
+  }
+  if (/[",\n\r]/.test(str)) {
+    return `"${str.replace(/"/g, '""')}"`;
+  }
+  return str;
 }
 
 export function OwnerTelemetryModal({ onClose }: { onClose: () => void }) {
@@ -153,6 +227,7 @@ export function OwnerTelemetryModal({ onClose }: { onClose: () => void }) {
   const [expressStats, setExpressStats] = useState<ExpressStatsPayload | null>(null);
   const [cloudTotalCount, setCloudTotalCount] = useState<number>(0);
   const [cloudRows, setCloudRows] = useState<FirestoreTelemetryRow[]>([]);
+  const [worldSignalRows, setWorldSignalRows] = useState<FirestoreWorldSignalRow[]>([]);
   const [ownerConfig, setOwnerConfig] = useState<OwnerConfigDoc>({
     trackingEnabled: true,
     retentionDays: 90,
@@ -160,7 +235,7 @@ export function OwnerTelemetryModal({ onClose }: { onClose: () => void }) {
   });
   const [savingNote, setSavingNote] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
-  const [activeTab, setActiveTab] = useState<'overview' | 'live' | 'cloud' | 'settings'>('overview');
+  const [activeTab, setActiveTab] = useState<OperatorTab>('overview');
   const [chartWindow, setChartWindow] = useState<'hourly' | 'daily'>('hourly');
   const [clientDimension, setClientDimension] = useState<'device' | 'browser' | 'os'>('device');
   const [eventFilter, setEventFilter] = useState<string>('all');
@@ -178,7 +253,7 @@ export function OwnerTelemetryModal({ onClose }: { onClose: () => void }) {
   }, []);
 
   const isVerifiedOwner = Boolean(
-    user && user.emailVerified && user.email?.trim().toLowerCase() === OWNER_EMAIL,
+    user && user.emailVerified && user.email?.trim().toLowerCase() === OWNER_EMAIL
   );
 
   const refreshExpressOnly = useCallback(async () => {
@@ -225,7 +300,7 @@ export function OwnerTelemetryModal({ onClose }: { onClose: () => void }) {
         const q = query(
           collection(db, 'telemetry_events'),
           orderBy('createdAt', 'desc'),
-          limit(250),
+          limit(400)
         );
         const snap = await getDocs(q);
         const rows: FirestoreTelemetryRow[] = snap.docs.map((d) => {
@@ -247,6 +322,29 @@ export function OwnerTelemetryModal({ onClose }: { onClose: () => void }) {
         setCloudRows(rows);
       } catch (err) {
         handleFirestoreError(err, OperationType.LIST, 'telemetry_events');
+      }
+
+      try {
+        const wq = query(
+          collection(db, 'world_signals'),
+          orderBy('createdAt', 'desc'),
+          limit(150)
+        );
+        const wSnap = await getDocs(wq);
+        const wRows: FirestoreWorldSignalRow[] = wSnap.docs.map((d) => {
+          const raw = d.data() as Record<string, unknown>;
+          const ts = raw.createdAt as Timestamp | undefined;
+          return {
+            countryCode: String(raw.countryCode || 'US'),
+            countryName: String(raw.countryName || 'Unknown'),
+            city: String(raw.city || ''),
+            episodeId: String(raw.episodeId || ''),
+            createdAtMs: ts && typeof ts.toMillis === 'function' ? ts.toMillis() : Date.now(),
+          };
+        });
+        setWorldSignalRows(wRows);
+      } catch {
+        // Non-fatal fallback: geo still populates from Express telemetry
       }
 
       try {
@@ -302,6 +400,7 @@ export function OwnerTelemetryModal({ onClose }: { onClose: () => void }) {
     await signOut(auth);
     setExpressStats(null);
     setCloudRows([]);
+    setWorldSignalRows([]);
   };
 
   const handleSaveConfig = async () => {
@@ -348,12 +447,46 @@ export function OwnerTelemetryModal({ onClose }: { onClose: () => void }) {
       cloudSampleCount: cloudRows.length,
       cloudTotalCount,
       cloudSampleEvents: cloudRows,
+      worldSignalsSample: worldSignalRows,
     };
     const blob = new Blob([JSON.stringify(report, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `signal-1986-operator-telemetry-${new Date().toISOString().slice(0, 10)}.json`;
+    a.download = `signal-1986-ga-insights-${new Date().toISOString().slice(0, 10)}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleExportCsv = () => {
+    const headers = [
+      'Timestamp',
+      'EventType',
+      'EpisodeId',
+      'Detail',
+      'Device',
+      'Referrer',
+      'Cycle',
+      'VisitorId',
+      'SessionId',
+    ];
+    const rows = cloudRows.map((r) => [
+      new Date(r.createdAtMs).toISOString(),
+      r.eventType,
+      r.episodeId,
+      r.detail,
+      r.deviceType,
+      r.referrerHost,
+      r.cycle,
+      r.visitorId,
+      r.sessionId,
+    ]);
+    const csvLines = [headers, ...rows].map((line) => line.map(escapeCsvCell).join(','));
+    const blob = new Blob([csvLines.join('\n')], { type: 'text/csv;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `signal-1986-cloud-events-${new Date().toISOString().slice(0, 10)}.csv`;
     a.click();
     URL.revokeObjectURL(url);
   };
@@ -361,23 +494,65 @@ export function OwnerTelemetryModal({ onClose }: { onClose: () => void }) {
   const cloudSummary = useMemo(() => {
     const visitors = new Set<string>();
     const sessions = new Set<string>();
+    const sessionsByVisitor = new Map<string, Set<string>>();
+    const sessionBounds = new Map<
+      string,
+      { minMs: number; maxMs: number; events: number; eps: Set<string>; engagedAction: boolean }
+    >();
     const episodes: Record<string, number> = {};
     const puzzles: Record<string, number> = {};
     const endings: Record<string, number> = {};
     const devices: Record<string, number> = {};
     const referrers: Record<string, number> = {};
+    const channels: Record<string, number> = {};
     const arcade: Record<string, number> = {};
+    const cycles: Record<string, number> = {};
+    let directSolves = 0;
+    let assistSolves = 0;
 
     for (const r of cloudRows) {
       if (r.visitorId) visitors.add(r.visitorId);
-      if (r.sessionId) sessions.add(r.sessionId);
+      if (r.sessionId) {
+        sessions.add(r.sessionId);
+        if (r.visitorId) {
+          const vs = sessionsByVisitor.get(r.visitorId) ?? new Set<string>();
+          vs.add(r.sessionId);
+          sessionsByVisitor.set(r.visitorId, vs);
+        }
+        const cur = sessionBounds.get(r.sessionId) ?? {
+          minMs: r.createdAtMs,
+          maxMs: r.createdAtMs,
+          events: 0,
+          eps: new Set<string>(),
+          engagedAction: false,
+        };
+        cur.minMs = Math.min(cur.minMs, r.createdAtMs);
+        cur.maxMs = Math.max(cur.maxMs, r.createdAtMs);
+        cur.events += 1;
+        if (r.episodeId) cur.eps.add(r.episodeId);
+        if (
+          r.eventType === 'puzzle_solved' ||
+          r.eventType === 'ending_reached' ||
+          r.eventType === 'arcade_played'
+        ) {
+          cur.engagedAction = true;
+        }
+        sessionBounds.set(r.sessionId, cur);
+      }
+
       if (r.eventType === 'session_start') {
         devices[r.deviceType] = (devices[r.deviceType] || 0) + 1;
         referrers[r.referrerHost] = (referrers[r.referrerHost] || 0) + 1;
+        const ch = classifyChannelClient(r.referrerHost);
+        channels[ch] = (channels[ch] || 0) + 1;
+        const cycLabel = r.cycle > 1 ? `Cycle ${r.cycle}` : 'Cycle 1';
+        cycles[cycLabel] = (cycles[cycLabel] || 0) + 1;
       } else if (r.eventType === 'episode_start' && r.episodeId) {
         episodes[r.episodeId] = (episodes[r.episodeId] || 0) + 1;
       } else if (r.eventType === 'puzzle_solved' && r.detail) {
         puzzles[r.detail] = (puzzles[r.detail] || 0) + 1;
+        if (r.detail.includes('_skip')) assistSolves += 1;
+        else directSolves += 1;
       } else if (r.eventType === 'ending_reached' && r.detail) {
         endings[r.detail] = (endings[r.detail] || 0) + 1;
       } else if (r.eventType === 'arcade_played' && r.episodeId) {
@@ -385,17 +560,129 @@ export function OwnerTelemetryModal({ onClose }: { onClose: () => void }) {
       }
     }
 
+    let returningVisitors = 0;
+    for (const sSet of sessionsByVisitor.values()) {
+      if (sSet.size > 1) returningVisitors += 1;
+    }
+
+    let engagedSessions = 0;
+    let bounceSessions = 0;
+    const durations: number[] = [];
+    for (const sb of sessionBounds.values()) {
+      const durSec = Math.max(0, Math.round((sb.maxMs - sb.minMs) / 1000));
+      durations.push(durSec);
+      if (sb.engagedAction || sb.eps.size >= 2 || durSec >= 30) {
+        engagedSessions += 1;
+      } else if (sb.events <= 1) {
+        bounceSessions += 1;
+      }
+    }
+    durations.sort((a, b) => a - b);
+    const avgDurSec =
+      durations.length > 0
+        ? Math.round(durations.reduce((acc, s) => acc + s, 0) / durations.length)
+        : 0;
+    const medianDurSec = durations.length > 0 ? durations[Math.floor(durations.length / 2)] : 0;
+
+    const countries: Record<string, number> = {};
+    const cities: Record<string, number> = {};
+    for (const w of worldSignalRows) {
+      countries[w.countryName] = (countries[w.countryName] || 0) + 1;
+      if (w.city) {
+        const key = `${w.city}, ${w.countryCode}`;
+        cities[key] = (cities[key] || 0) + 1;
+      }
+    }
+
     return {
       uniqueVisitors: visitors.size,
+      newVisitors: Math.max(0, visitors.size - returningVisitors),
+      returningVisitors,
       uniqueSessions: sessions.size,
+      engagedSessions,
+      bounceSessions,
+      avgDurSec,
+      medianDurSec,
+      directSolves,
+      assistSolves,
       episodes,
       puzzles,
       endings,
       devices,
       referrers,
+      channels,
+      cycles,
+      countries,
+      cities,
       arcade,
     };
-  }, [cloudRows]);
+  }, [cloudRows, worldSignalRows]);
+
+  // Unified GA Metrics (Express live + Cloud historical fallback/merge)
+  const gaKpis = useMemo(() => {
+    const exp = expressStats?.gaSummary;
+    const totalVisitors = Math.max(
+      expressStats?.uniqueVisitorsSinceBoot ?? 0,
+      cloudSummary.uniqueVisitors
+    );
+    const totalSessions = Math.max(
+      exp?.totalSessionsSinceBoot ?? 0,
+      cloudSummary.uniqueSessions
+    );
+    const returningVisitors = Math.max(
+      exp?.returningVisitorsCount ?? 0,
+      cloudSummary.returningVisitors
+    );
+    const newVisitors = Math.max(0, totalVisitors - returningVisitors);
+    const returningRatePct =
+      totalVisitors > 0 ? Math.round((returningVisitors / totalVisitors) * 1000) / 10 : 0;
+
+    const hasExpressRecords = (exp?.totalSessionsSinceBoot ?? 0) > 0;
+    const engagementRatePct = hasExpressRecords
+      ? exp!.engagementRatePct
+      : cloudSummary.uniqueSessions > 0
+      ? Math.round((cloudSummary.engagedSessions / cloudSummary.uniqueSessions) * 1000) / 10
+      : 0;
+    const bounceRatePct = hasExpressRecords
+      ? exp!.bounceRatePct
+      : cloudSummary.uniqueSessions > 0
+      ? Math.round((cloudSummary.bounceSessions / cloudSummary.uniqueSessions) * 1000) / 10
+      : 0;
+
+    const avgDurationSec = hasExpressRecords ? exp!.avgSessionDurationSec : cloudSummary.avgDurSec;
+    const medianDurationSec = hasExpressRecords
+      ? exp!.medianSessionDurationSec
+      : cloudSummary.medianDurSec;
+    const eventsPerSession = hasExpressRecords
+      ? exp!.eventsPerSession
+      : cloudSummary.uniqueSessions > 0
+      ? Math.round((cloudRows.length / cloudSummary.uniqueSessions) * 10) / 10
+      : 0;
+
+    const directSolves = Math.max(exp?.directSolveCount ?? 0, cloudSummary.directSolves);
+    const assistSolves = Math.max(exp?.assistSolveCount ?? 0, cloudSummary.assistSolves);
+    const solveDenom = directSolves + assistSolves;
+    const directSolveRatePct =
+      solveDenom > 0 ? Math.round((directSolves / solveDenom) * 1000) / 10 : 100;
+
+    return {
+      totalVisitors,
+      newVisitors,
+      returningVisitors,
+      returningRatePct,
+      totalSessions,
+      engagementRatePct,
+      bounceRatePct,
+      avgDurationSec,
+      medianDurationSec,
+      eventsPerSession,
+      directSolves,
+      assistSolves,
+      directSolveRatePct,
+      totalShares: exp?.totalShares ?? 0,
+      endingConversionPct: exp?.endingConversionPct ?? 0,
+    };
+  }, [cloudRows.length, cloudSummary, expressStats?.gaSummary, expressStats?.uniqueVisitorsSinceBoot]);
 
   const activitySeries = useMemo<TimeSeriesBucket[]>(() => {
     if (chartWindow === 'daily') {
@@ -443,7 +730,7 @@ export function OwnerTelemetryModal({ onClose }: { onClose: () => void }) {
 
     for (const r of cloudRows) {
       const idx = buckets.findIndex(
-        (b) => r.createdAtMs >= b.startMs && r.createdAtMs < b.startMs + 3600_000,
+        (b) => r.createdAtMs >= b.startMs && r.createdAtMs < b.startMs + 3600_000
       );
       if (idx >= 0) {
         buckets[idx].events += 1;
@@ -475,22 +762,85 @@ export function OwnerTelemetryModal({ onClose }: { onClose: () => void }) {
     }));
   }, [chartWindow, cloudRows, expressStats]);
 
+  const hourly24hSlots = useMemo<HourlyActivitySlot[]>(() => {
+    if (expressStats?.hourly24h && expressStats.hourly24h.some((h) => h.events > 0)) {
+      return expressStats.hourly24h;
+    }
+    const now = Date.now();
+    const out: HourlyActivitySlot[] = [];
+    const cur = new Date(now);
+    cur.setUTCMinutes(0, 0, 0);
+    for (let i = 23; i >= 0; i--) {
+      const slotStart = cur.getTime() - i * 3600_000;
+      const iso = new Date(slotStart).toISOString();
+      const slot: HourlyActivitySlot = {
+        hourKey: iso.slice(0, 13),
+        label: `${iso.slice(11, 13)}:00`,
+        sessions: 0,
+        events: 0,
+        puzzles: 0,
+      };
+      for (const r of cloudRows) {
+        if (r.createdAtMs >= slotStart && r.createdAtMs < slotStart + 3600_000) {
+          slot.events += 1;
+          if (r.eventType === 'session_start') slot.sessions += 1;
+          if (r.eventType === 'puzzle_solved') slot.puzzles += 1;
+        }
+      }
+      out.push(slot);
+    }
+    return out;
+  }, [cloudRows, expressStats?.hourly24h]);
+
   const mergedEpisodes = useMemo(
     () => mergeCounts(cloudSummary.episodes, expressStats?.episodeStarts ?? {}),
-    [cloudSummary.episodes, expressStats],
+    [cloudSummary.episodes, expressStats]
   );
   const mergedPuzzles = useMemo(
     () => mergeCounts(cloudSummary.puzzles, expressStats?.puzzlesSolved ?? {}),
-    [cloudSummary.puzzles, expressStats],
+    [cloudSummary.puzzles, expressStats]
   );
   const mergedEndings = useMemo(
     () => mergeCounts(cloudSummary.endings, expressStats?.endingsReached ?? {}),
-    [cloudSummary.endings, expressStats],
+    [cloudSummary.endings, expressStats]
   );
   const mergedReferrers = useMemo(
     () => mergeCounts(expressStats?.referrerCounts ?? {}, cloudSummary.referrers),
-    [cloudSummary.referrers, expressStats],
+    [cloudSummary.referrers, expressStats]
   );
+  const mergedChannels = useMemo(
+    () => mergeCounts(expressStats?.channelCounts ?? {}, cloudSummary.channels),
+    [cloudSummary.channels, expressStats]
+  );
+  const mergedCountries = useMemo(
+    () => mergeCounts(expressStats?.countryCounts ?? {}, cloudSummary.countries),
+    [cloudSummary.countries, expressStats]
+  );
+  const mergedCities = useMemo(
+    () => mergeCounts(expressStats?.cityCounts ?? {}, cloudSummary.cities),
+    [cloudSummary.cities, expressStats]
+  );
+  const mergedCycles = useMemo(
+    () => mergeCounts(expressStats?.cycleCounts ?? {}, cloudSummary.cycles),
+    [cloudSummary.cycles, expressStats]
+  );
+
+  const campaignFunnelSteps = useMemo(() => {
+    const sess = gaKpis.totalSessions;
+    const s1e1 = mergedEpisodes.s1e1 ?? 0;
+    const s1Clear = mergedEpisodes.s1e5 ?? 0;
+    const s2Enter = mergedEpisodes.s2e1 ?? 0;
+    const s3Enter = mergedEpisodes.s3e1 ?? 0;
+    const endingTotal = Object.values(mergedEndings).reduce((a, b) => a + b, 0);
+    return [
+      { id: 'sess', label: 'Session Starts', count: Math.max(sess, s1e1) },
+      { id: 's1e1', label: 'S1 E1 Started', count: s1e1 },
+      { id: 's1e5', label: 'S1 Finale Reached', count: s1Clear },
+      { id: 's2e1', label: 'Season 2 Entered', count: s2Enter },
+      { id: 's3e1', label: 'Season 3 Entered', count: s3Enter },
+      { id: 'end', label: 'Ending Reached', count: endingTotal },
+    ];
+  }, [gaKpis.totalSessions, mergedEndings, mergedEpisodes]);
 
   const clientItems = useMemo(() => {
     if (clientDimension === 'browser') {
@@ -548,7 +898,7 @@ export function OwnerTelemetryModal({ onClose }: { onClose: () => void }) {
     >
       <div
         ref={panelRef}
-        className="my-auto flex max-h-[calc(100dvh-1.25rem)] w-full max-w-[1360px] flex-col overflow-hidden border border-[#283546] bg-[#070b11] shadow-2xl sm:max-h-[92dvh]"
+        className="my-auto flex max-h-[calc(100dvh-1.25rem)] w-full max-w-[1400px] flex-col overflow-hidden border border-[#283546] bg-[#070b11] shadow-2xl sm:max-h-[93dvh]"
       >
         {/* Top Operator Bar */}
         <div className="relative shrink-0 overflow-hidden border-b border-[#1c2635] bg-[#080d14] px-3 py-2.5 sm:px-6 sm:py-3.5">
@@ -574,8 +924,10 @@ export function OwnerTelemetryModal({ onClose }: { onClose: () => void }) {
               </div>
               <div className="min-w-0">
                 <div className="flex items-center gap-1.5 font-mono text-[10px] text-[#9aa7b8] sm:gap-2 sm:text-xs">
-                  <span className="shrink-0 text-[#d99b43]">86.6 FM Telemetry</span>
-                  <span aria-hidden="true" className="hidden sm:inline">·</span>
+                  <span className="shrink-0 text-[#d99b43]">GA4 · 86.6 FM INSIGHTS</span>
+                  <span aria-hidden="true" className="hidden sm:inline">
+                    ·
+                  </span>
                   <span className="hidden truncate font-mono sm:inline">{OWNER_EMAIL}</span>
                   {expressStats && isVerifiedOwner && (
                     <>
@@ -590,7 +942,7 @@ export function OwnerTelemetryModal({ onClose }: { onClose: () => void }) {
                   id="ownerTelemetryTitle"
                   className="truncate font-display text-lg font-semibold leading-tight tracking-tight text-[#f0f4f8] sm:text-2xl"
                 >
-                  Signal 1986 Operator Console
+                  Signal 1986 Operator Analytics
                 </h2>
               </div>
             </div>
@@ -619,7 +971,9 @@ export function OwnerTelemetryModal({ onClose }: { onClose: () => void }) {
                     aria-label="Refresh telemetry"
                     className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center gap-1.5 whitespace-nowrap shrink-0 border border-[#222e3e] bg-[#0c121b] px-2.5 py-1.5 font-mono text-xs text-[#dce3ec] transition-colors touch-manipulation hover:border-[#d99b43] hover:text-[#f0f4f8] disabled:opacity-50 sm:min-h-[36px] sm:min-w-0 sm:px-3"
                   >
-                    <RefreshCw className={`h-3.5 w-3.5 text-[#5ba4a4] ${loadingData ? 'animate-spin' : ''}`} />
+                    <RefreshCw
+                      className={`h-3.5 w-3.5 text-[#5ba4a4] ${loadingData ? 'animate-spin' : ''}`}
+                    />
                     <span className="hidden sm:inline">Refresh</span>
                   </button>
                   <button
@@ -629,7 +983,7 @@ export function OwnerTelemetryModal({ onClose }: { onClose: () => void }) {
                     className="hidden items-center gap-1.5 whitespace-nowrap shrink-0 border border-[#222e3e] bg-[#0c121b] px-3 py-1.5 font-mono text-xs text-[#dce3ec] transition-colors hover:border-[#d99b43] hover:text-[#f0f4f8] lg:inline-flex disabled:opacity-50"
                   >
                     <Download className="h-3.5 w-3.5 text-[#d99b43]" />
-                    Export
+                    JSON
                   </button>
                   <button
                     type="button"
@@ -658,12 +1012,14 @@ export function OwnerTelemetryModal({ onClose }: { onClose: () => void }) {
         <div className="min-h-0 flex-1 overflow-y-auto cockpit-scroll p-3 sm:p-5 lg:p-6">
           {!authReady ? (
             <div className="space-y-4 py-8">
-              <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-                {[0, 1, 2, 3].map((i) => (
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+                {[0, 1, 2, 3, 4, 5].map((i) => (
                   <div key={i} className="h-24 animate-pulse border border-[#1a2330] bg-[#0b1017]" />
                 ))}
               </div>
-              <p className="text-center font-mono text-xs text-[#9aa7b8]">Checking operator session...</p>
+              <p className="text-center font-mono text-xs text-[#9aa7b8]">
+                Checking operator session...
+              </p>
             </div>
           ) : !user ? (
             <div className="mx-auto my-6 max-w-md space-y-5 border border-[#1f2937] bg-[#0b1017] p-6 text-center sm:p-7">
@@ -671,9 +1027,12 @@ export function OwnerTelemetryModal({ onClose }: { onClose: () => void }) {
                 <Lock className="h-5 w-5" />
               </div>
               <div>
-                <h3 className="font-display text-2xl font-semibold text-[#f0f4f8]">Private Operator Access</h3>
+                <h3 className="font-display text-2xl font-semibold text-[#f0f4f8]">
+                  Private Operator Access
+                </h3>
                 <p className="mt-2 text-sm leading-relaxed text-[#a9b4c2]">
-                  Sign in with <span className="font-mono text-[#eab867]">{OWNER_EMAIL}</span> to inspect live Express server visitor telemetry and persistent Firestore analytics.
+                  Sign in with <span className="font-mono text-[#eab867]">{OWNER_EMAIL}</span> to
+                  inspect live Express server telemetry and persistent Firestore analytics.
                 </p>
               </div>
               {authError && (
@@ -695,7 +1054,10 @@ export function OwnerTelemetryModal({ onClose }: { onClose: () => void }) {
               <ShieldAlert className="mx-auto h-9 w-9 text-red-400" />
               <h3 className="font-display text-2xl font-semibold text-[#f0f4f8]">Access Denied</h3>
               <p className="text-sm leading-relaxed text-[#cbd5e1]">
-                Signed in as <span className="font-mono text-red-300">{user.email || 'unknown'}</span>. Both the Express backend and Firestore security rules allow operator telemetry only for the creator account.
+                Signed in as{' '}
+                <span className="font-mono text-red-300">{user.email || 'unknown'}</span>. Both the
+                Express backend and Firestore security rules allow operator telemetry only for the
+                creator account.
               </p>
               <button
                 type="button"
@@ -718,73 +1080,109 @@ export function OwnerTelemetryModal({ onClose }: { onClose: () => void }) {
                 </div>
               )}
 
-              {/* 4-Column KPI Strip */}
-              <div className="grid grid-cols-2 gap-2.5 sm:gap-3 lg:grid-cols-4">
-                <div className="border border-[#1e2937] bg-[#0b1017] p-3 sm:p-4">
-                  <div className="flex items-center justify-between text-[11px] text-[#9aa7b8] sm:text-xs">
-                    <span className="truncate">Active Players</span>
-                    <Activity className={`h-3.5 w-3.5 shrink-0 sm:h-4 sm:w-4 ${expressStats?.activeNow ? 'text-[#16a34a]' : 'text-[#5ba4a4]'}`} />
+              {/* GA4-Style 6-Card Executive KPI Strip */}
+              <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-6 lg:gap-3">
+                <div className="border border-[#1e2937] bg-[#0b1017] p-3 sm:p-3.5">
+                  <div className="flex items-center justify-between text-[11px] text-[#9aa7b8]">
+                    <span className="truncate">Active Live</span>
+                    <Activity
+                      className={`h-3.5 w-3.5 shrink-0 ${
+                        expressStats?.activeNow ? 'text-[#16a34a]' : 'text-[#5ba4a4]'
+                      }`}
+                    />
                   </div>
                   <div className="mt-1 flex items-baseline gap-2">
-                    <strong className="font-mono text-2xl font-semibold tabular-nums text-[#f0f4f8] sm:text-[1.75rem] lg:text-3xl">
+                    <strong className="font-mono text-2xl font-semibold tabular-nums text-[#f0f4f8]">
                       {expressStats?.activeNow ?? 0}
                     </strong>
                     {expressStats && expressStats.activeNow > 0 && (
-                      <span className="inline-flex items-center gap-1 font-mono text-[10px] text-[#4ade80] sm:text-[11px]">
+                      <span className="inline-flex items-center gap-1 font-mono text-[10px] text-[#4ade80]">
                         <span className="inline-block h-1.5 w-1.5 rounded-full bg-[#16a34a]" />
-                        Live
+                        Now
                       </span>
                     )}
                   </div>
-                  <p className="mt-0.5 truncate text-[11px] text-[#8f9cab] sm:text-xs">90s Express pulse</p>
-                </div>
-
-                <div className="border border-[#1e2937] bg-[#0b1017] p-3 sm:p-4">
-                  <div className="flex items-center justify-between text-[11px] text-[#9aa7b8] sm:text-xs">
-                    <span className="truncate">Server Page Hits</span>
-                    <Server className="h-3.5 w-3.5 shrink-0 text-[#d99b43] sm:h-4 sm:w-4" />
-                  </div>
-                  <strong className="mt-1 block font-mono text-2xl font-semibold tabular-nums text-[#f0f4f8] sm:text-[1.75rem] lg:text-3xl">
-                    {expressStats?.totalHttpPageHits ?? 0}
-                  </strong>
-                  <p className="mt-0.5 truncate text-[11px] text-[#8f9cab] sm:text-xs">First-party HTTP hits</p>
-                </div>
-
-                <div className="border border-[#1e2937] bg-[#0b1017] p-3 sm:p-4">
-                  <div className="flex items-center justify-between text-[11px] text-[#9aa7b8] sm:text-xs">
-                    <span className="truncate">Unique Visitors</span>
-                    <Users className="h-3.5 w-3.5 shrink-0 text-[#eab867] sm:h-4 sm:w-4" />
-                  </div>
-                  <strong className="mt-1 block font-mono text-2xl font-semibold tabular-nums text-[#f0f4f8] sm:text-[1.75rem] lg:text-3xl">
-                    {Math.max(expressStats?.uniqueVisitorsSinceBoot ?? 0, cloudSummary.uniqueVisitors)}
-                  </strong>
-                  <p className="mt-0.5 truncate font-mono text-[11px] tabular-nums text-[#8f9cab] sm:text-xs">
-                    {expressStats?.uniqueVisitorsSinceBoot ?? 0} boot · {cloudSummary.uniqueVisitors} cloud
+                  <p className="mt-0.5 truncate font-mono text-[10px] tabular-nums text-[#8f9cab]">
+                    {expressStats?.totalHttpPageHits ?? 0} HTTP hits
                   </p>
                 </div>
 
-                <div className="border border-[#1e2937] bg-[#0b1017] p-3 sm:p-4">
-                  <div className="flex items-center justify-between text-[11px] text-[#9aa7b8] sm:text-xs">
-                    <span className="truncate">Cloud Milestones</span>
-                    <Cloud className="h-3.5 w-3.5 shrink-0 text-[#70c7c4] sm:h-4 sm:w-4" />
+                <div className="border border-[#1e2937] bg-[#0b1017] p-3 sm:p-3.5">
+                  <div className="flex items-center justify-between text-[11px] text-[#9aa7b8]">
+                    <span className="truncate">Users &amp; Sessions</span>
+                    <Users className="h-3.5 w-3.5 shrink-0 text-[#eab867]" />
                   </div>
-                  <strong className="mt-1 block font-mono text-2xl font-semibold tabular-nums text-[#f0f4f8] sm:text-[1.75rem] lg:text-3xl">
-                    {cloudTotalCount}
+                  <strong className="mt-1 block font-mono text-2xl font-semibold tabular-nums text-[#f0f4f8]">
+                    {gaKpis.totalVisitors}
                   </strong>
-                  <p className="mt-0.5 truncate font-mono text-[11px] tabular-nums text-[#8f9cab] sm:text-xs">
-                    {totalPuzzlesSolved} solves · {totalEndingsReached} endings
+                  <p className="mt-0.5 truncate font-mono text-[10px] tabular-nums text-[#8f9cab]">
+                    {gaKpis.totalSessions} sess · {gaKpis.returningRatePct}% ret
+                  </p>
+                </div>
+
+                <div className="border border-[#1e2937] bg-[#0b1017] p-3 sm:p-3.5">
+                  <div className="flex items-center justify-between text-[11px] text-[#9aa7b8]">
+                    <span className="truncate">Engagement Rate</span>
+                    <TrendingUp className="h-3.5 w-3.5 shrink-0 text-[#77c294]" />
+                  </div>
+                  <strong className="mt-1 block font-mono text-2xl font-semibold tabular-nums text-[#f0f4f8]">
+                    {gaKpis.engagementRatePct}%
+                  </strong>
+                  <p className="mt-0.5 truncate font-mono text-[10px] tabular-nums text-[#8f9cab]">
+                    {gaKpis.bounceRatePct}% bounce · {gaKpis.eventsPerSession} ev/ses
+                  </p>
+                </div>
+
+                <div className="border border-[#1e2937] bg-[#0b1017] p-3 sm:p-3.5">
+                  <div className="flex items-center justify-between text-[11px] text-[#9aa7b8]">
+                    <span className="truncate">Avg Session Time</span>
+                    <Clock className="h-3.5 w-3.5 shrink-0 text-[#70c7c4]" />
+                  </div>
+                  <strong className="mt-1 block font-mono text-2xl font-semibold tabular-nums text-[#f0f4f8]">
+                    {formatDuration(gaKpis.avgDurationSec)}
+                  </strong>
+                  <p className="mt-0.5 truncate font-mono text-[10px] tabular-nums text-[#8f9cab]">
+                    Median {formatDuration(gaKpis.medianDurationSec)}
+                  </p>
+                </div>
+
+                <div className="border border-[#1e2937] bg-[#0b1017] p-3 sm:p-3.5">
+                  <div className="flex items-center justify-between text-[11px] text-[#9aa7b8]">
+                    <span className="truncate">Direct Solve Rate</span>
+                    <Award className="h-3.5 w-3.5 shrink-0 text-[#d99b43]" />
+                  </div>
+                  <strong className="mt-1 block font-mono text-2xl font-semibold tabular-nums text-[#f0f4f8]">
+                    {gaKpis.directSolveRatePct}%
+                  </strong>
+                  <p className="mt-0.5 truncate font-mono text-[10px] tabular-nums text-[#8f9cab]">
+                    {totalPuzzlesSolved} solves · {gaKpis.assistSolves} assist
+                  </p>
+                </div>
+
+                <div className="border border-[#1e2937] bg-[#0b1017] p-3 sm:p-3.5">
+                  <div className="flex items-center justify-between text-[11px] text-[#9aa7b8]">
+                    <span className="truncate">Endings &amp; Shares</span>
+                    <Share2 className="h-3.5 w-3.5 shrink-0 text-[#91c0ee]" />
+                  </div>
+                  <strong className="mt-1 block font-mono text-2xl font-semibold tabular-nums text-[#f0f4f8]">
+                    {totalEndingsReached}
+                  </strong>
+                  <p className="mt-0.5 truncate font-mono text-[10px] tabular-nums text-[#8f9cab]">
+                    {gaKpis.totalShares} cards shared · {cloudTotalCount} cloud
                   </p>
                 </div>
               </div>
 
-              {/* Navigation Tabs & Filters */}
+              {/* GA Workspace Navigation Tabs & Filters */}
               <div className="flex flex-col gap-2.5 border-b border-[#1c2635] pb-2.5 lg:flex-row lg:items-center lg:justify-between">
                 <div className="flex flex-nowrap gap-1.5 overflow-x-auto cockpit-scroll pb-0.5">
                   {(
                     [
-                      { id: 'overview', label: 'Analytics & Graphs' },
-                      { id: 'live', label: `Live (${expressStats?.activeNow ?? 0})` },
-                      { id: 'cloud', label: `Cloud (${cloudRows.length})` },
+                      { id: 'overview', label: 'Overview' },
+                      { id: 'acquisition', label: 'Acquisition & Geo' },
+                      { id: 'behavior', label: 'Behavior & Funnel' },
+                      { id: 'live', label: `Real-Time (${expressStats?.activeNow ?? 0})` },
+                      { id: 'cloud', label: `Cloud Archive (${cloudRows.length})` },
                       { id: 'settings', label: 'Controls' },
                     ] as const
                   ).map((t) => (
@@ -827,13 +1225,14 @@ export function OwnerTelemetryModal({ onClose }: { onClose: () => void }) {
                       <option value="puzzle_solved">Puzzles Solved</option>
                       <option value="ending_reached">Endings Reached</option>
                       <option value="arcade_played">Arcade Visits</option>
+                      {activeTab === 'live' && <option value="episode_share">Card Shares</option>}
                       {activeTab === 'live' && <option value="screen_view">Screen Views</option>}
                     </select>
                   </div>
                 )}
               </div>
 
-              {/* TAB 1: ANALYTICS & GRAPHS */}
+              {/* TAB 1: GA OVERVIEW */}
               {activeTab === 'overview' && (
                 <div className="space-y-4">
                   <div className="space-y-2">
@@ -879,44 +1278,106 @@ export function OwnerTelemetryModal({ onClose }: { onClose: () => void }) {
                     />
                   </div>
 
-                  <div className="grid gap-4 lg:grid-cols-[1.3fr_1fr]">
+                  <HourlyHeatmapStrip slots={hourly24hSlots} />
+
+                  <div className="grid gap-4 lg:grid-cols-2">
+                    <CohortQualitySplitCard
+                      newVisitors={gaKpis.newVisitors}
+                      returningVisitors={gaKpis.returningVisitors}
+                      directSolves={gaKpis.directSolves}
+                      assistSolves={gaKpis.assistSolves}
+                      engagedRatePct={gaKpis.engagementRatePct}
+                      bounceRatePct={gaKpis.bounceRatePct}
+                    />
+                    <DonutDistributionChart
+                      title="Acquisition Channel Grouping"
+                      items={topEntries(mergedChannels, 6)}
+                      centerLabel="Sessions"
+                      emptyLabel="Channel attribution populates on new session starts."
+                    />
+                  </div>
+                </div>
+              )}
+
+              {/* TAB 2: ACQUISITION, GEOGRAPHY & TECHNOLOGY */}
+              {activeTab === 'acquisition' && (
+                <div className="space-y-4">
+                  <div className="grid gap-4 lg:grid-cols-2">
+                    <DonutDistributionChart
+                      title="Acquisition Channels"
+                      items={topEntries(mergedChannels, 6)}
+                      centerLabel="Channels"
+                      emptyLabel="No session channel attributions yet."
+                    />
+                    <div>
+                      <div className="mb-2 flex items-center justify-end gap-1.5">
+                        {(
+                          [
+                            { id: 'device', label: 'Devices' },
+                            { id: 'browser', label: 'Browsers' },
+                            { id: 'os', label: 'OS' },
+                          ] as const
+                        ).map((dim) => (
+                          <button
+                            key={dim.id}
+                            type="button"
+                            onClick={() => setClientDimension(dim.id)}
+                            className={`inline-flex min-h-[40px] items-center whitespace-nowrap shrink-0 border px-3 font-mono text-[11px] transition-colors touch-manipulation sm:min-h-[30px] sm:px-2.5 ${
+                              clientDimension === dim.id
+                                ? 'border-[#5ba4a4] bg-[#5ba4a4]/15 text-[#70c7c4]'
+                                : 'border-[#1f2937] bg-[#0b1017] text-[#9aa7b8] hover:text-[#f0f4f8]'
+                            }`}
+                          >
+                            {dim.label}
+                          </button>
+                        ))}
+                      </div>
+                      <DonutDistributionChart
+                        title={`Client Technology (${clientDimension.toUpperCase()})`}
+                        items={clientItems}
+                        centerLabel={clientDimension}
+                        emptyLabel="Client distribution populates as new sessions connect."
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
+                    <HorizontalBarBreakdown
+                      title="Top Countries"
+                      subtitle="Coarse IP & world signal relay breakdown"
+                      items={topEntries(mergedCountries, 8)}
+                      accentColor="#70c7c4"
+                      emptyLabel="No country signals recorded yet."
+                    />
+                    <HorizontalBarBreakdown
+                      title="Top City Relays"
+                      subtitle="Anonymized city-level hubs"
+                      items={topEntries(mergedCities, 8)}
+                      accentColor="#d99b43"
+                      emptyLabel="City hubs appear as players connect with location pulse."
+                    />
+                    <HorizontalBarBreakdown
+                      title="Referrer Hostnames"
+                      subtitle="Source domains bringing visitors"
+                      items={topEntries(mergedReferrers, 8)}
+                      accentColor="#91c0ee"
+                      emptyLabel="No referrer data captured yet."
+                    />
+                  </div>
+                </div>
+              )}
+
+              {/* TAB 3: BEHAVIOR, RETENTION FUNNEL & ENGAGEMENT */}
+              {activeTab === 'behavior' && (
+                <div className="space-y-4">
+                  <CampaignFunnelExploration steps={campaignFunnelSteps} />
+
+                  <div className="grid gap-4 lg:grid-cols-[1.35fr_1fr]">
                     <EpisodeFunnelMatrix
                       episodeStarts={mergedEpisodes}
                       puzzlesSolved={mergedPuzzles}
                     />
-
                     <div className="space-y-4">
-                      <div>
-                        <div className="mb-2 flex items-center justify-end gap-1.5">
-                          {(
-                            [
-                              { id: 'device', label: 'Devices' },
-                              { id: 'browser', label: 'Browsers' },
-                              { id: 'os', label: 'OS' },
-                            ] as const
-                          ).map((dim) => (
-                            <button
-                              key={dim.id}
-                              type="button"
-                              onClick={() => setClientDimension(dim.id)}
-                              className={`inline-flex min-h-[40px] items-center whitespace-nowrap shrink-0 border px-3 font-mono text-[11px] transition-colors touch-manipulation sm:min-h-[30px] sm:px-2.5 ${
-                                clientDimension === dim.id
-                                  ? 'border-[#5ba4a4] bg-[#5ba4a4]/15 text-[#70c7c4]'
-                                  : 'border-[#1f2937] bg-[#0b1017] text-[#9aa7b8] hover:text-[#f0f4f8]'
-                              }`}
-                            >
-                              {dim.label}
-                            </button>
-                          ))}
-                        </div>
-                        <DonutDistributionChart
-                          title={`Player Environment (${clientDimension.toUpperCase()})`}
-                          items={clientItems}
-                          centerLabel={clientDimension}
-                          emptyLabel="Client distribution populates as new sessions connect."
-                        />
-                      </div>
-
                       <DonutDistributionChart
                         title="Endings Reached"
                         items={topEntries(mergedEndings, 6)}
@@ -924,40 +1385,46 @@ export function OwnerTelemetryModal({ onClose }: { onClose: () => void }) {
                         labelResolver={resolveEndingTitle}
                         emptyLabel="No Season 3 endings recorded yet."
                       />
+                      <DonutDistributionChart
+                        title="Campaign Cycle Depth"
+                        items={topEntries(mergedCycles, 5)}
+                        centerLabel="Sessions"
+                        emptyLabel="Cycle counts appear as investigators begin runs."
+                      />
                     </div>
                   </div>
 
                   <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
                     <HorizontalBarBreakdown
                       title="Top Puzzles Solved"
-                      subtitle="Completed directly or via assist"
-                      items={topEntries(mergedPuzzles, 6)}
+                      subtitle="Direct completions vs. guided assists"
+                      items={topEntries(mergedPuzzles, 8)}
                       accentColor="#5ba4a4"
                       labelResolver={resolvePuzzleTitle}
                       emptyLabel="No puzzles solved yet."
                     />
                     <HorizontalBarBreakdown
-                      title="Traffic Referrers"
-                      subtitle="Where visitors arrive from"
-                      items={topEntries(mergedReferrers, 6)}
-                      accentColor="#d99b43"
-                      emptyLabel="No referrer data captured yet."
+                      title="Episode Snapshot Shares"
+                      subtitle="Cards generated & shared to social apps"
+                      items={topEntries(expressStats?.sharesByEpisode ?? {}, 8)}
+                      accentColor="#eab867"
+                      emptyLabel="No episode snapshot cards shared in this server boot yet."
                     />
                     <HorizontalBarBreakdown
                       title="Screens & Arcade Visits"
-                      subtitle="Express route engagement"
+                      subtitle="Express screen & Orbit Arcade engagement"
                       items={topEntries(
                         mergeCounts(expressStats?.screenViews ?? {}, cloudSummary.arcade),
-                        6,
+                        8
                       )}
-                      accentColor="#eab867"
+                      accentColor="#91c0ee"
                       emptyLabel="No screen transitions recorded yet."
                     />
                   </div>
                 </div>
               )}
 
-              {/* TAB 2: EXPRESS LIVE SESSIONS */}
+              {/* TAB 4: EXPRESS REAL-TIME */}
               {activeTab === 'live' && (
                 <div className="space-y-4">
                   <div className="border border-[#1e2937] bg-[#0b1017] p-3.5 sm:p-5">
@@ -999,7 +1466,9 @@ export function OwnerTelemetryModal({ onClose }: { onClose: () => void }) {
                               <td className="hidden py-2 pr-3 text-[#9aa7b8] md:table-cell">
                                 {s.deviceType} / {s.os} / {s.browser}
                               </td>
-                              <td className="hidden py-2 pr-3 text-[#9aa7b8] sm:table-cell">{s.referrerHost}</td>
+                              <td className="hidden py-2 pr-3 text-[#9aa7b8] sm:table-cell">
+                                {s.referrerHost}
+                              </td>
                               <td className="py-2 text-right tabular-nums text-[#70c7c4]">
                                 {formatDuration(s.durationSec)} · {s.idleSec}s ago
                               </td>
@@ -1008,7 +1477,8 @@ export function OwnerTelemetryModal({ onClose }: { onClose: () => void }) {
                           {(expressStats?.liveSessions.length ?? 0) === 0 && (
                             <tr>
                               <td colSpan={5} className="py-8 text-center text-[#939fae]">
-                                No active sessions in the last 90 seconds. Click Refresh to poll Express.
+                                No active sessions in the last 90 seconds. Click Refresh to poll
+                                Express.
                               </td>
                             </tr>
                           )}
@@ -1028,10 +1498,16 @@ export function OwnerTelemetryModal({ onClose }: { onClose: () => void }) {
                           className="flex flex-wrap items-center justify-between gap-2 border-b border-[#131b26] py-1.5 hover:bg-[#101722]"
                         >
                           <div className="flex flex-wrap items-center gap-2">
-                            <span className="tabular-nums text-[#939fae]">{ev.timestamp.slice(11, 19)}</span>
+                            <span className="tabular-nums text-[#939fae]">
+                              {ev.timestamp.slice(11, 19)}
+                            </span>
                             <span className="text-[#eab867]">{ev.eventType}</span>
-                            <span aria-hidden="true" className="text-[#39495e]">·</span>
-                            <span className="text-[#e6eaef]">{ev.detail || ev.episodeId || 'root'}</span>
+                            <span aria-hidden="true" className="text-[#39495e]">
+                              ·
+                            </span>
+                            <span className="text-[#e6eaef]">
+                              {ev.detail || ev.episodeId || 'root'}
+                            </span>
                           </div>
                           <span className="text-[#9aa7b8]">
                             {ev.visitorId} · {ev.deviceType} / {ev.browser}
@@ -1048,19 +1524,42 @@ export function OwnerTelemetryModal({ onClose }: { onClose: () => void }) {
                 </div>
               )}
 
-              {/* TAB 3: FIRESTORE CLOUD ARCHIVE */}
+              {/* TAB 5: FIRESTORE CLOUD ARCHIVE */}
               {activeTab === 'cloud' && (
                 <div className="border border-[#1e2937] bg-[#0b1017] p-3.5 sm:p-5">
-                  <div>
-                    <h4 className="font-display text-base font-semibold text-[#f0f4f8] sm:text-lg">
-                      Persistent Cloud Milestone Log
-                    </h4>
-                    <p className="text-xs text-[#939fae]">
-                      Latest {filteredCloudRows.length} matching records from {cloudTotalCount} total Firestore events
-                    </p>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h4 className="font-display text-base font-semibold text-[#f0f4f8] sm:text-lg">
+                        Persistent Cloud Milestone Log
+                      </h4>
+                      <p className="text-xs text-[#939fae]">
+                        Showing {filteredCloudRows.length} matching records from {cloudTotalCount}{' '}
+                        total Firestore events
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={handleExportCsv}
+                        disabled={cloudRows.length === 0}
+                        className="inline-flex min-h-[40px] items-center gap-1.5 border border-[#243040] bg-[#0d141f] px-3 py-1.5 font-mono text-xs text-[#dce3ec] hover:border-[#70c7c4] disabled:opacity-50 sm:min-h-[34px]"
+                      >
+                        <FileSpreadsheet className="h-3.5 w-3.5 text-[#70c7c4]" />
+                        Export CSV
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleExportReport}
+                        disabled={!expressStats && cloudRows.length === 0}
+                        className="inline-flex min-h-[40px] items-center gap-1.5 border border-[#243040] bg-[#0d141f] px-3 py-1.5 font-mono text-xs text-[#dce3ec] hover:border-[#d99b43] disabled:opacity-50 sm:min-h-[34px]"
+                      >
+                        <Download className="h-3.5 w-3.5 text-[#d99b43]" />
+                        Export JSON
+                      </button>
+                    </div>
                   </div>
 
-                  <div className="mt-3 max-h-[380px] overflow-auto cockpit-scroll">
+                  <div className="mt-3 max-h-[390px] overflow-auto cockpit-scroll">
                     <table className="w-full min-w-[440px] text-left font-mono text-xs sm:min-w-0">
                       <thead className="sticky top-0 bg-[#0b1017]">
                         <tr className="border-b border-[#1c2635] text-[11px] text-[#939fae]">
@@ -1104,9 +1603,15 @@ export function OwnerTelemetryModal({ onClose }: { onClose: () => void }) {
                               <td className="py-2 pr-3">
                                 {r.episodeId || '—'} {r.detail ? `· ${r.detail}` : ''}
                               </td>
-                              <td className="hidden py-2 pr-3 text-[#9aa7b8] sm:table-cell">{r.deviceType}</td>
-                              <td className="hidden py-2 pr-3 text-[#9aa7b8] md:table-cell">{r.referrerHost}</td>
-                              <td className="py-2 text-right text-[#70c7c4]">{r.visitorId.slice(0, 12)}</td>
+                              <td className="hidden py-2 pr-3 text-[#9aa7b8] sm:table-cell">
+                                {r.deviceType}
+                              </td>
+                              <td className="hidden py-2 pr-3 text-[#9aa7b8] md:table-cell">
+                                {r.referrerHost}
+                              </td>
+                              <td className="py-2 text-right text-[#70c7c4]">
+                                {r.visitorId.slice(0, 12)}
+                              </td>
                             </tr>
                           ))
                         )}
@@ -1123,7 +1628,7 @@ export function OwnerTelemetryModal({ onClose }: { onClose: () => void }) {
                 </div>
               )}
 
-              {/* TAB 4: OPERATOR CONTROLS & NOTES */}
+              {/* TAB 6: OPERATOR CONTROLS & NOTES */}
               {activeTab === 'settings' && (
                 <div className="grid gap-4 lg:grid-cols-2">
                   <div className="border border-[#1e2937] bg-[#0b1017] p-4 sm:p-5">
@@ -1131,11 +1636,15 @@ export function OwnerTelemetryModal({ onClose }: { onClose: () => void }) {
                       Personal Operator Notes
                     </h4>
                     <p className="mt-1 text-xs text-[#939fae]">
-                      Stored privately in Firestore (<span className="font-mono">owner_settings/telemetry_config</span>) for {OWNER_EMAIL}.
+                      Stored privately in Firestore (
+                      <span className="font-mono">owner_settings/telemetry_config</span>) for{' '}
+                      {OWNER_EMAIL}.
                     </p>
                     <textarea
                       value={ownerConfig.note}
-                      onChange={(e) => setOwnerConfig((prev) => ({ ...prev, note: e.target.value }))}
+                      onChange={(e) =>
+                        setOwnerConfig((prev) => ({ ...prev, note: e.target.value }))
+                      }
                       maxLength={500}
                       rows={4}
                       placeholder="Log release dates, promotional links, or observed player drop-off points..."
@@ -1162,7 +1671,8 @@ export function OwnerTelemetryModal({ onClose }: { onClose: () => void }) {
                         Express Server Maintenance
                       </h4>
                       <p className="mt-1 text-xs text-[#939fae]">
-                        Manage live polling, export JSON snapshots, or clear the in-memory Express session buffer.
+                        Manage live polling, export JSON/CSV reports, or clear the in-memory
+                        Express session buffer.
                       </p>
                     </div>
 
@@ -1170,7 +1680,16 @@ export function OwnerTelemetryModal({ onClose }: { onClose: () => void }) {
                       <div className="flex justify-between gap-2 font-mono">
                         <span>Express Boot Time</span>
                         <span className="text-right text-[#e2e8f0]">
-                          {expressStats ? new Date(expressStats.serverStartedAt).toLocaleString() : '—'}
+                          {expressStats
+                            ? new Date(expressStats.serverStartedAt).toLocaleString()
+                            : '—'}
+                        </span>
+                      </div>
+                      <div className="flex justify-between gap-2 font-mono">
+                        <span>World Signals Sampled</span>
+                        <span className="inline-flex items-center gap-1.5 text-right text-[#70c7c4]">
+                          <Globe2 className="h-3.5 w-3.5" />
+                          {worldSignalRows.length} hubs
                         </span>
                       </div>
                       <div className="flex justify-between gap-2 font-mono">
@@ -1204,7 +1723,16 @@ export function OwnerTelemetryModal({ onClose }: { onClose: () => void }) {
                         className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 border border-[#253244] bg-[#0e1520] px-3.5 py-2 font-mono text-xs text-[#e2e8f0] touch-manipulation hover:border-[#d99b43] disabled:opacity-50 sm:min-h-[36px] sm:w-auto"
                       >
                         <Download className="h-3.5 w-3.5 text-[#d99b43]" />
-                        Download JSON Snapshot
+                        JSON Snapshot
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleExportCsv}
+                        disabled={cloudRows.length === 0}
+                        className="inline-flex min-h-[44px] w-full items-center justify-center gap-2 border border-[#253244] bg-[#0e1520] px-3.5 py-2 font-mono text-xs text-[#e2e8f0] touch-manipulation hover:border-[#70c7c4] disabled:opacity-50 sm:min-h-[36px] sm:w-auto"
+                      >
+                        <FileSpreadsheet className="h-3.5 w-3.5 text-[#70c7c4]" />
+                        CSV Events
                       </button>
                       <button
                         type="button"

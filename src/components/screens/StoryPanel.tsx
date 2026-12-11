@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import { EPISODES } from '../../data/episodes';
-import { EVIDENCE_NODES, INVENTORY_ITEMS, PEOPLE, THEORIES } from '../../data/world';
+import { ACHIEVEMENTS, EVIDENCE_NODES, INVENTORY_ITEMS, PEOPLE, THEORIES } from '../../data/world';
+import { trackTelemetryEvent } from '../../telemetry/telemetryClient';
 import { DIFFICULTY_META } from '../../data/puzzleLore';
 import {
   EPISODE_CALLBACKS,
@@ -117,11 +118,14 @@ import {
   Radar,
   Radio,
   ScrollText,
+  Share2,
   Sparkles,
   Tag,
   Wrench,
   X,
 } from 'lucide-react';
+
+const EpisodeShareModal = lazy(() => import('../modals/EpisodeShareModal'));
 
 type CockpitTab = 'scene' | 'talk' | 'puzzle' | 'decide';
 type HudPopover = 'objectives' | 'guide' | 'paradox' | 'pinned' | null;
@@ -385,6 +389,7 @@ export function StoryPanel({
   const [sceneToast, setSceneToast] = useState<{ type: string; title: string } | null>(null);
   const [activeTab, setActiveTab] = useState<CockpitTab>('scene');
   const [hudPopover, setHudPopover] = useState<HudPopover>(null);
+  const [shareModalOpen, setShareModalOpen] = useState(false);
   const [tagPickerOpen, setTagPickerOpen] = useState(false);
   const [evidenceDrawerOpen, setEvidenceDrawerOpen] = useState(false);
   const [conversationPaused, setConversationPaused] = useState(false);
@@ -3430,6 +3435,20 @@ export function StoryPanel({
 
               <button
                 type="button"
+                onClick={() => {
+                  soundEngine.playClick();
+                  setHudPopover(null);
+                  setShareModalOpen(true);
+                }}
+                title="Capture & share episode snapshot card"
+                className="inline-flex items-center gap-1 border border-[#242e3d] bg-[#0d121a] px-2 py-1 font-mono text-[10px] text-[#9fb0c2] hover:border-[#d99b43] hover:text-[#eab867]"
+              >
+                <Share2 className="h-3 w-3" />
+                <span className="hidden sm:inline">Share</span>
+              </button>
+
+              <button
+                type="button"
                 onClick={handleFocusAction}
                 className="ml-auto bg-[#d99b43] px-2.5 py-1 font-mono text-[10px] font-semibold tracking-wider text-[#07090d] transition-colors hover:bg-[#eab867] whitespace-nowrap sm:ml-0 sm:px-3 sm:text-[11px]"
               >
@@ -3986,6 +4005,29 @@ export function StoryPanel({
             </div>
           </>
         )}
+
+        {shareModalOpen && (
+          <Suspense fallback={null}>
+            <EpisodeShareModal
+              episode={episode}
+              playerName={state.playerName}
+              route={computeRoute(state).id}
+              casePct={computeCaseResolution(state)}
+              achievementsUnlocked={state.unlockedAchievements.length}
+              totalAchievements={ACHIEVEMENTS.length}
+              cycleCount={state.cycleCount ?? 1}
+              currentRoomName={episode.rooms.find((r) => r.id === activeRoomKey)?.name}
+              onClose={() => setShareModalOpen(false)}
+              onRecordShare={({ aspect, method, spoilerShield }) => {
+                trackTelemetryEvent('episode_share', {
+                  episodeId: episode.id,
+                  detail: `${method}:${aspect}:${spoilerShield ? 'shielded' : 'open'}`,
+                  cycle: state.cycleCount ?? 1,
+                });
+              }}
+            />
+          </Suspense>
+        )}
       </div>
     );
   }
@@ -4018,6 +4060,18 @@ export function StoryPanel({
           <span className="font-mono text-xs text-[#9fb0c2] tabular-nums">
             {episode.frequencyCode} · {completedObj}/{objectives.length} goals
           </span>
+          <button
+            type="button"
+            onClick={() => {
+              soundEngine.playClick();
+              setShareModalOpen(true);
+            }}
+            title="Capture & share episode snapshot card"
+            className="inline-flex min-h-[36px] items-center gap-1.5 border border-[#2c3849] bg-[#0d121a] px-2.5 py-1 font-mono text-[10px] text-[#cbd5e1] hover:border-[#d99b43] hover:text-[#eab867]"
+          >
+            <Share2 className="h-3.5 w-3.5" />
+            Share Card
+          </button>
           {onChangeLayoutMode && (
             <button
               type="button"
@@ -4491,6 +4545,29 @@ export function StoryPanel({
           />
         </div>
       </footer>
+
+      {shareModalOpen && (
+        <Suspense fallback={null}>
+          <EpisodeShareModal
+            episode={episode}
+            playerName={state.playerName}
+            route={computeRoute(state).id}
+            casePct={computeCaseResolution(state)}
+            achievementsUnlocked={state.unlockedAchievements.length}
+            totalAchievements={ACHIEVEMENTS.length}
+            cycleCount={state.cycleCount ?? 1}
+            currentRoomName={episode.rooms.find((r) => r.id === activeRoomKey)?.name}
+            onClose={() => setShareModalOpen(false)}
+            onRecordShare={({ aspect, method, spoilerShield }) => {
+              trackTelemetryEvent('episode_share', {
+                episodeId: episode.id,
+                detail: `${method}:${aspect}:${spoilerShield ? 'shielded' : 'open'}`,
+                cycle: state.cycleCount ?? 1,
+              });
+            }}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

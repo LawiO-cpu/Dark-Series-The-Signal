@@ -10,6 +10,14 @@ export interface TimeSeriesBucket {
   secondaryLabel: string;
 }
 
+export interface HourlyActivitySlot {
+  hourKey: string;
+  label: string;
+  sessions: number;
+  events: number;
+  puzzles: number;
+}
+
 /* ========================= 1. SIGNAL ACTIVITY AREA + BAR CHART ========================= */
 export function SignalActivityChart({
   title,
@@ -57,12 +65,16 @@ export function SignalActivityChart({
     });
   }, [series, maxVal, plotW, plotH]);
 
-  const primaryLine = points.map((p, idx) => `${idx === 0 ? 'M' : 'L'} ${p.x.toFixed(1)} ${p.y1.toFixed(1)}`).join(' ');
+  const primaryLine = points
+    .map((p, idx) => `${idx === 0 ? 'M' : 'L'} ${p.x.toFixed(1)} ${p.y1.toFixed(1)}`)
+    .join(' ');
   const primaryArea =
     points.length > 0
       ? `${primaryLine} L ${points[points.length - 1].x.toFixed(1)} ${(padT + plotH).toFixed(1)} L ${points[0].x.toFixed(1)} ${(padT + plotH).toFixed(1)} Z`
       : '';
-  const secondaryLine = points.map((p, idx) => `${idx === 0 ? 'M' : 'L'} ${p.x.toFixed(1)} ${p.y2.toFixed(1)}`).join(' ');
+  const secondaryLine = points
+    .map((p, idx) => `${idx === 0 ? 'M' : 'L'} ${p.x.toFixed(1)} ${p.y2.toFixed(1)}`)
+    .join(' ');
 
   const activePoint = hoverIdx !== null ? points[hoverIdx] : points[points.length - 1];
   const gridTicks = [0, 0.5, 1].map((t) => ({
@@ -139,12 +151,12 @@ export function SignalActivityChart({
               return (
                 <rect
                   key={`bar-${p.i}`}
-                  x={p.x - 5}
+                  x={p.x - 4}
                   y={p.y2}
-                  width={10}
+                  width={8}
                   height={barH}
                   fill="#5ba4a4"
-                  fillOpacity={hoverIdx === p.i ? 0.55 : 0.25}
+                  fillOpacity={hoverIdx === p.i ? 0.6 : 0.24}
                 />
               );
             })}
@@ -152,14 +164,26 @@ export function SignalActivityChart({
             {points.length > 1 && (
               <>
                 <path d={primaryArea} fill="url(#s86TelemetryAmberFill)" />
-                <path d={primaryLine} fill="none" stroke="#e5a94c" strokeWidth="2.2" strokeLinejoin="round" />
-                <path d={secondaryLine} fill="none" stroke="#70c7c4" strokeWidth="1.4" strokeDasharray="4 3" />
+                <path
+                  d={primaryLine}
+                  fill="none"
+                  stroke="#e5a94c"
+                  strokeWidth="2.2"
+                  strokeLinejoin="round"
+                />
+                <path
+                  d={secondaryLine}
+                  fill="none"
+                  stroke="#70c7c4"
+                  strokeWidth="1.4"
+                  strokeDasharray="4 3"
+                />
               </>
             )}
 
             {points.map((p) => {
               const active = hoverIdx === p.i;
-              const hitW = Math.max(18, plotW / Math.max(1, points.length));
+              const hitW = Math.max(16, plotW / Math.max(1, points.length));
               return (
                 <g key={`pt-${p.i}`}>
                   {active && (
@@ -175,15 +199,15 @@ export function SignalActivityChart({
                   <circle
                     cx={p.x}
                     cy={p.y1}
-                    r={active ? 4.5 : 2.8}
+                    r={active ? 4.5 : 2.6}
                     fill={active ? '#fff3d6' : '#e5a94c'}
                     stroke="#0b1017"
-                    strokeWidth="1.5"
+                    strokeWidth="1.4"
                   />
                   <circle
                     cx={p.x}
                     cy={p.y2}
-                    r={active ? 4 : 2.2}
+                    r={active ? 4 : 2.1}
                     fill="#70c7c4"
                     stroke="#0b1017"
                     strokeWidth="1.2"
@@ -237,7 +261,7 @@ export function SignalActivityChart({
   );
 }
 
-/* ========================= 2. 15-EPISODE PROGRESSION FUNNEL ========================= */
+/* ========================= 2. 15-EPISODE PROGRESSION & RETENTION FUNNEL ========================= */
 export function EpisodeFunnelMatrix({
   episodeStarts,
   puzzlesSolved,
@@ -248,39 +272,52 @@ export function EpisodeFunnelMatrix({
   const [seasonFilter, setSeasonFilter] = useState<'all' | 1 | 2 | 3>('all');
 
   const rows = useMemo(() => {
-    return EPISODES.filter((ep) => seasonFilter === 'all' || ep.season === seasonFilter).map((ep) => {
-      const starts = episodeStarts[ep.id] ?? 0;
-      const solvesDirect = puzzlesSolved[ep.puzzle.id] ?? 0;
-      const solvesSkip = puzzlesSolved[`${ep.puzzle.id}_skip`] ?? 0;
-      const solves = solvesDirect + solvesSkip;
-      return {
-        id: ep.id,
-        code: ep.code,
-        title: ep.title,
-        year: ep.year,
-        season: ep.season,
-        starts,
-        solves,
-      };
-    });
+    const baseS1E1 = Math.max(1, episodeStarts.s1e1 ?? 0);
+    return EPISODES.filter((ep) => seasonFilter === 'all' || ep.season === seasonFilter).map(
+      (ep) => {
+        const starts = episodeStarts[ep.id] ?? 0;
+        const solvesDirect = puzzlesSolved[ep.puzzle.id] ?? 0;
+        const solvesSkip = puzzlesSolved[`${ep.puzzle.id}_skip`] ?? 0;
+        const solves = solvesDirect + solvesSkip;
+        const conversionPct = starts > 0 ? Math.min(100, Math.round((solves / starts) * 100)) : 0;
+        const retentionVsEp1 =
+          episodeStarts.s1e1 && episodeStarts.s1e1 > 0
+            ? Math.min(100, Math.round((starts / baseS1E1) * 100))
+            : null;
+        return {
+          id: ep.id,
+          code: ep.code,
+          title: ep.title,
+          year: ep.year,
+          season: ep.season,
+          starts,
+          solvesDirect,
+          solvesSkip,
+          solves,
+          conversionPct,
+          retentionVsEp1,
+        };
+      }
+    );
   }, [episodeStarts, puzzlesSolved, seasonFilter]);
 
   const maxCount = useMemo(
     () => Math.max(1, ...rows.map((r) => Math.max(r.starts, r.solves))),
-    [rows],
+    [rows]
   );
 
   const totalStarts = rows.reduce((sum, r) => sum + r.starts, 0);
+  const totalSolves = rows.reduce((sum, r) => sum + r.solves, 0);
 
   return (
     <div className="flex flex-col border border-[#1e2937] bg-[#0b1017] p-3.5 sm:p-4 lg:p-5">
       <div className="flex flex-wrap items-center justify-between gap-2.5">
         <div className="min-w-0">
           <h4 className="font-display text-base font-semibold text-[#f0f4f8] sm:text-lg">
-            Episode Progression &amp; Puzzle Funnel
+            Episode Progression &amp; Solve Conversion
           </h4>
           <p className="text-xs text-[#939fae]">
-            Starts vs. solved mysteries across all 15 episodes
+            Episode starts vs. direct &amp; assisted puzzle completions
           </p>
         </div>
         <div className="flex w-full flex-nowrap items-center gap-1 overflow-x-auto cockpit-scroll border border-[#1f2b3a] bg-[#070b11] p-1 sm:w-auto">
@@ -313,14 +350,15 @@ export function EpisodeFunnelMatrix({
           Episode telemetry will populate as visitors begin Season 1–3 chapters.
         </div>
       ) : (
-        <div className="mt-3.5 max-h-[340px] space-y-2.5 overflow-y-auto cockpit-scroll pr-1">
+        <div className="mt-3.5 max-h-[360px] space-y-2.5 overflow-y-auto cockpit-scroll pr-1">
           {rows.map((r) => {
             const startPct = Math.round((r.starts / maxCount) * 100);
-            const solvePct = Math.round((r.solves / maxCount) * 100);
+            const directPct = Math.round((r.solvesDirect / maxCount) * 100);
+            const skipPct = Math.round((r.solvesSkip / maxCount) * 100);
             return (
               <div
                 key={r.id}
-                className="grid grid-cols-[minmax(108px,43%)_1fr_48px] items-center gap-2 text-xs sm:grid-cols-[minmax(160px,220px)_1fr_64px] sm:gap-3"
+                className="grid grid-cols-[minmax(108px,40%)_1fr_76px] items-center gap-2 text-xs sm:grid-cols-[minmax(160px,215px)_1fr_100px] sm:gap-3"
               >
                 <div className="flex min-w-0 items-center">
                   <span className="shrink-0 font-mono text-[11px] text-[#eab867]">{r.code}</span>
@@ -336,17 +374,26 @@ export function EpisodeFunnelMatrix({
                       style={{ width: `${Math.max(r.starts > 0 ? 4 : 0, startPct)}%` }}
                     />
                   </div>
-                  <div className="h-1.5 w-full bg-[#101720]">
+                  <div className="flex h-1.5 w-full bg-[#101720]">
                     <div
                       className="h-full bg-[#5ba4a4] transition-[width] duration-300"
-                      style={{ width: `${Math.max(r.solves > 0 ? 4 : 0, solvePct)}%` }}
+                      style={{ width: `${Math.max(r.solvesDirect > 0 ? 3 : 0, directPct)}%` }}
                     />
+                    {r.solvesSkip > 0 && (
+                      <div
+                        className="h-full bg-[#c98456] transition-[width] duration-300"
+                        style={{ width: `${Math.max(2, skipPct)}%` }}
+                      />
+                    )}
                   </div>
                 </div>
                 <div className="text-right font-mono text-[11px] tabular-nums">
                   <span className="text-[#eab867]">{r.starts}</span>
-                  <span className="mx-1 text-[#59687a]">/</span>
+                  <span className="mx-0.5 text-[#59687a]">/</span>
                   <span className="text-[#70c7c4]">{r.solves}</span>
+                  <span className="ml-1 hidden text-[10px] text-[#8f9cab] sm:inline">
+                    ({r.conversionPct}%)
+                  </span>
                 </div>
               </div>
             );
@@ -355,17 +402,23 @@ export function EpisodeFunnelMatrix({
       )}
 
       <div className="mt-3.5 flex flex-wrap items-center justify-between gap-2 border-t border-[#161f2b] pt-2.5 font-mono text-[11px] text-[#9aa7b8]">
-        <div className="flex flex-wrap items-center gap-4">
-          <span className="inline-flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-3.5">
+          <span className="inline-flex items-center gap-1.5">
             <span className="inline-block h-2 w-3 bg-[#d99b43]" />
-            Episode starts
+            Starts
           </span>
-          <span className="inline-flex items-center gap-2">
+          <span className="inline-flex items-center gap-1.5">
             <span className="inline-block h-2 w-3 bg-[#5ba4a4]" />
-            Puzzles solved
+            Direct Solves
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <span className="inline-block h-2 w-3 bg-[#c98456]" />
+            Assisted
           </span>
         </div>
-        <span className="tabular-nums">{totalStarts} starts shown</span>
+        <span className="tabular-nums">
+          {totalStarts} starts · {totalSolves} solves
+        </span>
       </div>
     </div>
   );
@@ -542,6 +595,252 @@ export function HorizontalBarBreakdown({
           })}
         </div>
       )}
+    </div>
+  );
+}
+
+/* ========================= 5. GA4 DUAL COHORT & SOLVE QUALITY SPLIT ========================= */
+export function CohortQualitySplitCard({
+  newVisitors,
+  returningVisitors,
+  directSolves,
+  assistSolves,
+  engagedRatePct,
+  bounceRatePct,
+}: {
+  newVisitors: number;
+  returningVisitors: number;
+  directSolves: number;
+  assistSolves: number;
+  engagedRatePct: number;
+  bounceRatePct: number;
+}) {
+  const totalVis = Math.max(1, newVisitors + returningVisitors);
+  const newPct = newVisitors + returningVisitors > 0 ? Math.round((newVisitors / totalVis) * 100) : 100;
+  const retPct = newVisitors + returningVisitors > 0 ? 100 - newPct : 0;
+
+  const totalSolves = Math.max(1, directSolves + assistSolves);
+  const dirPct = directSolves + assistSolves > 0 ? Math.round((directSolves / totalSolves) * 100) : 100;
+  const astPct = directSolves + assistSolves > 0 ? 100 - dirPct : 0;
+
+  return (
+    <div className="border border-[#1e2937] bg-[#0b1017] p-3.5 sm:p-4 lg:p-5">
+      <h4 className="font-display text-base font-semibold text-[#f0f4f8] sm:text-lg">
+        Audience Retention &amp; Solve Quality
+      </h4>
+      <p className="text-xs text-[#939fae]">
+        Cohort return rate, session engagement quality, and unassisted puzzle solves
+      </p>
+
+      <div className="mt-4 space-y-4">
+        {/* New vs Returning Visitors */}
+        <div>
+          <div className="flex items-center justify-between font-mono text-xs">
+            <span className="text-[#cbd5e1]">New vs Returning Players</span>
+            <span className="tabular-nums text-[#9aa7b8]">
+              <strong className="text-[#eab867]">{newVisitors}</strong> new ·{' '}
+              <strong className="text-[#70c7c4]">{returningVisitors}</strong> returning
+            </span>
+          </div>
+          <div className="mt-1.5 flex h-2.5 w-full overflow-hidden bg-[#131b26]">
+            <div className="h-full bg-[#d99b43] transition-[width]" style={{ width: `${newPct}%` }} />
+            <div className="h-full bg-[#5ba4a4] transition-[width]" style={{ width: `${retPct}%` }} />
+          </div>
+          <div className="mt-1 flex justify-between font-mono text-[10px] tabular-nums text-[#7e8e9f]">
+            <span>New {newPct}%</span>
+            <span>Returning {retPct}%</span>
+          </div>
+        </div>
+
+        {/* Engaged vs Bounced Sessions */}
+        <div>
+          <div className="flex items-center justify-between font-mono text-xs">
+            <span className="text-[#cbd5e1]">Session Engagement vs Bounce</span>
+            <span className="tabular-nums text-[#9aa7b8]">
+              <strong className="text-[#77c294]">{engagedRatePct}%</strong> engaged ·{' '}
+              <strong className="text-[#e07b6b]">{bounceRatePct}%</strong> bounce
+            </span>
+          </div>
+          <div className="mt-1.5 flex h-2.5 w-full overflow-hidden bg-[#131b26]">
+            <div
+              className="h-full bg-[#59a87a] transition-[width]"
+              style={{ width: `${Math.min(100, engagedRatePct)}%` }}
+            />
+            <div
+              className="h-full bg-[#c75a4a] transition-[width]"
+              style={{ width: `${Math.min(100 - engagedRatePct, bounceRatePct)}%` }}
+            />
+          </div>
+        </div>
+
+        {/* Direct Solve vs Assisted Solve */}
+        <div>
+          <div className="flex items-center justify-between font-mono text-xs">
+            <span className="text-[#cbd5e1]">Puzzle Mastery Split</span>
+            <span className="tabular-nums text-[#9aa7b8]">
+              <strong className="text-[#70c7c4]">{directSolves}</strong> direct ·{' '}
+              <strong className="text-[#c98456]">{assistSolves}</strong> assist
+            </span>
+          </div>
+          <div className="mt-1.5 flex h-2.5 w-full overflow-hidden bg-[#131b26]">
+            <div className="h-full bg-[#5ba4a4] transition-[width]" style={{ width: `${dirPct}%` }} />
+            <div className="h-full bg-[#c98456] transition-[width]" style={{ width: `${astPct}%` }} />
+          </div>
+          <div className="mt-1 flex justify-between font-mono text-[10px] tabular-nums text-[#7e8e9f]">
+            <span>Direct {dirPct}%</span>
+            <span>Guided/Skipped {astPct}%</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* ========================= 6. 24-HOUR PEAK ACTIVITY HEAT STRIP ========================= */
+export function HourlyHeatmapStrip({
+  slots,
+  title = '24-Hour Signal Traffic Intensity',
+}: {
+  slots: HourlyActivitySlot[];
+  title?: string;
+}) {
+  const [selectedIdx, setSelectedIdx] = useState<number | null>(null);
+  const maxEvents = useMemo(() => Math.max(1, ...slots.map((s) => s.events)), [slots]);
+  const peakSlot = useMemo(() => {
+    let best: HourlyActivitySlot | null = null;
+    for (const s of slots) {
+      if (!best || s.events > best.events) best = s;
+    }
+    return best;
+  }, [slots]);
+
+  const focused = selectedIdx !== null ? slots[selectedIdx] : peakSlot;
+
+  return (
+    <div className="border border-[#1e2937] bg-[#0b1017] p-3.5 sm:p-4 lg:p-5">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h4 className="font-display text-base font-semibold text-[#f0f4f8] sm:text-lg">{title}</h4>
+          <p className="text-xs text-[#939fae]">UTC hourly event volume &amp; puzzle completions</p>
+        </div>
+        {focused && (
+          <div className="font-mono text-[11px] tabular-nums text-[#cbd5e1]">
+            <span className="text-[#eab867]">{focused.label} UTC</span> · {focused.events} events ·{' '}
+            {focused.sessions} sessions · {focused.puzzles} solves
+          </div>
+        )}
+      </div>
+
+      <div className="mt-3.5 grid grid-cols-6 gap-1 sm:grid-cols-12 lg:grid-cols-[repeat(24,minmax(0,1fr))]">
+        {slots.map((slot, idx) => {
+          const ratio = slot.events / maxEvents;
+          const bg =
+            slot.events === 0
+              ? 'bg-[#101722] border-[#192230]'
+              : ratio > 0.72
+              ? 'bg-[#d99b43] border-[#f4c77b] text-[#07090d]'
+              : ratio > 0.4
+              ? 'bg-[#8f682d] border-[#c88d3a]'
+              : 'bg-[#21464b] border-[#387478]';
+          const active = selectedIdx === idx;
+          return (
+            <button
+              key={slot.hourKey || idx}
+              type="button"
+              onMouseEnter={() => setSelectedIdx(idx)}
+              onClick={() => setSelectedIdx((cur) => (cur === idx ? null : idx))}
+              title={`${slot.label} UTC: ${slot.events} events, ${slot.sessions} sessions`}
+              className={`flex h-9 flex-col items-center justify-end border p-0.5 font-mono text-[9px] tabular-nums transition-transform ${bg} ${
+                active ? 'ring-1 ring-[#f8fafc]' : ''
+              }`}
+            >
+              <span className={ratio > 0.72 ? 'text-[#07090d] font-bold' : 'text-[#cbd5e1]'}>
+                {slot.label.slice(0, 2)}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+/* ========================= 7. GA4 MACRO CONVERSION FUNNEL ========================= */
+export interface FunnelStepMetric {
+  id: string;
+  label: string;
+  count: number;
+  note?: string;
+}
+
+export function CampaignFunnelExploration({
+  steps,
+}: {
+  steps: FunnelStepMetric[];
+}) {
+  const top = Math.max(1, steps[0]?.count ?? 1);
+
+  return (
+    <div className="border border-[#1e2937] bg-[#0b1017] p-3.5 sm:p-4 lg:p-5">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h4 className="font-display text-base font-semibold text-[#f0f4f8] sm:text-lg">
+            Campaign Conversion Funnel
+          </h4>
+          <p className="text-xs text-[#939fae]">
+            Step-by-step player progression from initial arrival through Season 3 finale
+          </p>
+        </div>
+        <span className="font-mono text-xs tabular-nums text-[#70c7c4]">
+          {steps.length > 1 && steps[0].count > 0
+            ? `${Math.round((steps[steps.length - 1].count / top) * 1000) / 10}% overall completion`
+            : '0% completion'}
+        </span>
+      </div>
+
+      <div className="mt-4 grid gap-2 sm:grid-cols-2 lg:grid-cols-6">
+        {steps.map((step, idx) => {
+          const pctOfStart = steps[0]?.count > 0 ? Math.min(100, Math.round((step.count / top) * 100)) : 0;
+          const prevCount = idx > 0 ? steps[idx - 1].count : step.count;
+          const stepRate =
+            idx === 0
+              ? 100
+              : prevCount > 0
+              ? Math.min(100, Math.round((step.count / prevCount) * 100))
+              : 0;
+
+          return (
+            <div
+              key={step.id}
+              className="flex flex-col justify-between border border-[#1a2433] bg-[#080d14] p-3"
+            >
+              <div>
+                <div className="flex items-center justify-between font-mono text-[10px] text-[#7e8e9f]">
+                  <span>STEP 0{idx + 1}</span>
+                  <span className={idx > 0 ? 'text-[#70c7c4]' : 'text-[#eab867]'}>
+                    {idx === 0 ? 'ENTRY' : `${stepRate}% step`}
+                  </span>
+                </div>
+                <div className="mt-1 font-mono text-xs font-medium text-[#e2e8f0]">{step.label}</div>
+              </div>
+              <div className="mt-3">
+                <div className="flex items-baseline justify-between font-mono">
+                  <strong className="text-xl font-semibold tabular-nums text-[#f8fafc]">
+                    {step.count}
+                  </strong>
+                  <span className="text-[11px] tabular-nums text-[#eab867]">{pctOfStart}%</span>
+                </div>
+                <div className="mt-1.5 h-1.5 w-full bg-[#131b26]">
+                  <div
+                    className="h-full bg-[#d99b43] transition-[width] duration-300"
+                    style={{ width: `${Math.max(step.count > 0 ? 6 : 0, pctOfStart)}%` }}
+                  />
+                </div>
+              </div>
+            </div>
+          );
+        })}
+      </div>
     </div>
   );
 }
