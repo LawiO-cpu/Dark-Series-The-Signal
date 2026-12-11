@@ -584,11 +584,44 @@ export function CassettePlayerDeck({
         )}
       </div>
 
-      {/* Subtle hint for tapes with hidden REV / 0.5x sub-tracks */}
+      {/* Interactive discovery cue for tapes with hidden REV / 0.5x sub-tracks */}
       {tapeSecret && !showSecretCard && (
-        <p className="border-l-2 border-[#5ba4a4]/60 bg-[#081216] px-3 py-1.5 font-mono text-[10px] text-[#8dbec2]">
-          Faint magnetic bleed detected beneath this recording — press Play with REV or 0.5× engaged to inspect the sub-track.
-        </p>
+        <div className="flex flex-wrap items-center justify-between gap-2 border border-[#2b4d52] bg-[#081216] px-3 py-2 text-[11px]">
+          <p className="font-mono text-[10px] leading-snug text-[#9bc8cc]">
+            Sub-track bleed detected — play this tape with{' '}
+            <strong className="text-[#e6f4f3]">
+              {tapeSecret.requiresMode === 'reverse'
+                ? 'REV'
+                : tapeSecret.requiresMode === 'slow'
+                ? '0.5×'
+                : 'REV or 0.5×'}
+            </strong>{' '}
+            to isolate hidden audio.
+          </p>
+          <button
+            type="button"
+            onClick={() => {
+              const useRev =
+                tapeSecret.requiresMode === 'reverse' || tapeSecret.requiresMode === 'either'
+                  ? true
+                  : reverseMode;
+              const useSlow =
+                tapeSecret.requiresMode === 'slow' ? true : slowMode;
+              setReverseMode(useRev);
+              setSlowMode(useSlow);
+              if (elapsed >= activeTape.durationSec) {
+                setElapsed(0);
+                completedRef.current = null;
+              }
+              setPlaying(true);
+              soundEngine.setCassetteMode(useRev, useSlow);
+              soundEngine.playCassetteClick(true);
+            }}
+            className="shrink-0 border border-[#5ba4a4] bg-[#0e2428] px-2.5 py-1 font-mono text-[10px] font-semibold text-[#9ee0d8] hover:bg-[#5ba4a4] hover:text-[#07090d] whitespace-nowrap"
+          >
+            {tapeSecret.requiresMode === 'slow' ? 'Engage 0.5× & Play' : 'Engage REV & Play'}
+          </button>
+        </div>
       )}
 
       {/* Revealed Back-Masked / Half-Speed Sub-Track Card */}

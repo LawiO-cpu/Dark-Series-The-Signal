@@ -117,6 +117,7 @@ export function InventoryPanel({
   const [filter, setFilter] = useState<'all' | 'relevant' | 'tools' | 'evidence' | 'access'>('all');
   const [selectedId, setSelectedId] = useState<string>(state.inventory[0] ?? 'item_flashlight');
   const [showReverse, setShowReverse] = useState(false);
+  const [kitTipDismissed, setKitTipDismissed] = useState(false);
 
   const inspectedSet = useMemo(() => new Set(state.inspectedItems ?? []), [state.inspectedItems]);
   const usedIxSet = useMemo(
@@ -213,6 +214,49 @@ export function InventoryPanel({
           </button>
         ))}
       </div>
+
+      {owned.length > 0 && examinedCount === 0 && !kitTipDismissed && (
+        <aside
+          aria-label="Field kit inspection tip"
+          className="flex flex-wrap items-center justify-between gap-3 border border-[#2b3c44] bg-[#0a1318] px-4 py-2.5 text-xs"
+        >
+          <p className="text-[#cbd5e1]">
+            <strong className="font-mono text-[10px] tracking-[0.14em] text-[#5ba4a4]">
+              FIELD KIT TIP ·
+            </strong>{' '}
+            Every recovered item hides extra markings or serial notes. Inspect its reverse/close-up for{' '}
+            <strong className="text-[#eab867]">+2 Evidence</strong> and tool hints.
+          </p>
+          <div className="flex items-center gap-2 shrink-0">
+            {selected && selectedInspection && (
+              <button
+                type="button"
+                onClick={() => {
+                  if (!isSelectedExamined) {
+                    onInspectItem?.(selected.id);
+                  } else {
+                    soundEngine.playClick();
+                  }
+                  setShowReverse(true);
+                }}
+                className="border border-[#d99b43] bg-[#d99b43]/15 px-3 py-1 font-mono text-[10px] font-semibold text-[#f7dfad] hover:bg-[#d99b43] hover:text-[#07090d] whitespace-nowrap"
+              >
+                {selectedInspection.actionLabel}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                soundEngine.playClick();
+                setKitTipDismissed(true);
+              }}
+              className="font-mono text-[10px] text-[#7fa2ad] hover:text-[#f0f4f8] whitespace-nowrap"
+            >
+              Hide tip
+            </button>
+          </div>
+        </aside>
+      )}
 
       <div className="grid min-w-0 gap-4 lg:grid-cols-[minmax(0,1fr)_350px] lg:items-start">
         <div className="grid min-w-0 gap-3 sm:grid-cols-2">

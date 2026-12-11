@@ -333,6 +333,7 @@ export function CaseFilePanel({
   const [activeArrange, setActiveArrange] = useState<BoardArrangeMode | null>(null);
   const [eraFilter, setEraFilter] = useState<EraFilter>('ALL');
   const [showLinkHints, setShowLinkHints] = useState(false);
+  const [boardCoachDismissed, setBoardCoachDismissed] = useState(false);
   const [cursorPct, setCursorPct] = useState<{ x: number; y: number } | null>(null);
   const [dragState, setDragState] = useState<{
     id: string;
@@ -519,6 +520,57 @@ export function CaseFilePanel({
               </strong>
             </div>
           </div>
+
+          {knownNodes.length >= 2 && state.discoveredLinks.length === 0 && !boardCoachDismissed && (
+            <aside
+              aria-label="How to connect evidence"
+              className="border border-[#2b3c44] bg-[#0a1318] px-4 py-3 space-y-2.5"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2 font-mono text-[10px]">
+                <span className="tracking-[0.16em] text-[#5ba4a4] tabular-nums">
+                  HOW TO DRAW RED THREAD · {firstId ? (secondId ? '2/2 SELECTED' : '1/2 SELECTED') : 'STEP 1 OF 2'}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundEngine.playClick();
+                    setBoardCoachDismissed(true);
+                  }}
+                  className="text-[#7fa2ad] hover:text-[#f0f4f8] whitespace-nowrap"
+                >
+                  Hide tip
+                </button>
+              </div>
+              <p className="text-xs leading-relaxed text-[#cbd5e1]">
+                Tap any <strong className="text-[#f0f4f8]">two evidence cards</strong> on the board, then press <strong className="text-[#eab867]">Connect</strong> in the tray to verify a deduction and unlock Theories.
+              </p>
+              <div className="flex flex-wrap items-center gap-2">
+                {linkableNodeIds.size > 0 && !showLinkHints && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      soundEngine.playClick();
+                      setShowLinkHints(true);
+                    }}
+                    className="inline-flex min-h-[36px] items-center gap-1.5 border border-[#5ba4a4] bg-[#0e2226] px-3 py-1 font-mono text-[11px] text-[#9ee0d8] hover:bg-[#5ba4a4] hover:text-[#07090d]"
+                  >
+                    <Eye className="h-3.5 w-3.5" />
+                    Highlight Linkable Cards ({linkableNodeIds.size})
+                  </button>
+                )}
+                {showLinkHints && linkableNodeIds.size > 0 && (
+                  <span className="font-mono text-[11px] text-[#9ee0d8]">
+                    Teal-outlined cards can connect right now — tap two, then press Connect.
+                  </span>
+                )}
+                {linkableNodeIds.size === 0 && (
+                  <span className="font-mono text-[11px] text-[#939fae]">
+                    Inspect more scene clues to gather a matching pair for your board.
+                  </span>
+                )}
+              </div>
+            </aside>
+          )}
 
           {/* Board toolbar: era filter, smart board organization, linkable hint pulse, reset layout */}
           <div className="flex flex-wrap items-center justify-between gap-2.5">
@@ -1046,6 +1098,22 @@ export function CaseFilePanel({
       {/* THEORIES */}
       {tab === 'theories' && (
         <div className="space-y-8">
+          {state.confirmedTheories.length === 0 &&
+            THEORIES.some(
+              (th) =>
+                th.requiredEvidence.every((id) => state.discoveredEvidence.includes(id)) &&
+                th.requiredLinks.every((id) => state.discoveredLinks.includes(id))
+            ) && (
+              <div className="border border-[#d99b43]/60 bg-[#15120b] px-4 py-3 text-xs text-[#f7dfad]">
+                <strong className="font-mono text-[10px] tracking-[0.14em] text-[#d99b43]">
+                  THEORY READY
+                </strong>
+                <p className="mt-1 text-[#cbd5e1]">
+                  Your red-thread deduction unlocks a case theory below. Select{' '}
+                  <strong className="text-[#f0f4f8]">Confirm Theory</strong> to record it in your investigation timeline.
+                </p>
+              </div>
+            )}
           <div className="grid gap-4 md:grid-cols-2">
             {THEORIES.map((th) => {
               const confirmed = state.confirmedTheories.includes(th.id);

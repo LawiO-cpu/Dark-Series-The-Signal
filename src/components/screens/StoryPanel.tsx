@@ -1174,6 +1174,12 @@ export function StoryPanel({
   const sweepPct = totalHotspots > 0 ? Math.round((inspected.length / totalHotspots) * 100) : 100;
   const seasonPct = Math.round(((episode.index + 1) / EPISODES.length) * 100);
   const showOnboarding = episode.id === 's1e1' && !state.onboardingDismissed;
+  const [cockpitGuideCollapsed, setCockpitGuideCollapsed] = useState(false);
+  const darkClueDone =
+    flashlightOn ||
+    episode.hotspots.some((h) => h.requiresFlashlight && inspected.includes(h.id));
+  const onboardingDoneCount =
+    (inspected.length > 0 ? 1 : 0) + (darkClueDone ? 1 : 0) + (puzzleProg.solved ? 1 : 0);
 
   const eraAccent =
     episode.year === 1920
@@ -3341,13 +3347,13 @@ export function StoryPanel({
                     setHudPopover((p) => (p === 'guide' ? null : 'guide'));
                   }}
                   aria-expanded={hudPopover === 'guide'}
-                  className={`border px-2 py-1 font-mono text-[10px] transition-colors ${
+                  className={`border px-2 py-1 font-mono text-[10px] tabular-nums whitespace-nowrap transition-colors ${
                     hudPopover === 'guide'
                       ? 'border-[#5ba4a4] bg-[#0e2226] text-[#c7ece8]'
                       : 'border-[#2b3c44] bg-[#0a1318] text-[#7cc2be] hover:border-[#5ba4a4]'
                   }`}
                 >
-                  Guide
+                  Guide ({onboardingDoneCount}/3)
                 </button>
               )}
 
@@ -3528,7 +3534,7 @@ export function StoryPanel({
                   }`}
                 >
                   <span>{inspected.length > 0 ? '✓' : '1.'}</span>
-                  <span>Inspect a glowing hotspot on the left stage</span>
+                  <span>Inspect a glowing hotspot on the stage</span>
                 </button>
                 <button
                   type="button"
@@ -3538,12 +3544,12 @@ export function StoryPanel({
                     setHudPopover(null);
                   }}
                   className={`flex w-full items-center gap-2 border px-2.5 py-1.5 text-left ${
-                    flashlightOn
+                    darkClueDone
                       ? 'border-[#2f4a3a] bg-[#0c1812] text-[#8fd1a8]'
                       : 'border-[#243240] bg-[#0b1017] text-[#cbd5e1] hover:border-[#eab867]'
                   }`}
                 >
-                  <span>{flashlightOn ? '✓' : '2.'}</span>
+                  <span>{darkClueDone ? '✓' : '2.'}</span>
                   <span>Sweep Flashlight (F) for hidden ink decals</span>
                 </button>
                 <button
@@ -3872,6 +3878,123 @@ export function StoryPanel({
                       {inspected.length}/{totalHotspots} logged
                     </span>
                   </div>
+
+                  {showOnboarding && (
+                    <aside
+                      aria-label="First night quick-start guide"
+                      className="border border-[#2b3c44] bg-[#0a1318] p-3 space-y-2.5"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2 font-mono text-[10px]">
+                        <span className="tracking-[0.14em] text-[#5ba4a4] tabular-nums">
+                          HOW TO PLAY · FIRST NIGHT ({onboardingDoneCount}/3)
+                        </span>
+                        <div className="flex items-center gap-3">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              soundEngine.playClick();
+                              setCockpitGuideCollapsed((v) => !v);
+                            }}
+                            className="text-[#9fb0c2] hover:text-[#f0f4f8] whitespace-nowrap"
+                          >
+                            {cockpitGuideCollapsed ? 'Show steps' : 'Minimize'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              soundEngine.playClick();
+                              onDismissOnboarding?.();
+                            }}
+                            className="text-[#7fa2ad] hover:text-[#f0f4f8] whitespace-nowrap"
+                          >
+                            Hide guide
+                          </button>
+                        </div>
+                      </div>
+
+                      {!cockpitGuideCollapsed && (
+                        <>
+                          <p className="text-xs leading-relaxed text-[#cbd5e1]">
+                            Work through the 4 phases above (<strong className="text-[#f0f4f8]">Scene → Talk → Puzzle → Decide</strong>). Inspect clues here first to unlock conversation options, puzzle codes, and the final episode decision.
+                          </p>
+                          <div className="grid gap-1.5 font-mono text-[11px]">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                soundEngine.playClick();
+                                onTriggerPulse();
+                              }}
+                              className={`flex min-h-[40px] w-full items-center justify-between gap-2 border px-2.5 py-1.5 text-left transition-colors ${
+                                inspected.length > 0
+                                  ? 'border-[#2f4a3a] bg-[#0c1812] text-[#8fd1a8]'
+                                  : 'border-[#d99b43]/70 bg-[#15120b] text-[#f7dfad] hover:border-[#eab867]'
+                              }`}
+                            >
+                              <span>
+                                {inspected.length > 0 ? '✓' : '1.'} Tap a glowing hotspot on the stage (or below)
+                              </span>
+                              <span className="shrink-0 text-[10px] opacity-85">
+                                {inspected.length > 0 ? 'Done' : 'Pulse'}
+                              </span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                soundEngine.playClick();
+                                setFlashlightOn((v) => !v);
+                              }}
+                              className={`flex min-h-[40px] w-full items-center justify-between gap-2 border px-2.5 py-1.5 text-left transition-colors ${
+                                darkClueDone
+                                  ? 'border-[#2f4a3a] bg-[#0c1812] text-[#8fd1a8]'
+                                  : 'border-[#243240] bg-[#0b1017] text-[#cbd5e1] hover:border-[#eab867]'
+                              }`}
+                            >
+                              <span>
+                                {darkClueDone ? '✓' : '2.'} Sweep the Lamp (F) across dark areas for hidden ink
+                              </span>
+                              <span className="shrink-0 text-[10px] opacity-85">
+                                {flashlightOn ? 'Lamp ON' : darkClueDone ? 'Done' : 'Turn On'}
+                              </span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                soundEngine.playClick();
+                                setActiveTab('puzzle');
+                              }}
+                              className={`flex min-h-[40px] w-full items-center justify-between gap-2 border px-2.5 py-1.5 text-left transition-colors ${
+                                puzzleProg.solved
+                                  ? 'border-[#2f4a3a] bg-[#0c1812] text-[#8fd1a8]'
+                                  : 'border-[#243240] bg-[#0b1017] text-[#cbd5e1] hover:border-[#5ba4a4]'
+                              }`}
+                            >
+                              <span>
+                                {puzzleProg.solved ? '✓' : '3.'} Tune 86.6 FM in Puzzle (use Radio or Tape tools anytime)
+                              </span>
+                              <span className="shrink-0 text-[10px] opacity-85">
+                                {puzzleProg.solved ? 'Solved' : 'Open Puzzle'}
+                              </span>
+                            </button>
+                          </div>
+                          {onboardingDoneCount === 3 && (
+                            <div className="flex items-center justify-between gap-2 border-t border-[#1e2f36] pt-2 text-[11px] text-[#8fd1a8]">
+                              <span>First Night basics complete — check Case File &amp; Map as clues pile up.</span>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  soundEngine.playClick();
+                                  onDismissOnboarding?.();
+                                }}
+                                className="shrink-0 border border-[#2f4a3a] bg-[#0c1812] px-2.5 py-1 font-mono text-[10px] text-[#8fd1a8] hover:border-[#5ba4a4]"
+                              >
+                                Done
+                              </button>
+                            </div>
+                          )}
+                        </>
+                      )}
+                    </aside>
+                  )}
 
                   {renderNarrativeBlocks(true)}
 
@@ -4215,12 +4338,12 @@ export function StoryPanel({
                 setFlashlightOn((v) => !v);
               }}
               className={`flex items-center gap-2 border px-2.5 py-2 text-left transition-colors ${
-                flashlightOn
+                darkClueDone
                   ? 'border-[#2f4a3a] bg-[#0c1812] text-[#8fd1a8]'
                   : 'border-[#243240] bg-[#0b1017] text-[#cbd5e1] hover:border-[#eab867]'
               }`}
             >
-              <span>{flashlightOn ? '✓' : '2.'}</span>
+              <span>{darkClueDone ? '✓' : '2.'}</span>
               <span>Sweep Flashlight (F) for hidden ink</span>
             </button>
             <button
