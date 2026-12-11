@@ -233,6 +233,22 @@ export function LandingSettingsModal({
             onToggle={() => onChange({ broadcastLocation: !(settings.broadcastLocation ?? true) })}
           />
           <GraphicsCinematicBlock settings={settings} onUpdate={onChange} />
+
+          <section
+            aria-label="Copyright and proprietary license"
+            className="mt-2 space-y-1.5 border border-[#1a222d] bg-[#070a0f] p-3 font-mono text-[10px] leading-relaxed text-[#8392a5]"
+          >
+            <strong className="block tracking-[0.14em] text-[#cbd5e1]">
+              Copyright © 2026 Lawi Osino Odera. All Rights Reserved.
+            </strong>
+            <p className="text-[#939fae]">DARK SERIES: SIGNAL 1986</p>
+            <p>
+              This software, including its original source code, narrative, characters, artwork, visual design, puzzles and associated creative materials, is proprietary intellectual property.
+            </p>
+            <p>
+              No part of this project may be copied, reproduced, modified, redistributed, commercially exploited or republished without prior written permission from the copyright holder. Unauthorized redistribution or creation of derivative works is prohibited, except where expressly permitted by applicable law.
+            </p>
+          </section>
         </div>
 
         <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 border-t border-[#1f2733] bg-[#090d14] px-4 py-3 text-[11px] text-[#667282] sm:px-6">

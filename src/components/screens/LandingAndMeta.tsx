@@ -512,12 +512,17 @@ export function LandingScreen({
           </div>
         </section>
 
-        <footer className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 font-mono text-[10px] tracking-wider text-[#667282] xl:hidden">
-          <span>15 EPISODES · 15 PUZZLES · 9 ARCADE · 6 ENDINGS</span>
+        <footer className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 font-mono text-[10px] tracking-wider text-[#667282]">
+          <span className="xl:hidden">15 EPISODES · 15 PUZZLES · 9 ARCADE · 6 ENDINGS</span>
+          <span className="hidden xl:inline">
+            Copyright © 2026 Lawi Osino Odera. All Rights Reserved.
+          </span>
           <span>
             {topRelayNode
-              ? `${topRelayNode.city}, ${topRelayNode.countryCode}${topRelayEp ? ` · ${topRelayEp.code}` : ''}`
-              : 'OFFLINE LOCAL SAVE'}
+              ? `${topRelayNode.city}, ${topRelayNode.countryCode}${topRelayEp ? ` · ${topRelayEp.code}` : ''} · `
+              : ''}
+            <span className="xl:hidden">© 2026 Lawi Osino Odera</span>
+            <span className="hidden xl:inline">OFFLINE LOCAL SAVE</span>
           </span>
         </footer>
       </div>

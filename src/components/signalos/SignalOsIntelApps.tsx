@@ -22,12 +22,16 @@ import {
 } from '../../logic/signalOsEngine';
 import { CharacterPortrait } from '../visuals/CharacterPortraits';
 import { soundEngine } from '../../audio/soundEngine';
+import { CctvMonitorViewport } from './CctvMonitorViewport';
 import type { SignalOsTheme } from '../../types/game';
 import {
   AlertTriangle,
-  Camera,
   Check,
+  ChevronLeft,
+  ChevronRight,
   Columns2,
+  Eye,
+  FastForward,
   FileText,
   KeyRound,
   Lock,
@@ -37,6 +41,7 @@ import {
   RefreshCw,
   Search,
   Shield,
+  ZoomIn,
 } from 'lucide-react';
 
 /* ========================= 9. GHOST NETWORK MAP ========================= */
@@ -222,11 +227,15 @@ export function NetworkMapApp({ ctx }: { ctx: SignalOsAppContext }) {
 
 /* ========================= 10. SURVEILLANCE CENTRE ========================= */
 export function SurveillanceCentreApp({ ctx }: { ctx: SignalOsAppContext }) {
-  const { state, os, theme } = ctx;
+  const { state, os, theme, globalSettings } = ctx;
   const clearance = computeClearanceLevel(state);
   const [feedId, setFeedId] = useState(SURVEILLANCE_FEEDS[0].id);
   const [playing, setPlaying] = useState(false);
   const [sec, setSec] = useState(0);
+  const [subFrame, setSubFrame] = useState(0);
+  const [fastSpeed, setFastSpeed] = useState(false);
+  const [irBoost, setIrBoost] = useState(false);
+  const [zoomed, setZoomed] = useState(false);
   const [compareFrame, setCompareFrame] = useState(false);
 
   const feed = SURVEILLANCE_FEEDS.find((f) => f.id === feedId) ?? SURVEILLANCE_FEEDS[0];
@@ -238,16 +247,38 @@ export function SurveillanceCentreApp({ ctx }: { ctx: SignalOsAppContext }) {
   useEffect(() => {
     setPlaying(false);
     setSec(0);
+    setSubFrame(0);
     setCompareFrame(false);
+    setZoomed(false);
   }, [feed.id]);
 
   useEffect(() => {
     if (!playing || locked) return;
+    const intervalMs = fastSpeed ? 145 : 220;
     const id = window.setInterval(() => {
-      setSec((p) => (p + 1 >= feed.durationSec ? 0 : p + 1));
-    }, 650);
+      setSubFrame((sf) => {
+        const nextSf = (sf + 1) % 3;
+        if (nextSf === 0) {
+          setSec((p) => {
+            const next = p + 1 >= feed.durationSec ? 0 : p + 1;
+            if (Math.abs(next - feed.anomalyTime) === 0) {
+              soundEngine.playStaticBurst(0.06);
+            }
+            return next;
+          });
+        }
+        return nextSf;
+      });
+    }, intervalMs);
     return () => window.clearInterval(id);
-  }, [playing, locked, feed.durationSec]);
+  }, [playing, locked, fastSpeed, feed.durationSec, feed.anomalyTime]);
+
+  const stepSec = (delta: number) => {
+    setPlaying(false);
+    setSubFrame(0);
+    ctx.playUiClick();
+    setSec((p) => Math.max(0, Math.min(feed.durationSec, p + delta)));
+  };
 
   const extractAnomaly = () => {
     soundEngine.playDiscovery(`CCTV anomaly logged: ${feed.camCode}`);
@@ -262,6 +293,8 @@ export function SurveillanceCentreApp({ ctx }: { ctx: SignalOsAppContext }) {
       ctx.onDiscoverEvidence(feed.linkedEvidenceId, `CCTV ${feed.camCode}`);
     }
   };
+
+  const clockLabel = currentEvent.jumpedClock ?? `${feed.dateLabel} 00:${String(sec).padStart(2, '0')}`;
 
   return (
     <div className="grid h-full min-h-0 grid-cols-1 md:grid-cols-[200px_1fr]">
@@ -307,75 +340,174 @@ export function SurveillanceCentreApp({ ctx }: { ctx: SignalOsAppContext }) {
         ) : (
           <>
             <div className={compareFrame ? 'grid grid-cols-1 gap-2 sm:grid-cols-2' : ''}>
-              <div className="relative h-56 overflow-hidden border bg-black" style={{ borderColor: nearAnomaly ? '#e38d66' : theme.borderHex }}>
-                <img
-                  src={feed.src}
-                  alt={`${feed.camCode} ${feed.location}`}
-                  className="h-full w-full object-cover transition-all duration-300"
-                  style={{
-                    filter: nearAnomaly ? 'grayscale(0.3) contrast(1.45) sepia(0.45) brightness(1.08)' : feed.altFilter,
-                    transform: nearAnomaly ? 'scale(1.04) translateX(2px)' : 'scale(1)',
-                  }}
-                />
-                <div className="pointer-events-none absolute inset-0 bg-[repeating-linear-gradient(0deg,rgba(0,0,0,0.28)_0px,rgba(0,0,0,0.28)_1px,transparent_1px,transparent_3px)]" />
-                <div className="absolute top-2 left-2 flex items-center gap-1.5 bg-black/80 px-2 py-0.5 font-mono text-[10px]" style={{ color: nearAnomaly ? '#f29688' : '#e4f2f4' }}>
-                  <Camera className="h-3 w-3" />
-                  <span>{feed.camCode} · {feed.location.toUpperCase()}</span>
-                </div>
-                <span className="absolute top-2 right-2 bg-black/80 px-2 py-0.5 font-mono text-[10px] tabular-nums" style={{ color: nearAnomaly ? '#eab867' : '#cbd5e1' }}>
-                  {currentEvent.jumpedClock ?? `${feed.dateLabel} 00:${String(sec).padStart(2, '0')}`}
-                </span>
-                {nearAnomaly && (
-                  <span className="absolute bottom-2 left-2 border border-[#e38d66] bg-[#240e0b]/90 px-2 py-0.5 font-mono text-[10px] text-[#f7cf80]">
-                    [!] {feed.anomalyType}
-                  </span>
-                )}
-              </div>
+              <CctvMonitorViewport
+                feed={feed}
+                sec={sec}
+                subFrame={subFrame}
+                playing={playing}
+                nearAnomaly={nearAnomaly}
+                clockLabel={clockLabel}
+                irBoost={irBoost}
+                zoomed={zoomed}
+                crtIntensity={os.settings.crtIntensity}
+                scanlinesEnabled={os.settings.scanlines}
+                reducedMotion={globalSettings.reducedMotion}
+                highVisibility={globalSettings.highVisibility}
+                glitchEffects={globalSettings.glitchEffects ?? true}
+                accentHex={theme.accentHex}
+              />
 
               {compareFrame && (
-                <div className="relative h-56 overflow-hidden border bg-black" style={{ borderColor: theme.borderHex }}>
+                <div className="relative h-56 overflow-hidden border bg-black sm:h-64" style={{ borderColor: theme.borderHex }}>
                   <img
                     src={feed.src}
                     alt="Baseline frame 00:00"
                     className="h-full w-full object-cover"
-                    style={{ filter: feed.altFilter }}
+                    style={{
+                      filter: irBoost
+                        ? 'grayscale(1) contrast(1.4) brightness(1.04) sepia(0.22) hue-rotate(85deg)'
+                        : feed.altFilter,
+                      transform: zoomed ? 'scale(1.24)' : 'scale(1.03)',
+                    }}
                   />
-                  <span className="absolute top-2 left-2 bg-black/80 px-2 py-0.5 font-mono text-[10px]" style={{ color: theme.secondaryHex }}>
-                    REFERENCE BASELINE · 00:00
+                  <div className="pointer-events-none absolute inset-0 bg-[repeating-linear-gradient(0deg,rgba(0,0,0,0.22)_0px,rgba(0,0,0,0.22)_1px,transparent_1px,transparent_3px)]" />
+                  <div aria-hidden="true" className="pointer-events-none absolute inset-2">
+                    <span className="absolute top-0 left-0 h-3 w-3 border-t border-l border-[#e2e8f0]/35" />
+                    <span className="absolute top-0 right-0 h-3 w-3 border-t border-r border-[#e2e8f0]/35" />
+                    <span className="absolute bottom-0 left-0 h-3 w-3 border-b border-l border-[#e2e8f0]/35" />
+                    <span className="absolute bottom-0 right-0 h-3 w-3 border-b border-r border-[#e2e8f0]/35" />
+                  </div>
+                  <span className="absolute top-3 left-3 bg-black/82 px-2 py-0.5 font-mono text-[10px]" style={{ color: theme.secondaryHex }}>
+                    REFERENCE BASELINE · {feed.dateLabel} 00:00:00
                   </span>
                 </div>
               )}
             </div>
 
             {/* Scrubber & transport */}
-            <div className="flex flex-wrap items-center gap-2 font-mono text-[10px]">
-              <button
-                type="button"
-                onClick={() => setPlaying((p) => !p)}
-                className="inline-flex items-center gap-1 border px-2.5 py-1"
-                style={{ borderColor: theme.accentHex, backgroundColor: playing ? theme.accentSoft : 'transparent', color: theme.accentHex }}
-              >
-                {playing ? <Pause className="h-3 w-3" /> : <Play className="h-3 w-3" />}
-                {playing ? 'Pause' : 'Play'}
-              </button>
-              <input
-                type="range"
-                min={0}
-                max={feed.durationSec}
-                value={sec}
-                onChange={(e) => setSec(Number(e.target.value))}
-                aria-label="Scrub CCTV timeline"
-                className="min-w-[120px] flex-1 accent-[#eab867]"
-              />
-              <button
-                type="button"
-                onClick={() => setCompareFrame((v) => !v)}
-                className="inline-flex items-center gap-1 border px-2 py-1"
-                style={{ borderColor: compareFrame ? theme.secondaryHex : theme.borderHex, color: compareFrame ? theme.secondaryHex : theme.textMuted }}
-              >
-                <Columns2 className="h-3 w-3" />
-                Compare Baseline
-              </button>
+            <div className="space-y-2">
+              <div className="flex flex-wrap items-center gap-1.5 font-mono text-[10px]">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const next = !playing;
+                    setPlaying(next);
+                    soundEngine.playCassetteClick(next);
+                  }}
+                  className="inline-flex min-h-[34px] items-center gap-1 border px-2.5 py-1 whitespace-nowrap"
+                  style={{ borderColor: theme.accentHex, backgroundColor: playing ? theme.accentSoft : 'transparent', color: theme.accentHex }}
+                >
+                  {playing ? <Pause className="h-3 w-3" /> : <Play className="h-3 w-3" />}
+                  {playing ? 'Pause' : 'Play'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => stepSec(-1)}
+                  title="Step back 1 second"
+                  aria-label="Step back 1 second"
+                  className="inline-flex min-h-[34px] items-center justify-center border px-2 py-1"
+                  style={{ borderColor: theme.borderHex, color: theme.textPrimary }}
+                >
+                  <ChevronLeft className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => stepSec(1)}
+                  title="Step forward 1 second"
+                  aria-label="Step forward 1 second"
+                  className="inline-flex min-h-[34px] items-center justify-center border px-2 py-1"
+                  style={{ borderColor: theme.borderHex, color: theme.textPrimary }}
+                >
+                  <ChevronRight className="h-3.5 w-3.5" />
+                </button>
+                <input
+                  type="range"
+                  min={0}
+                  max={feed.durationSec}
+                  value={sec}
+                  onChange={(e) => {
+                    setPlaying(false);
+                    setSubFrame(0);
+                    setSec(Number(e.target.value));
+                  }}
+                  aria-label="Scrub CCTV timeline"
+                  className="min-w-[110px] flex-1 accent-[#eab867]"
+                />
+                <span className="tabular-nums text-[10px]" style={{ color: theme.textMuted }}>
+                  00:{String(sec).padStart(2, '0')} / 00:{String(feed.durationSec).padStart(2, '0')}
+                </span>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5 font-mono text-[10px]">
+                <button
+                  type="button"
+                  aria-pressed={fastSpeed}
+                  onClick={() => {
+                    ctx.playUiClick();
+                    setFastSpeed((v) => !v);
+                  }}
+                  className="inline-flex min-h-[32px] items-center gap-1 border px-2 py-1 whitespace-nowrap"
+                  style={{
+                    borderColor: fastSpeed ? theme.accentHex : theme.borderHex,
+                    backgroundColor: fastSpeed ? theme.accentSoft : 'transparent',
+                    color: fastSpeed ? theme.accentHex : theme.textMuted,
+                  }}
+                >
+                  <FastForward className="h-3 w-3" />
+                  {fastSpeed ? '1.5× Tape' : '1× Tape'}
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={irBoost}
+                  onClick={() => {
+                    ctx.playUiClick();
+                    setIrBoost((v) => !v);
+                  }}
+                  className="inline-flex min-h-[32px] items-center gap-1 border px-2 py-1 whitespace-nowrap"
+                  style={{
+                    borderColor: irBoost ? '#5be0a8' : theme.borderHex,
+                    backgroundColor: irBoost ? 'rgba(52,180,128,0.12)' : 'transparent',
+                    color: irBoost ? '#7be3b5' : theme.textMuted,
+                  }}
+                >
+                  <Eye className="h-3 w-3" />
+                  IR Phosphor
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={zoomed}
+                  onClick={() => {
+                    ctx.playUiClick();
+                    setZoomed((v) => !v);
+                  }}
+                  className="inline-flex min-h-[32px] items-center gap-1 border px-2 py-1 whitespace-nowrap"
+                  style={{
+                    borderColor: zoomed ? theme.secondaryHex : theme.borderHex,
+                    backgroundColor: zoomed ? 'rgba(91,164,164,0.12)' : 'transparent',
+                    color: zoomed ? theme.secondaryHex : theme.textMuted,
+                  }}
+                >
+                  <ZoomIn className="h-3 w-3" />
+                  1.25× Zoom
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={compareFrame}
+                  onClick={() => {
+                    ctx.playUiClick();
+                    setCompareFrame((v) => !v);
+                  }}
+                  className="inline-flex min-h-[32px] items-center gap-1 border px-2 py-1 whitespace-nowrap"
+                  style={{
+                    borderColor: compareFrame ? theme.secondaryHex : theme.borderHex,
+                    backgroundColor: compareFrame ? 'rgba(91,164,164,0.12)' : 'transparent',
+                    color: compareFrame ? theme.secondaryHex : theme.textMuted,
+                  }}
+                >
+                  <Columns2 className="h-3 w-3" />
+                  Compare Baseline
+                </button>
+              </div>
             </div>
 
             {/* Event markers */}
@@ -384,7 +516,12 @@ export function SurveillanceCentreApp({ ctx }: { ctx: SignalOsAppContext }) {
                 <button
                   key={ev.time}
                   type="button"
-                  onClick={() => setSec(ev.time)}
+                  onClick={() => {
+                    setPlaying(false);
+                    setSubFrame(0);
+                    ctx.playUiClick();
+                    setSec(ev.time);
+                  }}
                   className="flex w-full items-center justify-between gap-2 border px-2.5 py-1.5 text-left font-mono text-[10px]"
                   style={{
                     borderColor: currentEvent.time === ev.time ? theme.accentHex : theme.borderHex,
@@ -393,7 +530,7 @@ export function SurveillanceCentreApp({ ctx }: { ctx: SignalOsAppContext }) {
                   }}
                 >
                   <span>{ev.caption}</span>
-                  <span>00:{String(ev.time).padStart(2, '0')}</span>
+                  <span className="shrink-0 tabular-nums">00:{String(ev.time).padStart(2, '0')}</span>
                 </button>
               ))}
             </div>
@@ -412,6 +549,7 @@ export function SurveillanceCentreApp({ ctx }: { ctx: SignalOsAppContext }) {
                 <button
                   type="button"
                   onClick={() => {
+                    setPlaying(false);
                     setSec(feed.anomalyTime);
                     extractAnomaly();
                   }}

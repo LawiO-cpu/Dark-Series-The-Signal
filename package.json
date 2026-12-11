@@ -1,7 +1,9 @@
 {
-  "name": "react-example",
+  "name": "dark-series-signal-1986",
   "private": true,
-  "version": "0.0.0",
+  "version": "1.0.0",
+  "author": "Lawi Osino Odera",
+  "license": "PROPRIETARY",
   "type": "module",
   "scripts": {
     "dev": "tsx server.ts",
