@@ -637,9 +637,9 @@ export function CaseFilePanel({
             </div>
           </div>
 
-          <div className="grid gap-4 lg:grid-cols-[1fr_310px]">
+          <div className="grid min-w-0 gap-4 lg:grid-cols-[minmax(0,1fr)_310px]">
             {/* Visual cork/noir board */}
-            <div className="flex flex-col border border-[#232d3b] bg-[#080b10]">
+            <div className="flex min-w-0 flex-col border border-[#232d3b] bg-[#080b10]">
               <div className="relative min-h-[380px] overflow-x-auto sm:min-h-[430px]">
                 {knownNodes.length === 0 ? (
                   <div className="flex h-[380px] flex-col items-center justify-center p-8 text-center sm:h-[430px]">

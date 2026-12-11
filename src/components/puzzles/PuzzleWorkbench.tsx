@@ -1007,7 +1007,7 @@ export function PuzzleWorkbench({
 
   return (
     <div
-      className={`puzzle-workbench-root border bg-[#0c1118] p-4 sm:p-5 rounded-sm space-y-4 transition-all duration-300 ${
+      className={`puzzle-workbench-root min-w-0 max-w-full overflow-x-hidden border bg-[#0c1118] p-3 sm:p-5 rounded-sm space-y-4 transition-all duration-300 ${
         assistFlash === 'solve'
           ? 'border-[#eab867] ring-2 ring-[#eab867]/45 shadow-[0_0_28px_rgba(234,184,103,0.18)]'
           : assistFlash === 'reveal'
@@ -1082,14 +1082,14 @@ export function PuzzleWorkbench({
 
       {progress.replayActive && (
         <div className="flex flex-wrap items-center justify-between gap-2 border border-[#d99b43]/50 bg-[#17120a] px-3 py-2 font-mono text-[10px] text-[#eab867]">
-          <span>
+          <span className="min-w-0 flex-1 break-words">
             PROTOCOL REPLAY ACTIVE · Prior clear preserved — finish to record {diffMeta.label} clearance.
           </span>
           {onCancelReplay && (
             <button
               type="button"
               onClick={onCancelReplay}
-              className="border border-[#d99b43]/60 px-2 py-0.5 text-[10px] text-[#f7dfad] hover:bg-[#d99b43] hover:text-[#07090d]"
+              className="shrink-0 border border-[#d99b43]/60 px-2.5 py-1 text-[10px] text-[#f7dfad] hover:bg-[#d99b43] hover:text-[#07090d]"
             >
               Exit Replay
             </button>
@@ -1098,13 +1098,13 @@ export function PuzzleWorkbench({
       )}
       {/* Header + Tier / Difficulty / Stage indicator */}
       <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[#1f2733] pb-3">
-        <div>
-          <p className="font-mono text-[11px] tracking-[0.16em] text-[#d99b43]">
+        <div className="min-w-0 flex-1">
+          <p className="break-words font-mono text-[11px] tracking-[0.12em] text-[#d99b43] sm:tracking-[0.16em]">
             TIER {tierInfo.roman} · {tierInfo.label} · {puzzle.subtitle}
           </p>
-          <h4 className="mt-0.5 text-lg font-semibold text-[#e6eaef]">{puzzle.title}</h4>
+          <h4 className="mt-0.5 break-words text-lg font-semibold text-[#e6eaef]">{puzzle.title}</h4>
         </div>
-        <div className="flex flex-col items-end gap-1 font-mono text-[11px]">
+        <div className="flex shrink-0 flex-col items-end gap-1 font-mono text-[11px]">
           <span className="inline-flex items-center gap-1.5" style={{ color: diffMeta.accent }}>
             <Lock className="h-3.5 w-3.5" />
             {diffMeta.label.toUpperCase()}
@@ -1129,7 +1129,7 @@ export function PuzzleWorkbench({
             return (
               <div
                 key={num}
-                className={`flex flex-1 items-center justify-between border px-2.5 py-1.5 transition-colors ${
+                className={`flex min-w-0 flex-1 items-center justify-between gap-1 border px-2 py-1.5 transition-colors sm:px-2.5 ${
                   done
                     ? 'border-[#2f4538] bg-[#0e1913] text-[#77c294]'
                     : active
@@ -1137,8 +1137,8 @@ export function PuzzleWorkbench({
                     : 'border-[#1b232e] bg-[#070a0f] text-[#5c6878]'
                 }`}
               >
-                <span>STAGE 0{num}</span>
-                <span>{done ? '✓ LOCKED' : active ? 'ACTIVE' : 'SEALED'}</span>
+                <span className="truncate">STAGE 0{num}</span>
+                <span className="shrink-0">{done ? '✓ LOCKED' : active ? 'ACTIVE' : 'SEALED'}</span>
               </div>
             );
           })}
@@ -1159,15 +1159,17 @@ export function PuzzleWorkbench({
       {(progress.discoveredClues.length > 0 || hintDetail === 'guided') && (
         <details
           open={hintDetail === 'guided'}
-          className="border border-[#23323a] bg-[#081014] px-3.5 py-2 text-xs"
+          className="min-w-0 border border-[#23323a] bg-[#081014] px-3 py-2 text-xs sm:px-3.5"
         >
-          <summary className="flex cursor-pointer items-center justify-between gap-2 font-mono text-[10px] tracking-widest text-[#7cc2be]">
-            <span className="inline-flex items-center gap-1.5">
-              <FileText className="h-3 w-3" />
-              FIELD CLUES ATTACHED ({progress.discoveredClues.length})
-              {hintDetail === 'guided' && <span className="text-[#eab867]">· GUIDED</span>}
+          <summary className="flex min-w-0 cursor-pointer items-center justify-between gap-2 font-mono text-[10px] tracking-[0.12em] text-[#7cc2be] sm:tracking-widest">
+            <span className="inline-flex min-w-0 flex-1 items-center gap-1.5 truncate">
+              <FileText className="h-3 w-3 shrink-0" />
+              <span className="truncate">
+                FIELD CLUES ATTACHED ({progress.discoveredClues.length})
+              </span>
+              {hintDetail === 'guided' && <span className="shrink-0 text-[#eab867]">· GUIDED</span>}
             </span>
-            <span className="text-[#667282]">Toggle</span>
+            <span className="shrink-0 text-[#667282]">Toggle</span>
           </summary>
           <div className="mt-2 space-y-1 border-t border-[#18262d] pt-2 text-xs text-[#cbd5e1]">
             {progress.discoveredClues.length > 0 ? (
@@ -1268,7 +1270,7 @@ export function PuzzleWorkbench({
                 hideNotchHint={isArchivist}
               />
             ) : (
-              <pre className="overflow-x-auto border border-[#1f2733] bg-[#06080c] p-3 text-center font-mono text-xs leading-snug text-[#d99b43]/90 select-none">
+              <pre className="max-w-full overflow-hidden border border-[#1f2733] bg-[#06080c] p-2 sm:p-3 text-center font-mono text-[10px] leading-snug text-[#d99b43]/90 select-none sm:text-xs">
                 {asciiSpectrum}
               </pre>
             )}
@@ -1381,7 +1383,7 @@ export function PuzzleWorkbench({
               </span>
             </div>
           )}
-          <div className="flex gap-2">
+          <div className="flex min-w-0 items-stretch gap-2">
             <input
               type="text"
               inputMode="numeric"
@@ -1412,7 +1414,7 @@ export function PuzzleWorkbench({
               }}
               placeholder="____"
               aria-label="Four digit cassette code"
-              className="flex-1 border border-[#2c3849] bg-[#070a0f] px-4 py-2.5 text-center font-mono text-xl tracking-[0.45em] text-[#f0f4f8] tabular-nums"
+              className="min-w-0 flex-1 border border-[#2c3849] bg-[#070a0f] px-2.5 py-2.5 text-center font-mono text-lg tracking-[0.28em] text-[#f0f4f8] tabular-nums sm:px-4 sm:text-xl sm:tracking-[0.45em]"
             />
             <button
               type="button"
@@ -1436,7 +1438,7 @@ export function PuzzleWorkbench({
                   );
                 }
               }}
-              className="border border-[#d99b43] bg-[#d99b43]/15 px-6 py-2.5 text-sm font-semibold text-[#f7dfad] hover:bg-[#d99b43] hover:text-[#07090d]"
+              className="min-h-[44px] shrink-0 whitespace-nowrap border border-[#d99b43] bg-[#d99b43]/15 px-4 py-2.5 text-sm font-semibold text-[#f7dfad] hover:bg-[#d99b43] hover:text-[#07090d] sm:px-6"
             >
               {stage < totalStages ? 'Verify S1' : 'Decode'}
             </button>
@@ -1460,7 +1462,7 @@ export function PuzzleWorkbench({
               </p>
             </div>
           )}
-          <div className="grid grid-cols-3 gap-3">
+          <div className="grid grid-cols-3 gap-2 sm:gap-3">
             {lockIdx.map((symIdx, drum) => (
               <button
                 key={drum}
@@ -1556,11 +1558,11 @@ export function PuzzleWorkbench({
             <span>TOTAL: {fuses[0] + fuses[1] + fuses[2]} / 33 MWs</span>
           </div>
 
-          <div className="grid grid-cols-3 gap-3">
+          <div className="grid grid-cols-3 gap-2 sm:gap-3">
             {fuses.map((val, idx) => {
               const matched = val === fuseTargets[idx];
               return (
-                <div key={idx} className="border border-[#253040] bg-[#070a0f] p-3 text-center space-y-2">
+                <div key={idx} className="min-w-0 border border-[#253040] bg-[#070a0f] p-2 text-center space-y-2 sm:p-3">
                   <span className="font-mono text-xs text-[#939fae]">BUS {['A', 'B', 'C'][idx]}</span>
                   <div
                     className={`font-mono text-2xl font-semibold tabular-nums ${
@@ -1747,7 +1749,7 @@ export function PuzzleWorkbench({
                   </span>
                 ))}
               </div>
-              <div className="flex gap-2">
+              <div className="flex min-w-0 items-stretch gap-2">
                 <input
                   type="text"
                   inputMode="numeric"
@@ -1777,7 +1779,7 @@ export function PuzzleWorkbench({
                   }}
                   placeholder="___"
                   aria-label="Three digit locker code"
-                  className="flex-1 border border-[#2c3849] bg-[#070a0f] px-4 py-2.5 text-center font-mono text-lg tracking-[0.4em] text-[#f0f4f8]"
+                  className="min-w-0 flex-1 border border-[#2c3849] bg-[#070a0f] px-2.5 py-2.5 text-center font-mono text-lg tracking-[0.28em] text-[#f0f4f8] sm:px-4 sm:tracking-[0.4em]"
                 />
                 <button
                   type="button"
@@ -1800,7 +1802,7 @@ export function PuzzleWorkbench({
                       );
                     }
                   }}
-                  className="border border-[#d99b43] bg-[#d99b43]/15 px-6 py-2.5 text-sm font-semibold text-[#f7dfad] hover:bg-[#d99b43] hover:text-[#07090d]"
+                  className="min-h-[44px] shrink-0 whitespace-nowrap border border-[#d99b43] bg-[#d99b43]/15 px-4 py-2.5 text-sm font-semibold text-[#f7dfad] hover:bg-[#d99b43] hover:text-[#07090d] sm:px-6"
                 >
                   {stage < totalStages ? 'Open Door' : 'Unlock'}
                 </button>
@@ -1840,7 +1842,7 @@ export function PuzzleWorkbench({
                   </span>
                 ))}
               </div>
-              <div className="flex gap-2">
+              <div className="flex min-w-0 items-stretch gap-2">
                 <input
                   type="text"
                   inputMode="numeric"
@@ -1863,7 +1865,7 @@ export function PuzzleWorkbench({
                   }}
                   placeholder="____"
                   aria-label="Four digit inner dispatch box code"
-                  className="flex-1 border border-[#2c3849] bg-[#070a0f] px-4 py-2.5 text-center font-mono text-lg tracking-[0.4em] text-[#f0f4f8]"
+                  className="min-w-0 flex-1 border border-[#2c3849] bg-[#070a0f] px-2.5 py-2.5 text-center font-mono text-lg tracking-[0.28em] text-[#f0f4f8] sm:px-4 sm:tracking-[0.4em]"
                 />
                 <button
                   type="button"
@@ -1879,7 +1881,7 @@ export function PuzzleWorkbench({
                           : 'Use four digits: month (11) then day (07).'
                       );
                   }}
-                  className="border border-[#d99b43] bg-[#d99b43]/15 px-6 py-2.5 text-sm font-semibold text-[#f7dfad] hover:bg-[#d99b43] hover:text-[#07090d]"
+                  className="min-h-[44px] shrink-0 whitespace-nowrap border border-[#d99b43] bg-[#d99b43]/15 px-4 py-2.5 text-sm font-semibold text-[#f7dfad] hover:bg-[#d99b43] hover:text-[#07090d] sm:px-6"
                 >
                   Unseal Box
                 </button>
@@ -2007,20 +2009,20 @@ export function PuzzleWorkbench({
                 />
               </div>
 
-              <div className="flex items-center justify-center gap-2">
+              <div className="flex items-center justify-center gap-1.5 sm:gap-2">
                 {/* Left port column */}
-                <div className="grid grid-rows-3 gap-2 font-mono text-[10px] w-11 text-right">
-                  <div className="flex h-16 items-center justify-end text-[#eab867]">
+                <div className="grid w-8 shrink-0 grid-rows-3 gap-1.5 font-mono text-[9.5px] text-right sm:w-11 sm:gap-2 sm:text-[10px]">
+                  <div className="flex h-13 items-center justify-end text-[#eab867] sm:h-16">
                     {stage === 1 ? 'IN →' : ''}
                   </div>
-                  <div className="flex h-16 items-center justify-end" />
-                  <div className="flex h-16 items-center justify-end text-[#eab867]">
+                  <div className="flex h-13 items-center justify-end sm:h-16" />
+                  <div className="flex h-13 items-center justify-end text-[#eab867] sm:h-16">
                     {stage === 2 ? 'IN →' : ''}
                   </div>
                 </div>
 
                 {/* 3x3 rotatable PCB grid */}
-                <div className="grid grid-cols-3 gap-2">
+                <div className="grid grid-cols-3 gap-1.5 sm:gap-2">
                   {pcbShapes.map((shape, idx) => {
                     const energized = pcbEval.powered.has(idx);
                     const isPin = stage === 2 && idx === 1;
@@ -2037,7 +2039,7 @@ export function PuzzleWorkbench({
                             return next;
                           });
                         }}
-                        className={`relative h-16 w-16 border p-1 transition-colors ${
+                        className={`relative h-13 w-13 border p-1 transition-colors sm:h-16 sm:w-16 ${
                           shape === 'X'
                             ? 'border-[#4a2621] bg-[#140a09] cursor-not-allowed'
                             : energized
@@ -2064,12 +2066,12 @@ export function PuzzleWorkbench({
                 </div>
 
                 {/* Right port column */}
-                <div className="grid grid-rows-3 gap-2 font-mono text-[10px] w-12 text-left">
-                  <div className="flex h-16 items-center" />
-                  <div className="flex h-16 items-center text-[#5ba4a4]">
+                <div className="grid w-9 shrink-0 grid-rows-3 gap-1.5 font-mono text-[9.5px] text-left sm:w-12 sm:gap-2 sm:text-[10px]">
+                  <div className="flex h-13 items-center sm:h-16" />
+                  <div className="flex h-13 items-center text-[#5ba4a4] sm:h-16">
                     {stage === 2 ? '→ OUT' : ''}
                   </div>
-                  <div className="flex h-16 items-center text-[#5ba4a4]">
+                  <div className="flex h-13 items-center text-[#5ba4a4] sm:h-16">
                     {stage === 1 ? '→ OUT' : ''}
                   </div>
                 </div>
@@ -2781,9 +2783,9 @@ export function PuzzleWorkbench({
                   INDUCTIVE COUPLING ACTIVE: Stepping PRIMARY ±1 also nudges SECONDARY ±1.
                 </p>
               )}
-              <div className="grid grid-cols-3 gap-3">
+              <div className="grid grid-cols-3 gap-2 sm:gap-3">
                 {coils.map((v, i) => (
-                  <div key={i} className="border border-[#253040] bg-[#070a0f] p-3 text-center space-y-2">
+                  <div key={i} className="min-w-0 border border-[#253040] bg-[#070a0f] p-2 text-center space-y-2 sm:p-3">
                     <span className="font-mono text-[11px] text-[#939fae]">
                       {['PRIMARY', 'SECOND', 'TERTIARY'][i]}
                       {isArchivist && i === 0 && ' → II'}
@@ -2879,7 +2881,7 @@ export function PuzzleWorkbench({
                   radio (<span className="font-mono text-[#f7dfad]">1986 − 1920</span>).
                 </p>
               </div>
-              <div className="flex gap-2">
+              <div className="flex min-w-0 items-stretch gap-2">
                 <input
                   type="text"
                   inputMode="numeric"
@@ -2894,7 +2896,7 @@ export function PuzzleWorkbench({
                   }}
                   placeholder="__ turns"
                   aria-label="Silk grounding tap turn count"
-                  className="flex-1 border border-[#2c3849] bg-[#070a0f] px-4 py-2.5 text-center font-mono text-xl tracking-[0.25em] text-[#f0f4f8]"
+                  className="min-w-0 flex-1 border border-[#2c3849] bg-[#070a0f] px-2.5 py-2.5 text-center font-mono text-lg tracking-[0.2em] text-[#f0f4f8] sm:px-4 sm:text-xl sm:tracking-[0.25em]"
                 />
                 <button
                   type="button"
@@ -2902,7 +2904,7 @@ export function PuzzleWorkbench({
                     if (coilTap === '66') succeed('66-turn tap');
                     else fail(coilTap || 'empty', 'Two 33-year cycles: 66 turns.', 'Subtract 1920 from 1986.');
                   }}
-                  className="border border-[#d99b43] bg-[#d99b43]/15 px-6 py-2.5 text-sm font-semibold text-[#f7dfad] hover:bg-[#d99b43] hover:text-[#07090d]"
+                  className="min-h-[44px] shrink-0 whitespace-nowrap border border-[#d99b43] bg-[#d99b43]/15 px-4 py-2.5 text-sm font-semibold text-[#f7dfad] hover:bg-[#d99b43] hover:text-[#07090d] sm:px-6"
                 >
                   Ground Coil
                 </button>
@@ -3664,11 +3666,11 @@ function CassetteStrongboxSvg({ codeVal, stage }: { codeVal: string; stage: numb
   const uid = useId().replace(/:/g, '');
   const digits = [0, 1, 2, 3].map((i) => codeVal[i] ?? '·');
   return (
-    <div className="overflow-hidden border border-[#2c3849] bg-[#06090e]">
+    <div className="w-full max-w-full overflow-hidden border border-[#2c3849] bg-[#06090e]">
       <svg
         viewBox="0 0 640 128"
         preserveAspectRatio="xMidYMid meet"
-        className="block w-full h-auto"
+        className="block h-auto w-full max-w-full"
         aria-hidden="true"
       >
         <defs>
@@ -3763,11 +3765,11 @@ function MechanicalShackleSvg({
 }) {
   const isStage2 = stage === 2;
   return (
-    <div className="overflow-hidden border border-[#2c3849] bg-[#06090e]">
+    <div className="w-full max-w-full overflow-hidden border border-[#2c3849] bg-[#06090e]">
       <svg
         viewBox="0 0 640 112"
         preserveAspectRatio="xMidYMid meet"
-        className="block w-full h-auto"
+        className="block h-auto w-full max-w-full"
         aria-hidden="true"
       >
         <rect width="640" height="112" fill="#080d14" />
@@ -3843,11 +3845,11 @@ function ServiceLockerPropSvg({
   const isBox = stage === 2;
   const slots = isBox ? [0, 1, 2, 3] : [0, 1, 2];
   return (
-    <div className="overflow-hidden border border-[#2c3849] bg-[#06090e]">
+    <div className="w-full max-w-full overflow-hidden border border-[#2c3849] bg-[#06090e]">
       <svg
         viewBox="0 0 640 124"
         preserveAspectRatio="xMidYMid meet"
-        className="block w-full h-auto"
+        className="block h-auto w-full max-w-full"
         aria-hidden="true"
       >
         <rect width="640" height="124" fill={isBox ? '#110d08' : '#091116'} />
@@ -3963,11 +3965,11 @@ function ClinicalVaultBoardSvg({
       : 'UNASSIGNED';
 
   return (
-    <div className="overflow-hidden border border-[#2c444d] bg-[#060d10]">
+    <div className="w-full max-w-full overflow-hidden border border-[#2c444d] bg-[#060d10]">
       <svg
         viewBox="0 0 640 218"
         preserveAspectRatio="xMidYMid meet"
-        className="block w-full h-auto"
+        className="block h-auto w-full max-w-full"
         aria-hidden="true"
       >
         <defs>

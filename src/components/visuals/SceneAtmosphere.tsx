@@ -294,9 +294,9 @@ export function SceneAtmosphere({
       typeof ResizeObserver !== 'undefined'
         ? new ResizeObserver((entries) => {
             const cr = entries[0]?.contentRect;
-            if (cr && cr.width > 0 && cr.height > 0) {
-              cachedW = Math.floor(cr.width);
-              cachedH = Math.floor(cr.height);
+            if (cr && cr.width >= 2 && cr.height >= 2) {
+              cachedW = Math.min(2048, Math.floor(cr.width));
+              cachedH = Math.min(1280, Math.floor(cr.height));
             }
           })
         : null;
@@ -324,20 +324,22 @@ export function SceneAtmosphere({
       const dt = pausedRef.current ? 0 : Math.min(0.05, (now - last) / 1000);
       last = now;
 
-      if (cachedW <= 0 || cachedH <= 0) {
+      if (cachedW < 2 || cachedH < 2) {
         const rect = canvas.getBoundingClientRect();
-        cachedW = Math.max(1, Math.floor(rect.width));
-        cachedH = Math.max(1, Math.floor(rect.height));
+        cachedW = Math.min(2048, Math.max(0, Math.floor(rect.width)));
+        cachedH = Math.min(1280, Math.max(0, Math.floor(rect.height)));
       }
       const w = cachedW;
       const h = cachedH;
+      if (w < 2 || h < 2) return;
       const dpr = Math.min(window.devicePixelRatio || 1, preset === 'cinematic' ? 1.85 : 1.5);
-      const targetW = Math.floor(w * dpr);
-      const targetH = Math.floor(h * dpr);
+      const targetW = Math.min(2560, Math.max(2, Math.floor(w * dpr)));
+      const targetH = Math.min(1440, Math.max(2, Math.floor(h * dpr)));
       if (canvas.width !== targetW || canvas.height !== targetH) {
         canvas.width = targetW;
         canvas.height = targetH;
       }
+      if (canvas.width <= 0 || canvas.height <= 0) return;
       const ctx = canvas.getContext('2d');
       if (!ctx) return;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);

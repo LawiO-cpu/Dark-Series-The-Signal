@@ -20,6 +20,28 @@ import {
   VolumeX,
   X,
 } from 'lucide-react';
+import { AsciiMagicStage, type AsciiMagicPreset } from '../visuals/AsciiMagicStage';
+
+function getAnomalyAsciiPreset(
+  visualKind: EnvironmentalAnomalyDef['visualKind']
+): { preset: AsciiMagicPreset; clockValue: string; accent: string } {
+  switch (visualKind) {
+    case 'clock_impossible':
+    case 'tv_ghost':
+      return { preset: 'clock_0212', clockValue: '02:12', accent: '#eab867' };
+    case 'era_bleed_2052':
+      return { preset: 'clock_0212', clockValue: '23:33', accent: '#e27463' };
+    case 'radio_cross_decade':
+    case 'voice_echo':
+      return { preset: 'carrier_wave', clockValue: '86.6', accent: '#70c7c4' };
+    case 'silhouette_vanish':
+    case 'photo_shift':
+      return { preset: 'temporal_dream', clockValue: '02:12', accent: '#eab867' };
+    case 'lamp_dim':
+    default:
+      return { preset: 'forest_static', clockValue: '02:12', accent: '#70c7c4' };
+  }
+}
 
 export interface PerceptionOverlayProps {
   settings?: Partial<AccessibilitySettings>;
@@ -208,7 +230,36 @@ export function PerceptionOverlay({
           activeAnomaly.overlapImage
         )}
 
-      {/* Subtle temporal echo overlapping image */}
+      {/* Subtle procedural ASCII trace for active psychological anomalies */}
+      {activeAnomaly &&
+        allowDistort &&
+        !eff.reducedMotion &&
+        (() => {
+          const cfg = getAnomalyAsciiPreset(activeAnomaly.visualKind);
+          return (
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-0 overflow-hidden mix-blend-screen transition-opacity duration-700"
+              style={{ opacity: Math.min(0.2, 0.14 * eff.visualOpacityScale) }}
+            >
+              <AsciiMagicStage
+                preset={cfg.preset}
+                variant="hud"
+                accentHex={cfg.accent}
+                secondaryHex="#70c7c4"
+                clockValue={cfg.clockValue}
+                cols={44}
+                rows={12}
+                fps={9}
+                intensity01={eff.visualOpacityScale}
+                reducedMotion={eff.reducedMotion}
+                className="h-full w-full"
+              />
+            </div>
+          );
+        })()}
+
+      {/* Subtle temporal echo overlapping image + ASCII echo impression */}
       {activeEcho && allowDistort && (
         <div
           aria-hidden="true"
@@ -228,6 +279,21 @@ export function PerceptionOverlay({
                     : 'saturate(0.55) hue-rotate(-10deg)',
             }}
           />
+          {!eff.reducedMotion && (
+            <div className="absolute inset-0 flex items-center justify-center opacity-55 mix-blend-screen">
+              <AsciiMagicStage
+                preset={activeEcho.sourceYear === 2052 ? 'origin_octahedron' : 'forest_static'}
+                variant="hud"
+                accentHex={activeEcho.sourceYear === 1920 ? '#eab867' : '#70c7c4'}
+                secondaryHex="#eab867"
+                cols={44}
+                rows={12}
+                fps={9}
+                intensity01={eff.visualOpacityScale}
+                reducedMotion={eff.reducedMotion}
+              />
+            </div>
+          )}
         </div>
       )}
 

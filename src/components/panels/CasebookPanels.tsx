@@ -214,8 +214,8 @@ export function InventoryPanel({
         ))}
       </div>
 
-      <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_350px] lg:items-start">
-        <div className="grid gap-3 sm:grid-cols-2">
+      <div className="grid min-w-0 gap-4 lg:grid-cols-[minmax(0,1fr)_350px] lg:items-start">
+        <div className="grid min-w-0 gap-3 sm:grid-cols-2">
           {filtered.length === 0 ? (
             <div className="col-span-full border border-[#1f2733] bg-[#0c1118] p-8 text-center text-sm text-[#667282]">
               No recovered items match this filter yet.
@@ -519,8 +519,8 @@ export function TimelinePanel({ state }: { state: GameState }) {
         </div>
       </div>
 
-      <div className="grid gap-6 lg:grid-cols-[1fr_320px]">
-        <div className="space-y-3">
+      <div className="grid min-w-0 gap-6 lg:grid-cols-[minmax(0,1fr)_320px]">
+        <div className="min-w-0 space-y-3">
           {events.length === 0 ? (
             <div className="border border-[#1f2733] bg-[#0c1118] p-8 text-center text-sm text-[#667282]">
               No unlocked events match these filters yet.
@@ -663,9 +663,9 @@ export function PeoplePanel({
         </div>
       </header>
 
-      <div className="grid gap-6 lg:grid-cols-[1fr_340px]">
+      <div className="grid min-w-0 gap-6 lg:grid-cols-[minmax(0,1fr)_340px]">
         {viewMode === 'cards' ? (
-          <div className="grid gap-3 sm:grid-cols-2">
+          <div className="grid min-w-0 gap-3 sm:grid-cols-2">
             {PEOPLE.map((p) => {
               const unlocked = state.unlockedPeople.includes(p.id);
               const score = state.relations[p.id] ?? p.baseAffinity;
@@ -1383,8 +1383,8 @@ export function JournalPanel({
           onOpenSignalOs={onOpenSignalOs}
         />
       ) : (
-      <div className="grid gap-6 lg:grid-cols-[1.2fr_1fr]">
-        <section className="space-y-3">
+      <div className="grid min-w-0 gap-6 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]">
+        <section className="min-w-0 space-y-3">
           <p className="font-mono text-xs tracking-widest text-[#939fae]">ACTIVE THREAD · {ep.code}</p>
           <div className="border border-[#d99b43]/40 bg-[#13110d] p-4">
             <strong className="text-sm text-[#f0f4f8]">{ep.title} ({ep.locationLabel}, {ep.year})</strong>
@@ -1597,8 +1597,8 @@ export function PuzzleNotebookPanel({
         ))}
       </div>
 
-      <div className="grid gap-6 lg:grid-cols-[1fr_360px]">
-        <div className="space-y-2.5">
+      <div className="grid min-w-0 gap-6 lg:grid-cols-[minmax(0,1fr)_360px]">
+        <div className="min-w-0 space-y-2.5">
           {visible.map((ep) => {
             const prog = state.puzzleState[ep.puzzle.id];
             const tier = getPuzzleTier(ep.index);
@@ -1768,8 +1768,8 @@ export function SideMissionsPanel({
         </div>
       </header>
 
-      <div className="grid gap-6 lg:grid-cols-[1fr_380px]">
-        <div className="grid gap-3">
+      <div className="grid min-w-0 gap-6 lg:grid-cols-[minmax(0,1fr)_380px]">
+        <div className="grid min-w-0 gap-3">
           {SIDE_MISSIONS.map((m) => {
             const isOpen = state.highestEpisodeIndex >= m.unlockEpisodeIndex;
             const isDone = state.completedMissions.includes(m.id);
@@ -2073,8 +2073,8 @@ export function EndingsPanel({ state }: { state: GameState }) {
       )}
 
       {/* Route Alignment & Decision Path Map */}
-      <section className="grid gap-6 border border-[#232d3b] bg-[#0b1017] p-5 lg:grid-cols-[1fr_1.3fr]">
-        <div className="space-y-3">
+      <section className="grid min-w-0 gap-6 border border-[#232d3b] bg-[#0b1017] p-4 sm:p-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)]">
+        <div className="min-w-0 space-y-3">
           <div className="flex items-center justify-between font-mono text-[10px]">
             <span className="tracking-widest text-[#d99b43]">ROUTE ALIGNMENT</span>
             <span className="text-[#eab867]">ACTIVE: {currentRoute.id}</span>

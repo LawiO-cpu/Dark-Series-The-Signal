@@ -134,9 +134,9 @@ export function AtmosphereDebugPanel({
           </button>
         </div>
 
-        <div className="grid min-h-0 flex-1 gap-4 overflow-y-auto p-4 lg:grid-cols-[1.35fr_1fr]">
+        <div className="grid min-h-0 min-w-0 flex-1 gap-4 overflow-y-auto p-4 lg:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)]">
           {/* Left column: Telemetry & Anomaly Table */}
-          <div className="space-y-4">
+          <div className="min-w-0 space-y-4">
             <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
               <div className="border border-[#1f2a38] bg-[#0b111a] p-2.5">
                 <p className="text-[10px] text-[#8091a4]">TENSION</p>

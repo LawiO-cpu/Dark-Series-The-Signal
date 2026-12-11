@@ -3804,13 +3804,13 @@ export default function App() {
 
               {/* ACTIVE PANEL */}
               <div
-                className={
+                className={`min-w-0 ${
                   panel === 'storyPanel' && (settings.layoutMode ?? 'cockpit') !== 'feed'
                     ? 'mx-auto w-full max-w-[1440px] lg:flex lg:min-h-0 lg:flex-1 lg:flex-col'
                     : panel === 'caseFilePanel' || panel === 'mapPanel'
                     ? 'mx-auto w-full max-w-[1220px]'
                     : 'mx-auto w-full max-w-[1040px]'
-                }
+                }`}
               >
                 <Suspense
                   fallback={
@@ -4562,6 +4562,7 @@ export default function App() {
         <CinematicTransitionOverlay
           transition={activeTransition}
           letterboxingEnabled={settings.letterboxing ?? true}
+          reducedMotion={Boolean(settings.reducedMotion)}
           onSkip={finishTransition}
         />
       )}

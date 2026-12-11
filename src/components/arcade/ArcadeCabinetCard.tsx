@@ -849,8 +849,8 @@ export function FlagshipMazeCabinet({
       </div>
 
       {/* Main Recessed Deluxe Cabinet Body */}
-      <div className="relative mx-2 grid gap-4 border-x-2 border-[#5c4520] bg-gradient-to-b from-[#111319] to-[#0a0d13] p-3.5 shadow-[inset_0_10px_22px_rgba(0,0,0,0.7)] sm:p-4 lg:grid-cols-[1fr_296px] lg:items-center">
-        <div className="space-y-2.5">
+      <div className="relative mx-2 grid min-w-0 gap-4 border-x-2 border-[#5c4520] bg-gradient-to-b from-[#111319] to-[#0a0d13] p-3.5 shadow-[inset_0_10px_22px_rgba(0,0,0,0.7)] sm:p-4 lg:grid-cols-[minmax(0,1fr)_296px] lg:items-center">
+        <div className="min-w-0 space-y-2.5">
           <div className="flex flex-wrap items-baseline justify-between gap-2">
             <h2 className="font-display text-2xl font-bold tracking-wide text-[#f8f5ef] sm:text-3xl">
               BLACKWOOD MAZE

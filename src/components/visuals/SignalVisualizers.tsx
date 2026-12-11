@@ -31,20 +31,30 @@ let sharedCanvasRO: ResizeObserver | null = null;
 
 function ensureSizeObserver(canvas: HTMLCanvasElement): void {
   if (typeof ResizeObserver === 'undefined' || canvasResizeObserved.has(canvas)) return;
+  const host = canvas.parentElement ?? canvas;
   if (!sharedCanvasRO) {
     sharedCanvasRO = new ResizeObserver((entries) => {
       for (let i = 0; i < entries.length; i++) {
         const entry = entries[i];
-        const target = entry.target as HTMLCanvasElement;
+        const target = entry.target as HTMLElement;
         const cr = entry.contentRect;
         if (cr.width > 0 && cr.height > 0) {
-          canvasSizeCache.set(target, { w: Math.floor(cr.width), h: Math.floor(cr.height) });
+          const w = Math.min(2048, Math.floor(cr.width));
+          const h = Math.min(1024, Math.floor(cr.height));
+          if (target instanceof HTMLCanvasElement) {
+            canvasSizeCache.set(target, { w, h });
+          } else {
+            const childCanvas = target.querySelector('canvas');
+            if (childCanvas) {
+              canvasSizeCache.set(childCanvas, { w, h });
+            }
+          }
         }
       }
     });
   }
   canvasResizeObserved.add(canvas);
-  sharedCanvasRO.observe(canvas);
+  sharedCanvasRO.observe(host);
 }
 
 function startVisualizerLoop(
@@ -110,25 +120,28 @@ function setupCanvas(canvas: HTMLCanvasElement): { ctx: CanvasRenderingContext2D
   ensureSizeObserver(canvas);
   let cached = canvasSizeCache.get(canvas);
   if (!cached || cached.w <= 0 || cached.h <= 0) {
-    const rect = canvas.getBoundingClientRect();
-    cached = {
-      w: Math.max(1, Math.floor(rect.width)),
-      h: Math.max(1, Math.floor(rect.height)),
-    };
-    if (rect.width > 0 && rect.height > 0) {
-      canvasSizeCache.set(canvas, cached);
+    const host = canvas.parentElement ?? canvas;
+    const rect = host.getBoundingClientRect();
+    if (rect.width < 2 || rect.height < 2) {
+      return null;
     }
+    cached = {
+      w: Math.max(1, Math.min(2048, Math.floor(rect.width))),
+      h: Math.max(1, Math.min(1024, Math.floor(rect.height))),
+    };
+    canvasSizeCache.set(canvas, cached);
   }
   const { w, h } = cached;
+  if (w < 2 || h < 2) return null;
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
-  const targetW = Math.floor(w * dpr);
-  const targetH = Math.floor(h * dpr);
+  const targetW = Math.min(2560, Math.max(1, Math.floor(w * dpr)));
+  const targetH = Math.min(1280, Math.max(1, Math.floor(h * dpr)));
   if (canvas.width !== targetW || canvas.height !== targetH) {
     canvas.width = targetW;
     canvas.height = targetH;
   }
   const ctx = canvas.getContext('2d');
-  if (!ctx) return null;
+  if (!ctx || canvas.width <= 0 || canvas.height <= 0) return null;
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   return { ctx, w, h };
 }
@@ -285,12 +298,14 @@ export function OscilloscopeCanvas({
   }, [color, secondaryColor, frequency, amplitude, noise, speed, grid, reactive]);
 
   return (
-    <canvas
-      ref={canvasRef}
-      aria-label={label}
-      aria-hidden={!label}
-      className={`block w-full ${heightClass} ${className}`}
-    />
+    <div className={`relative w-full min-w-0 overflow-hidden ${heightClass} ${className}`}>
+      <canvas
+        ref={canvasRef}
+        aria-label={label}
+        aria-hidden={!label}
+        className="absolute inset-0 block h-full w-full"
+      />
+    </div>
   );
 }
 
@@ -448,11 +463,13 @@ export function RadioSpectrumCanvas({
   }, [freqInt, targetInt, proximity, hideNotchHint]);
 
   return (
-    <canvas
-      ref={canvasRef}
-      aria-label={`Radio oscilloscope and spectrum tuned to ${(freqInt / 10).toFixed(1)} FM`}
-      className="block h-36 w-full border border-[#1f2733] bg-[#05070b]"
-    />
+    <div className="relative h-36 w-full min-w-0 overflow-hidden border border-[#1f2733] bg-[#05070b]">
+      <canvas
+        ref={canvasRef}
+        aria-label={`Radio oscilloscope and spectrum tuned to ${(freqInt / 10).toFixed(1)} FM`}
+        className="absolute inset-0 block h-full w-full"
+      />
+    </div>
   );
 }
 
@@ -528,11 +545,13 @@ export function CassetteTapeVisualizer({
   }, [playing, progress01]);
 
   return (
-    <canvas
-      ref={canvasRef}
-      aria-hidden="true"
-      className="block h-11 flex-1 bg-[#05070a] border border-[#1a222d]"
-    />
+    <div className="relative h-11 min-w-0 flex-1 overflow-hidden border border-[#1a222d] bg-[#05070a]">
+      <canvas
+        ref={canvasRef}
+        aria-hidden="true"
+        className="absolute inset-0 block h-full w-full"
+      />
+    </div>
   );
 }
 
@@ -617,11 +636,13 @@ export function FusePhaseVisualizer({
   }, [buses, targets, balanced, uniformTarget, targetSum]);
 
   return (
-    <canvas
-      ref={canvasRef}
-      aria-label={`Three-phase bus monitor: ${buses.join(', ')} megawatt-seconds`}
-      className="block h-24 w-full border border-[#1f2733]"
-    />
+    <div className="relative h-24 w-full min-w-0 overflow-hidden border border-[#1f2733] bg-[#05080c]">
+      <canvas
+        ref={canvasRef}
+        aria-label={`Three-phase bus monitor: ${buses.join(', ')} megawatt-seconds`}
+        className="absolute inset-0 block h-full w-full"
+      />
+    </div>
   );
 }
 
@@ -716,11 +737,13 @@ export function CoilHarmonicVisualizer({
   }, [coils, locked]);
 
   return (
-    <canvas
-      ref={canvasRef}
-      aria-label={`Copper coil harmonic scope ${coils.join(':')}`}
-      className="block h-28 w-full border border-[#1f2733]"
-    />
+    <div className="relative h-28 w-full min-w-0 overflow-hidden border border-[#1f2733] bg-[#05070b]">
+      <canvas
+        ref={canvasRef}
+        aria-label={`Copper coil harmonic scope ${coils.join(':')}`}
+        className="absolute inset-0 block h-full w-full"
+      />
+    </div>
   );
 }
 
@@ -861,11 +884,13 @@ export function VoiceprintVisualizer({
   }, [mode, sequence, candidateId]);
 
   return (
-    <canvas
-      ref={canvasRef}
-      aria-label={mode === 'assemble' ? 'Voice transmission segments visualizer' : 'Voiceprint correlation spectrogram'}
-      className="block h-24 w-full border border-[#1f2733]"
-    />
+    <div className="relative h-24 w-full min-w-0 overflow-hidden border border-[#1f2733] bg-[#05070b]">
+      <canvas
+        ref={canvasRef}
+        aria-label={mode === 'assemble' ? 'Voice transmission segments visualizer' : 'Voiceprint correlation spectrogram'}
+        className="absolute inset-0 block h-full w-full"
+      />
+    </div>
   );
 }
 
@@ -936,11 +961,13 @@ export function TemporalPhaseVisualizer({
   }, [selectedYears, expected, allMatch]);
 
   return (
-    <canvas
-      ref={canvasRef}
-      aria-label="Temporal phase synchronization ring"
-      className="block h-28 w-full border border-[#1f2733]"
-    />
+    <div className="relative h-28 w-full min-w-0 overflow-hidden border border-[#1f2733] bg-[#05070b]">
+      <canvas
+        ref={canvasRef}
+        aria-label="Temporal phase synchronization ring"
+        className="absolute inset-0 block h-full w-full"
+      />
+    </div>
   );
 }
 
@@ -998,11 +1025,13 @@ export function AudioLevelMeter({
   }, [enabled, masterVolume]);
 
   return (
-    <canvas
-      ref={canvasRef}
-      aria-label={enabled ? 'Live audio output spectrum' : 'Audio muted'}
-      className="block h-9 w-full border border-[#1f2733]"
-    />
+    <div className="relative h-9 w-full min-w-0 overflow-hidden border border-[#1f2733] bg-[#05080c]">
+      <canvas
+        ref={canvasRef}
+        aria-label={enabled ? 'Live audio output spectrum' : 'Audio muted'}
+        className="absolute inset-0 block h-full w-full"
+      />
+    </div>
   );
 }
 

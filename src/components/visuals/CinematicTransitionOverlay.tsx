@@ -5,6 +5,7 @@ import type {
   TransitionKind,
 } from '../../types/game';
 import { ERA_TREATMENTS } from '../../data/environmentConfig';
+import { AsciiMagicStage } from './AsciiMagicStage';
 
 export interface ActiveTransitionState {
   id: number;
@@ -34,10 +35,12 @@ export function CinematicTransitionOverlay({
   transition,
   onSkip,
   letterboxingEnabled = true,
+  reducedMotion = false,
 }: {
   transition: ActiveTransitionState;
   onSkip: () => void;
   letterboxingEnabled?: boolean;
+  reducedMotion?: boolean;
 }) {
   const [phase, setPhase] = useState<'in' | 'peak' | 'out'>('in');
   const [clockText, setClockText] = useState('02:12');
@@ -127,18 +130,31 @@ export function CinematicTransitionOverlay({
     return (
       <div
         aria-hidden="true"
-        className="pointer-events-none fixed inset-0 z-[75] flex items-center justify-center bg-[#040609]/88 cin-quick-fade"
+        className="pointer-events-none fixed inset-0 z-[75] flex items-center justify-center overflow-hidden bg-[#040609]/88 cin-quick-fade"
         style={{ animationDuration: `${transition.durationMs}ms` }}
       >
+        <div className="pointer-events-none absolute inset-0 flex items-center justify-center opacity-24">
+          <AsciiMagicStage
+            preset={isArcade ? 'origin_octahedron' : 'carrier_wave'}
+            variant="backdrop"
+            accentHex={isArcade ? '#f7cf80' : '#70c7c4'}
+            secondaryHex={isArcade ? '#d99b43' : '#eab867'}
+            cols={46}
+            rows={12}
+            fps={12}
+            intensity01={0.75}
+            reducedMotion={reducedMotion}
+          />
+        </div>
         <div
-          className={`h-[3px] w-full max-w-4xl cin-crt-beam ${
+          className={`relative z-10 h-[3px] w-full max-w-4xl cin-crt-beam ${
             isArcade
               ? 'bg-gradient-to-r from-transparent via-[#f7cf80] to-transparent shadow-[0_0_28px_rgba(232,172,78,0.85)]'
               : 'bg-gradient-to-r from-transparent via-[#70c7c4] to-transparent shadow-[0_0_24px_rgba(112,199,196,0.85)]'
           }`}
         />
         {transition.title && (
-          <div className="absolute bottom-10 font-mono text-[11px] tracking-[0.28em] text-[#cbd5e1]/85">
+          <div className="absolute bottom-10 z-10 font-mono text-[11px] tracking-[0.28em] text-[#cbd5e1]/85">
             {transition.title}
           </div>
         )}
@@ -185,7 +201,21 @@ export function CinematicTransitionOverlay({
           }}
         />
 
-        {/* Overlapping octagonal low-poly seam rings */}
+        {/* Overlapping octagonal low-poly seam rings + procedural ASCII phase knot */}
+        <div className="pointer-events-none absolute inset-0 flex items-center justify-center opacity-22">
+          <AsciiMagicStage
+            preset={phase === 'peak' ? 'clock_0212' : 'origin_octahedron'}
+            variant="backdrop"
+            accentHex={accent}
+            secondaryHex="#70c7c4"
+            clockValue={clockText}
+            cols={50}
+            rows={14}
+            fps={12}
+            intensity01={0.8}
+            reducedMotion={reducedMotion}
+          />
+        </div>
         <svg
           aria-hidden="true"
           viewBox="0 0 360 360"
@@ -324,6 +354,22 @@ export function CinematicTransitionOverlay({
             : 'radial-gradient(circle at 50% 50%, rgba(232,172,78,0.1), transparent 60%)',
         }}
       />
+
+      {(isRevelation || isSeason) && (
+        <div className="pointer-events-none absolute inset-0 flex items-center justify-center opacity-16">
+          <AsciiMagicStage
+            preset={isRevelation ? 'origin_octahedron' : 'temporal_dream'}
+            variant="backdrop"
+            accentHex={isRevelation ? '#e27463' : '#eab867'}
+            secondaryHex="#70c7c4"
+            cols={50}
+            rows={14}
+            fps={10}
+            intensity01={0.7}
+            reducedMotion={reducedMotion}
+          />
+        </div>
+      )}
 
       {letterboxingEnabled && transition.letterbox && (
         <>

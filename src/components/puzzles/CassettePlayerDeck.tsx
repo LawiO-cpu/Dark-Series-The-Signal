@@ -326,10 +326,10 @@ export function CassettePlayerDeck({
     : undefined;
 
   return (
-    <div className="border border-[#3a3022] bg-[#0e1116] p-4 rounded-sm space-y-3">
-      <div className="flex items-start justify-between gap-3">
-        <div>
-          <p className="font-mono text-[11px] tracking-widest text-[#d99b43]">
+    <div className="min-w-0 max-w-full overflow-hidden border border-[#3a3022] bg-[#0e1116] p-3.5 rounded-sm space-y-3 sm:p-4">
+      <div className="flex items-start justify-between gap-2.5 sm:gap-3">
+        <div className="min-w-0 flex-1">
+          <p className="font-mono text-[10px] tracking-widest text-[#d99b43] sm:text-[11px]">
             PORTABLE CASSETTE PLAYER · {activeTape.label}
             {playedIds.includes(activeTape.id) && (
               <span className="ml-2 text-[#77c294]">✓ LOGGED</span>
@@ -338,15 +338,15 @@ export function CassettePlayerDeck({
               <span className="ml-2 text-[#9ee0d8]">◇ B-SIDE DECODED</span>
             )}
           </p>
-          <strong className="text-base text-[#f0f4f8]">{activeTape.title}</strong>
+          <strong className="mt-0.5 block break-words text-base text-[#f0f4f8]">{activeTape.title}</strong>
         </div>
-        <div className="flex items-center gap-1.5">
+        <div className="flex shrink-0 items-center gap-1.5">
           {playing && onPlaybackChange && (
             <button
               type="button"
               onClick={handleMinimizeToBar}
               title="Keep playing in mini-player bar"
-              className="inline-flex items-center gap-1 border border-[#3a3022] bg-[#16120b] px-2.5 py-1 font-mono text-[10px] text-[#eab867] hover:border-[#eab867]"
+              className="inline-flex min-h-[38px] items-center gap-1 border border-[#3a3022] bg-[#16120b] px-2.5 py-1 font-mono text-[10px] text-[#eab867] hover:border-[#eab867] sm:min-h-0"
             >
               <Minimize2 className="h-3 w-3" />
               Mini
@@ -355,7 +355,7 @@ export function CassettePlayerDeck({
           <button
             type="button"
             onClick={handleExplicitClose}
-            className="border border-[#253040] px-3 py-1 text-xs text-[#939fae] hover:text-[#e6eaef]"
+            className="min-h-[38px] border border-[#253040] px-3 py-1 text-xs text-[#939fae] hover:text-[#e6eaef] sm:min-h-0"
           >
             Close
           </button>
@@ -419,7 +419,7 @@ export function CassettePlayerDeck({
         </div>
       )}
 
-      <div className="border border-[#1f2733] bg-[#07090d] p-3 space-y-3">
+      <div className="min-w-0 border border-[#1f2733] bg-[#07090d] p-2.5 space-y-3 sm:p-3">
         <div className="flex flex-wrap items-center justify-between gap-2 font-mono text-xs text-[#939fae] tabular-nums">
           <span
             className={
@@ -443,7 +443,7 @@ export function CassettePlayerDeck({
           </span>
         </div>
 
-        <div className="flex items-center justify-between gap-3 px-1">
+        <div className="flex min-w-0 items-center justify-between gap-2.5 sm:gap-3 sm:px-1">
           <div
             style={reelStyle}
             className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full border ${

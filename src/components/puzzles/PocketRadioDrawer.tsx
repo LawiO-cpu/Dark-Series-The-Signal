@@ -231,7 +231,7 @@ export function PocketRadioDrawer({
           </div>
         </div>
 
-        <div className="space-y-2">
+        <div className="min-w-0 space-y-2">
           <OscilloscopeCanvas
             heightClass="h-11"
             grid={false}
@@ -322,7 +322,7 @@ export function PocketRadioDrawer({
           value={freq}
           aria-label="FM frequency tuner (86.0 to 90.0 MHz)"
           onChange={(e) => setFreq(roundFreq(Number(e.target.value)))}
-          className="min-w-[160px] flex-1 cursor-pointer accent-[#d99b43]"
+          className="min-w-[110px] flex-1 cursor-pointer accent-[#d99b43] sm:min-w-[160px]"
         />
         <button
           type="button"

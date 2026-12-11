@@ -3640,9 +3640,9 @@ export function StoryPanel({
         </header>
 
         {/* SPLIT-PANE MAIN COCKPIT STAGE */}
-        <div className="grid gap-3 lg:min-h-0 lg:flex-1 lg:grid-cols-[1.28fr_1fr]">
+        <div className="grid min-w-0 grid-cols-1 gap-3 lg:min-h-0 lg:flex-1 lg:grid-cols-[minmax(0,1.28fr)_minmax(0,1fr)]">
           {/* LEFT PANE: PINNED SCENE STAGE + BOTTOM DOCK */}
-          <div className="flex min-h-0 flex-col border border-[#1f2733] bg-[#0b1017]">
+          <div className="flex min-h-0 min-w-0 flex-col overflow-hidden border border-[#1f2733] bg-[#0b1017]">
             {renderSceneViewport('cockpit')}
 
             {/* Bottom Room & Tool Dock */}
@@ -3802,11 +3802,11 @@ export function StoryPanel({
           </div>
 
           {/* RIGHT PANE: SELF-CONTAINED PHASE TABS */}
-          <div className="flex min-h-0 flex-col border border-[#1f2733] bg-[#0b1017]">
+          <div className="flex min-h-0 min-w-0 flex-col overflow-hidden border border-[#1f2733] bg-[#0b1017]">
             {/* Phase Tab Strip */}
             <nav
               aria-label="Episode phases"
-              className={`grid shrink-0 border-b border-[#1f2733] bg-[#080c12] ${
+              className={`grid w-full min-w-0 shrink-0 border-b border-[#1f2733] bg-[#080c12] ${
                 hasDialogue ? 'grid-cols-4' : 'grid-cols-3'
               }`}
             >
@@ -3822,7 +3822,7 @@ export function StoryPanel({
                       soundEngine.playClick();
                       setActiveTab(t.id);
                     }}
-                    className={`relative flex items-center justify-center gap-1 border-r border-[#171f2b] px-1 py-2.5 font-mono text-[10px] tracking-[0.08em] whitespace-nowrap transition-colors last:border-r-0 sm:gap-1.5 sm:px-2 sm:tracking-[0.12em] ${
+                    className={`relative flex min-w-0 items-center justify-center gap-0.5 overflow-hidden border-r border-[#171f2b] px-1 py-2.5 font-mono text-[9.5px] tracking-[0.04em] whitespace-nowrap transition-colors last:border-r-0 sm:gap-1.5 sm:px-2 sm:text-[10px] sm:tracking-[0.12em] ${
                       active
                         ? 'bg-[#0f1621] font-semibold text-[#f7dfad]'
                         : t.done
@@ -3841,7 +3841,7 @@ export function StoryPanel({
                     ) : t.locked ? (
                       <Lock className="h-2.5 w-2.5 shrink-0 text-[#667282]" />
                     ) : (
-                      <span className="text-[#667282]">{t.step}</span>
+                      <span className="shrink-0 text-[#667282]">{t.step}</span>
                     )}
                     <span className="truncate">{t.label}</span>
                     {!active && t.dot && !t.done && (
@@ -3860,7 +3860,7 @@ export function StoryPanel({
             {/* Scrollable Tab Body */}
             <div
               ref={cockpitBodyRef}
-              className="min-h-0 flex-1 overflow-y-auto cockpit-scroll p-4 sm:p-5"
+              className="min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto cockpit-scroll p-3 sm:p-5"
             >
               {resolvedTab === 'scene' && (
                 <div className="space-y-4">
