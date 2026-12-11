@@ -21,11 +21,14 @@ import {
   CohortQualitySplitCard,
   DonutDistributionChart,
   EpisodeFunnelMatrix,
+  HomepageAcquisitionFunnel,
   HorizontalBarBreakdown,
   HourlyHeatmapStrip,
   SignalActivityChart,
   resolveEndingTitle,
+  resolveEpisodeLabel,
   resolvePuzzleTitle,
+  type AcquisitionFunnelData,
   type HourlyActivitySlot,
   type TimeSeriesBucket,
 } from './TelemetryCharts';
@@ -122,6 +125,8 @@ interface ExpressStatsPayload {
   cityCounts?: Record<string, number>;
   sharesByEpisode?: Record<string, number>;
   shareMethodCounts?: Record<string, number>;
+  sharedEpReferrals?: Record<string, number>;
+  acquisitionFunnel?: AcquisitionFunnelData;
   cycleCounts?: Record<string, number>;
   hourly24h?: HourlyActivitySlot[];
   gaSummary?: ExpressGaSummary;
@@ -192,6 +197,14 @@ function classifyChannelClient(referrerHost: string): string {
   const host = (referrerHost || 'direct').toLowerCase();
   if (!host || host === 'direct') return 'Direct';
   if (host === 'internal') return 'Internal';
+  if (host.startsWith('share.')) return 'Shared Invite';
+  if (host.startsWith('ref.')) {
+    const tag = host.slice(4);
+    if (/(^x$|twitter|reddit|instagram|fb|facebook|tiktok|threads|discord|whatsapp|wa)/.test(tag)) {
+      return 'Social Media';
+    }
+    return tag === 'share' ? 'Shared Invite' : 'Referral';
+  }
   if (/(google\.|bing\.com|duckduckgo\.|yahoo\.|search\.|ecosia\.|yandex\.|baidu\.)/.test(host)) {
     return 'Organic Search';
   }
@@ -1225,6 +1238,7 @@ export function OwnerTelemetryModal({ onClose }: { onClose: () => void }) {
                       <option value="puzzle_solved">Puzzles Solved</option>
                       <option value="ending_reached">Endings Reached</option>
                       <option value="arcade_played">Arcade Visits</option>
+                      {activeTab === 'live' && <option value="funnel_step">Funnel Steps</option>}
                       {activeTab === 'live' && <option value="episode_share">Card Shares</option>}
                       {activeTab === 'live' && <option value="screen_view">Screen Views</option>}
                     </select>
@@ -1279,6 +1293,8 @@ export function OwnerTelemetryModal({ onClose }: { onClose: () => void }) {
                   </div>
 
                   <HourlyHeatmapStrip slots={hourly24hSlots} />
+
+                  <HomepageAcquisitionFunnel funnel={expressStats?.acquisitionFunnel} />
 
                   <div className="grid gap-4 lg:grid-cols-2">
                     <CohortQualitySplitCard
@@ -1341,7 +1357,15 @@ export function OwnerTelemetryModal({ onClose }: { onClose: () => void }) {
                     </div>
                   </div>
 
-                  <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
+                  <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
+                    <HorizontalBarBreakdown
+                      title="Shared Episode Invites"
+                      subtitle="Sessions arriving via ?ep= share links"
+                      items={topEntries(expressStats?.sharedEpReferrals ?? {}, 8)}
+                      accentColor="#eab867"
+                      labelResolver={resolveEpisodeLabel}
+                      emptyLabel="No visitors arrived via shared episode links yet."
+                    />
                     <HorizontalBarBreakdown
                       title="Top Countries"
                       subtitle="Coarse IP & world signal relay breakdown"
@@ -1370,6 +1394,7 @@ export function OwnerTelemetryModal({ onClose }: { onClose: () => void }) {
               {/* TAB 3: BEHAVIOR, RETENTION FUNNEL & ENGAGEMENT */}
               {activeTab === 'behavior' && (
                 <div className="space-y-4">
+                  <HomepageAcquisitionFunnel funnel={expressStats?.acquisitionFunnel} />
                   <CampaignFunnelExploration steps={campaignFunnelSteps} />
 
                   <div className="grid gap-4 lg:grid-cols-[1.35fr_1fr]">

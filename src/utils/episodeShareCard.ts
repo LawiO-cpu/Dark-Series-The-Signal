@@ -326,6 +326,12 @@ function drawOscilloscopeTrace(
   ctx.restore();
 }
 
+export function buildEpisodeShareUrl(episodeId: string): string {
+  if (typeof window === 'undefined') return '';
+  const safeEp = encodeURIComponent(episodeId || 's1e1');
+  return `${window.location.origin}${window.location.pathname}?ep=${safeEp}&ref=share`;
+}
+
 export function buildEpisodeShareText(opts: {
   episode: EpisodeDef;
   route: RouteId;
@@ -650,12 +656,14 @@ export function canNativeShareFiles(file?: File): boolean {
 export async function shareCardToApps(
   card: RenderedShareCard,
   shareText: string,
-  title: string
+  title: string,
+  customShareUrl?: string
 ): Promise<'shared' | 'text_only_shared' | 'unsupported'> {
   if (typeof navigator === 'undefined' || typeof navigator.share !== 'function') {
     return 'unsupported';
   }
-  const shareUrl = typeof window !== 'undefined' ? window.location.origin : undefined;
+  const shareUrl =
+    customShareUrl ?? (typeof window !== 'undefined' ? window.location.origin : undefined);
 
   if (typeof navigator.canShare === 'function') {
     try {
@@ -663,7 +671,7 @@ export async function shareCardToApps(
         await navigator.share({
           files: [card.file],
           title,
-          text: shareText,
+          text: shareUrl ? `${shareText}\n${shareUrl}` : shareText,
         });
         return 'shared';
       }

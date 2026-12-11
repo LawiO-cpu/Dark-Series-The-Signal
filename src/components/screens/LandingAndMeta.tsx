@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { EPISODES } from '../../data/episodes';
 import { ENDINGS, SEASON_META } from '../../data/world';
 import { DIFFICULTY_META } from '../../data/puzzleLore';
@@ -16,8 +16,15 @@ import {
   toRomanCycle,
 } from '../../data/secondCycleData';
 import { computeAchievementSummary } from '../../data/achievements';
+import { computeActionableGuidance } from '../../data/guidanceSystems';
+import {
+  fetchGlobalRelayMap,
+  trackFunnelStep,
+  type GlobalRelayMapData,
+} from '../../telemetry/telemetryClient';
 import type {
   CycleArchiveEntry,
+  EpisodeDef,
   GameState,
   PuzzleDifficulty,
   SecondCycleCarryoverOptions,
@@ -27,6 +34,7 @@ import { soundEngine } from '../../audio/soundEngine';
 import { CoverArt, EndingArt } from '../visuals/SceneArt';
 import { CharacterPortrait } from '../visuals/CharacterPortraits';
 import { OscilloscopeCanvas } from '../visuals/SignalVisualizers';
+import { AsciiMagicStage } from '../visuals/AsciiMagicStage';
 import { PWAInstallButton } from '../pwa/PWAControls';
 import { BranchingFlowchart } from './BranchingFlowchart';
 import {
@@ -38,17 +46,31 @@ import {
   Globe2,
   Lock,
   Printer,
+  Radio,
   RotateCcw,
   SlidersHorizontal,
   Sparkles,
   Volume2,
+  VolumeX,
+  X,
 } from 'lucide-react';
+
+export interface IncomingShareContext {
+  episode: EpisodeDef;
+  refSource: string;
+}
 
 /* ========================= LANDING SCREEN ========================= */
 export function LandingScreen({
   state,
   hasSave,
+  settingsReducedMotion = false,
+  settingsAudioEnabled = true,
+  incomingShareContext = null,
+  onDismissIncomingShare,
+  onJumpToSharedEpisode,
   onContinue,
+  onInstantPlay,
   onNewGame,
   onOpenChapters,
   onOpenGallery,
@@ -57,20 +79,124 @@ export function LandingScreen({
 }: {
   state: GameState;
   hasSave: boolean;
+  settingsReducedMotion?: boolean;
+  settingsAudioEnabled?: boolean;
+  incomingShareContext?: IncomingShareContext | null;
+  onDismissIncomingShare?: () => void;
+  onJumpToSharedEpisode?: (episodeIndex: number) => void;
   onContinue: () => void;
+  onInstantPlay: () => void;
   onNewGame: () => void;
   onOpenChapters: () => void;
   onOpenGallery: () => void;
   onOpenSettings: () => void;
   onOpenGlobalMap?: () => void;
 }) {
-  const ep = EPISODES[state.currentEpisodeIndex];
+  const ep = EPISODES[state.currentEpisodeIndex] ?? EPISODES[0];
   const route = computeRoute(state);
   const casePct = computeCaseResolution(state);
   const cycleTier = getCycleTierInfo(state);
   const achSummary = computeAchievementSummary(state);
   const s2Unlocked = state.highestEpisodeIndex >= 5;
   const s3Unlocked = state.highestEpisodeIndex >= 10;
+
+  const [previewActive, setPreviewActive] = useState(false);
+  const [previewPhase, setPreviewPhase] = useState<'carrier' | 'clock'>('carrier');
+  const [relaySummary, setRelaySummary] = useState<GlobalRelayMapData | null>(null);
+
+  useEffect(() => {
+    trackFunnelStep(
+      'landing_viewed',
+      incomingShareContext?.episode.id ?? (hasSave ? ep.id : 's1e1'),
+      hasSave ? 'returning' : 'fresh',
+      state.cycleCount ?? 1
+    );
+  }, [ep.id, hasSave, incomingShareContext?.episode.id, state.cycleCount]);
+
+  useEffect(() => {
+    let active = true;
+    void fetchGlobalRelayMap()
+      .then((data) => {
+        if (active) setRelaySummary(data);
+      })
+      .catch(() => {
+        // Offline fallback handled cleanly by null state
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!previewActive) return;
+    if (settingsReducedMotion) {
+      setPreviewPhase('carrier');
+      return;
+    }
+    const id = window.setInterval(() => {
+      setPreviewPhase((p) => (p === 'carrier' ? 'clock' : 'carrier'));
+    }, 3200);
+    return () => window.clearInterval(id);
+  }, [previewActive, settingsReducedMotion]);
+
+  useEffect(() => {
+    return () => {
+      soundEngine.setRadioMonitor(false);
+    };
+  }, []);
+
+  const toggleHeroPreview = () => {
+    const next = !previewActive;
+    setPreviewActive(next);
+    soundEngine.playHeroSignalPreview(next);
+    if (next) {
+      trackFunnelStep(
+        'hero_preview',
+        incomingShareContext?.episode.id ?? 's1e1',
+        settingsAudioEnabled ? 'audio_on' : 'visual_only',
+        state.cycleCount ?? 1
+      );
+    }
+  };
+
+  const nextLeadLabel = useMemo(() => {
+    if (!hasSave) return '';
+    const guidance = computeActionableGuidance(state, ep);
+    const puzzleSolved = Boolean(state.puzzleState[ep.puzzle.id]?.solved);
+    const decisionMade = Boolean(state.episodeDecisions[ep.id]);
+    const inspectedCount = (state.inspectedHotspots[ep.id] ?? []).length;
+    const totalHotspots = ep.hotspots.length;
+
+    if (puzzleSolved && !decisionMade) {
+      return `Make episode decision (${ep.code})`;
+    }
+    if (!puzzleSolved) {
+      return `Crack "${ep.puzzle.title}"`;
+    }
+    if (inspectedCount < totalHotspots) {
+      const rem = totalHotspots - inspectedCount;
+      return `Inspect ${rem} remaining scene lead${rem > 1 ? 's' : ''}`;
+    }
+    if (guidance.caseCount > 0) {
+      return `Link ${guidance.caseCount} open Case File deduction${guidance.caseCount > 1 ? 's' : ''}`;
+    }
+    if (guidance.mapCount > 0) {
+      return `Scan ${guidance.mapCount} temporal anomaly indicator${guidance.mapCount > 1 ? 's' : ''}`;
+    }
+    return `Advance ${ep.locationLabel} (${ep.year})`;
+  }, [ep, hasSave, state]);
+
+  const topRelayNode = relaySummary?.nodes[0] ?? null;
+  const topRelayEp = topRelayNode
+    ? EPISODES.find((item) => item.id === topRelayNode.topEpisode) ?? null
+    : null;
+
+  const sharedEp = incomingShareContext?.episode ?? null;
+  const canJumpShared =
+    Boolean(sharedEp) &&
+    hasSave &&
+    (sharedEp?.index ?? 99) <= state.highestEpisodeIndex &&
+    Boolean(onJumpToSharedEpisode);
 
   return (
     <section className="mx-auto flex min-h-[calc(100dvh-56px)] max-w-[1360px] flex-col justify-between gap-2.5 px-3 py-2.5 sm:gap-3.5 sm:px-6 sm:py-3.5 lg:gap-4 lg:px-8 lg:py-4 viewport-lock-lg">
@@ -81,10 +207,10 @@ export function LandingScreen({
             DARK SERIES <span className="text-[#d99b43]">·</span> SIGNAL 1986
           </span>
           <span className="hidden text-[10px] tracking-[0.14em] text-[#667282] xl:inline">
-            // 15 EPISODES · 15 PUZZLES · 9 ARCADE · 6 ENDINGS
+            15 EPISODES · 15 PUZZLES · 9 ARCADE · 6 ENDINGS
           </span>
           {cycleTier.isSecondCycle && (
-            <span className="border border-[#d99b43]/60 bg-[#17120a] px-2 py-0.5 text-[10px] tracking-[0.14em] text-[#eab867]">
+            <span className="border border-[#d99b43]/60 bg-[#17120a] px-2 py-0.5 text-[10px] tabular-nums tracking-[0.14em] text-[#eab867]">
               CYCLE {cycleTier.roman} · {state.unlockedEndings.length}/{ENDINGS.length} ENDINGS
             </span>
           )}
@@ -95,18 +221,25 @@ export function LandingScreen({
             <button
               type="button"
               onClick={onOpenGlobalMap}
-              className="inline-flex min-h-[40px] items-center gap-1.5 whitespace-nowrap border border-[#253040] bg-[#0c1118] px-2.5 py-1 font-mono text-[10px] text-[#cbd5e1] transition-colors touch-manipulation hover:border-[#5ce1d4] hover:text-[#f0f4f8] sm:min-h-[32px] sm:px-3 sm:py-1.5 sm:text-[11px]"
+              className="inline-flex min-h-[44px] items-center gap-1.5 whitespace-nowrap border border-[#253040] bg-[#0c1118] px-2.5 py-1 font-mono text-[10px] tabular-nums text-[#cbd5e1] transition-colors touch-manipulation hover:border-[#5ce1d4] hover:text-[#f0f4f8] sm:min-h-[34px] sm:px-3 sm:py-1.5 sm:text-[11px]"
             >
-              <Globe2 className="h-3.5 w-3.5 text-[#5ce1d4]" />
-              <span>Global Relays</span>
+              <Globe2 className="h-3.5 w-3.5 shrink-0 text-[#5ce1d4]" />
+              <span>
+                Global Relays
+                {relaySummary && relaySummary.liveCount > 0
+                  ? ` · ${relaySummary.liveCount} live`
+                  : relaySummary && relaySummary.recentCount > 0
+                  ? ` · ${relaySummary.recentCount} active`
+                  : ''}
+              </span>
             </button>
           )}
           <button
             type="button"
             onClick={onOpenSettings}
-            className="inline-flex min-h-[40px] items-center gap-1.5 whitespace-nowrap border border-[#253040] bg-[#0c1118] px-2.5 py-1 font-mono text-[10px] text-[#cbd5e1] transition-colors touch-manipulation hover:border-[#d99b43] hover:text-[#f0f4f8] sm:min-h-[32px] sm:px-3 sm:py-1.5 sm:text-[11px]"
+            className="inline-flex min-h-[44px] items-center gap-1.5 whitespace-nowrap border border-[#253040] bg-[#0c1118] px-2.5 py-1 font-mono text-[10px] text-[#cbd5e1] transition-colors touch-manipulation hover:border-[#d99b43] hover:text-[#f0f4f8] sm:min-h-[34px] sm:px-3 sm:py-1.5 sm:text-[11px]"
           >
-            <SlidersHorizontal className="h-3.5 w-3.5 text-[#d99b43]" />
+            <SlidersHorizontal className="h-3.5 w-3.5 shrink-0 text-[#d99b43]" />
             Settings
           </button>
         </div>
@@ -114,27 +247,120 @@ export function LandingScreen({
 
       {/* Main 2-column viewport-scaled hero */}
       <div className="grid min-h-0 flex-1 items-stretch gap-3 sm:gap-5 lg:grid-cols-[1.12fr_1fr] lg:gap-10">
-        <div className="relative aspect-[16/9] min-h-[190px] w-full overflow-hidden border border-[#1f2733] lg:aspect-auto lg:h-full lg:min-h-[280px]">
+        <div className="relative aspect-[16/9] min-h-[205px] w-full overflow-hidden border border-[#1f2733] lg:aspect-auto lg:h-full lg:min-h-[280px]">
           <CoverArt />
-          <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-[#06080c]/95 via-[#06080c]/55 to-transparent px-3 pt-4 pb-2 sm:px-4 sm:pt-6 sm:pb-2.5">
+
+          {/* Interactive 86.6 FM carrier ASCII trace when toggled */}
+          {previewActive && (
+            <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-[#06090f]/55 backdrop-blur-[1px]">
+              <AsciiMagicStage
+                preset={previewPhase === 'clock' ? 'clock_0212' : 'carrier_wave'}
+                variant="backdrop"
+                clockValue="02:12"
+                cols={42}
+                rows={11}
+                fps={10}
+                intensity01={0.85}
+                accentHex="#eab867"
+                secondaryHex="#70c7c4"
+                reducedMotion={settingsReducedMotion}
+                className="opacity-75"
+              />
+            </div>
+          )}
+
+          {/* Tune 86.6 FM Preview Trigger */}
+          <div className="absolute top-2.5 right-2.5 z-10 sm:top-3.5 sm:right-3.5">
+            <button
+              type="button"
+              aria-pressed={previewActive}
+              onClick={toggleHeroPreview}
+              className={`inline-flex min-h-[44px] items-center gap-1.5 whitespace-nowrap border px-3 py-1.5 font-mono text-[11px] tracking-[0.12em] backdrop-blur-sm transition-colors touch-manipulation sm:min-h-[36px] ${
+                previewActive
+                  ? 'border-[#d99b43] bg-[#1a1308]/95 text-[#f7dfad]'
+                  : 'border-[#2c3849] bg-[#070a0f]/88 text-[#e2e8f0] hover:border-[#d99b43] hover:text-[#f7dfad]'
+              }`}
+            >
+              {previewActive ? (
+                <>
+                  {settingsAudioEnabled ? (
+                    <Volume2 className="h-3.5 w-3.5 shrink-0 text-[#eab867]" />
+                  ) : (
+                    <VolumeX className="h-3.5 w-3.5 shrink-0 text-[#eab867]" />
+                  )}
+                  <span>Stop 86.6 FM</span>
+                </>
+              ) : (
+                <>
+                  <Radio className="h-3.5 w-3.5 shrink-0 text-[#70c7c4]" />
+                  <span>Tune 86.6 FM</span>
+                </>
+              )}
+            </button>
+          </div>
+
+          <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-[#06080c]/95 via-[#06080c]/65 to-transparent px-3 pt-5 pb-2 sm:px-4 sm:pt-7 sm:pb-2.5">
+            {previewActive && (
+              <p className="mb-1.5 truncate font-mono text-[10px] tracking-[0.06em] text-[#f5d79b] sm:text-[11px]">
+                {settingsAudioEnabled
+                  ? '“Daniel? Don’t follow the 02:12 tape into the clearing…”'
+                  : '86.6 FM visual carrier sweep active · Enable Sound for live audio'}
+              </p>
+            )}
             <div className="mb-1 flex items-center justify-between gap-2 font-mono text-[10px] tracking-[0.12em] text-[#939fae] sm:tracking-[0.18em]">
-              <span className="truncate text-[#eab867]">86.6 FM · CARRIER TRACE</span>
-              <span className="shrink-0">BLACKWOOD · 02:12</span>
+              <span className="truncate text-[#eab867]">
+                {previewActive ? '86.6 FM · RECEIVER LOCKED' : '86.6 FM · CARRIER TRACE'}
+              </span>
+              <span className="shrink-0 tabular-nums">BLACKWOOD · 02:12</span>
             </div>
             <OscilloscopeCanvas
               heightClass="h-6 sm:h-8"
               grid={false}
               color="#d99b43"
               secondaryColor="#5ba4a4"
-              frequency={2.6}
-              amplitude={0.52}
-              noise={0.14}
-              speed={1.35}
+              frequency={previewActive ? 3.8 : 2.6}
+              amplitude={previewActive ? 0.84 : 0.52}
+              noise={previewActive ? 0.22 : 0.14}
+              speed={previewActive ? 2.1 : 1.35}
             />
           </div>
         </div>
 
         <div className="flex min-h-0 flex-col justify-center space-y-2.5 py-0.5 sm:space-y-3.5 sm:py-1 lg:space-y-4">
+          {sharedEp && (
+            <div className="flex items-start justify-between gap-2.5 border border-[#2f4255] bg-[#0b131d] px-3 py-2.5 sm:px-3.5">
+              <div className="min-w-0 flex-1 space-y-1">
+                <p className="font-mono text-[10px] tracking-[0.16em] text-[#70c7c4]">
+                  INTERCEPTED SIGNAL · {sharedEp.code} · {sharedEp.year}
+                </p>
+                <p className="text-xs leading-snug text-[#dce5ef]">
+                  A listener relayed <strong className="font-medium text-[#f8fafc]">{sharedEp.title}</strong> ({sharedEp.frequencyCode}). Begin Episode 1 to trace how the broadcast reaches {sharedEp.year}
+                  {canJumpShared ? ', or jump directly.' : '.'}
+                </p>
+                {canJumpShared && (
+                  <button
+                    type="button"
+                    onClick={() => onJumpToSharedEpisode?.(sharedEp.index)}
+                    className="inline-flex min-h-[32px] items-center gap-1 font-mono text-[11px] font-medium text-[#eab867] underline-offset-4 hover:underline"
+                  >
+                    Open {sharedEp.code} directly
+                    <ArrowRight className="h-3 w-3" />
+                  </button>
+                )}
+              </div>
+              {onDismissIncomingShare && (
+                <button
+                  type="button"
+                  onClick={onDismissIncomingShare}
+                  aria-label="Dismiss intercepted signal notice"
+                  className="inline-flex min-h-[36px] min-w-[36px] shrink-0 items-center justify-center text-[#7c8a9b] hover:text-[#f0f4f8]"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              )}
+            </div>
+          )}
+
           <p className="font-mono text-[10px] tracking-[0.2em] text-[#d99b43] sm:text-[11px] sm:tracking-[0.22em]">
             ORIGINAL TEMPORAL MYSTERY
           </p>
@@ -157,9 +383,14 @@ export function LandingScreen({
               <div className="min-w-0 flex-1">
                 <span className="font-mono text-[10px] tracking-widest text-[#d99b43]">WELCOME BACK</span>
                 <strong className="block truncate text-sm text-[#f0f4f8]">{state.playerName || 'Investigator'}</strong>
-                <p className="truncate text-[11px] text-[#939fae]">
+                <p className="truncate text-[11px] text-[#cbd5e1]">
                   S{ep.season} E{ep.episodeNum} · {ep.title}
                 </p>
+                {nextLeadLabel && (
+                  <p className="mt-0.5 truncate font-mono text-[10px] text-[#70c7c4]">
+                    Next lead: {nextLeadLabel}
+                  </p>
+                )}
               </div>
               <div className="grid grid-cols-3 gap-2 border-t border-[#1b2432] pt-2 font-mono text-left tabular-nums sm:flex sm:shrink-0 sm:gap-4 sm:border-t-0 sm:pt-0 sm:text-right">
                 <div>
@@ -180,49 +411,67 @@ export function LandingScreen({
             </div>
           )}
 
-          <div className="flex flex-col gap-2 pt-0.5 sm:flex-row sm:gap-2.5">
-            {hasSave ? (
-              <>
-                <button
-                  type="button"
-                  onClick={onContinue}
-                  className="inline-flex min-h-[44px] items-center justify-center gap-2 whitespace-nowrap bg-[#d99b43] px-4 py-2.5 text-xs font-semibold tracking-[0.14em] text-[#07090d] transition-colors touch-manipulation hover:bg-[#eab867] sm:min-h-[42px] sm:px-6 sm:py-3 sm:tracking-[0.16em]"
-                >
-                  CONTINUE INVESTIGATION
-                  <ArrowRight className="h-4 w-4 shrink-0" />
-                </button>
-                <button
-                  type="button"
-                  onClick={onNewGame}
-                  className="min-h-[44px] whitespace-nowrap border border-[#2c3849] bg-[#0e141d] px-4 py-2.5 text-xs font-semibold tracking-[0.14em] text-[#e6eaef] transition-colors touch-manipulation hover:border-[#d99b43] sm:min-h-[42px] sm:px-5 sm:py-3 sm:tracking-[0.16em]"
-                >
-                  {cycleTier.isSecondCycle ? 'SECOND CYCLE (NG+)' : 'NEW GAME'}
-                </button>
-              </>
-            ) : (
-              <button
-                type="button"
-                onClick={onNewGame}
-                className="inline-flex min-h-[44px] items-center justify-center gap-2 whitespace-nowrap bg-[#d99b43] px-5 py-2.5 text-xs font-semibold tracking-[0.14em] text-[#07090d] transition-colors touch-manipulation hover:bg-[#eab867] sm:min-h-[42px] sm:px-7 sm:py-3 sm:tracking-[0.16em]"
-              >
-                BEGIN INVESTIGATION
-                <ArrowRight className="h-4 w-4 shrink-0" />
-              </button>
+          <div className="space-y-1.5 pt-0.5">
+            <div className="flex flex-col gap-2 sm:flex-row sm:gap-2.5">
+              {hasSave ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={onContinue}
+                    className="inline-flex min-h-[44px] items-center justify-center gap-2 whitespace-nowrap bg-[#d99b43] px-4 py-2.5 text-xs font-semibold tracking-[0.14em] text-[#07090d] transition-colors touch-manipulation hover:bg-[#eab867] sm:min-h-[42px] sm:px-6 sm:py-3 sm:tracking-[0.16em]"
+                  >
+                    CONTINUE INVESTIGATION
+                    <ArrowRight className="h-4 w-4 shrink-0" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onNewGame}
+                    className="min-h-[44px] whitespace-nowrap border border-[#2c3849] bg-[#0e141d] px-4 py-2.5 text-xs font-semibold tracking-[0.14em] text-[#e6eaef] transition-colors touch-manipulation hover:border-[#d99b43] sm:min-h-[42px] sm:px-5 sm:py-3 sm:tracking-[0.16em]"
+                  >
+                    {cycleTier.isSecondCycle ? 'SECOND CYCLE (NG+)' : 'NEW GAME'}
+                  </button>
+                </>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    onClick={onInstantPlay}
+                    className="inline-flex min-h-[44px] items-center justify-center gap-2 whitespace-nowrap bg-[#d99b43] px-5 py-2.5 text-xs font-semibold tracking-[0.14em] text-[#07090d] transition-colors touch-manipulation hover:bg-[#eab867] sm:min-h-[42px] sm:px-7 sm:py-3 sm:tracking-[0.16em]"
+                  >
+                    START EPISODE 1
+                    <ArrowRight className="h-4 w-4 shrink-0" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onNewGame}
+                    className="min-h-[44px] whitespace-nowrap border border-[#2c3849] bg-[#0e141d] px-4 py-2.5 text-xs font-medium tracking-[0.1em] text-[#cbd5e1] transition-colors touch-manipulation hover:border-[#d99b43] hover:text-[#f0f4f8] sm:min-h-[42px] sm:px-5 sm:py-3"
+                  >
+                    Customize Name &amp; Difficulty
+                  </button>
+                </>
+              )}
+            </div>
+            {!hasSave && (
+              <p className="font-mono text-[10px] tracking-[0.06em] text-[#8392a5]">
+                Play free · ~3 min opening · Instant local autosave
+              </p>
             )}
           </div>
 
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[#939fae] sm:gap-x-4">
-            <button type="button" onClick={onOpenChapters} className="inline-flex min-h-[36px] items-center underline-offset-4 hover:text-[#eab867] hover:underline sm:min-h-0">
+            <button type="button" onClick={onOpenChapters} className="inline-flex min-h-[40px] items-center underline-offset-4 hover:text-[#eab867] hover:underline sm:min-h-0">
               Chapter Select
             </button>
             <span aria-hidden="true">·</span>
-            <button type="button" onClick={onOpenGallery} className="inline-flex min-h-[36px] items-center underline-offset-4 hover:text-[#eab867] hover:underline sm:min-h-0">
+            <button type="button" onClick={onOpenGallery} className="inline-flex min-h-[40px] items-center underline-offset-4 hover:text-[#eab867] hover:underline sm:min-h-0">
               Ending Gallery
             </button>
             <span className="hidden text-[#4e5968] sm:inline" aria-hidden="true">|</span>
             <span className="font-mono text-[10px] text-[#7c8a9b]">
               {hasSave
                 ? `Saved · ${state.lastSavedAt ?? 'Active'}`
+                : topRelayNode
+                ? `Latest relay: ${topRelayNode.city}, ${topRelayNode.countryCode}${topRelayEp ? ` · ${topRelayEp.code}` : ''}`
                 : 'Offline local autosave'}
             </span>
           </div>
@@ -265,7 +514,11 @@ export function LandingScreen({
 
         <footer className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 font-mono text-[10px] tracking-wider text-[#667282] xl:hidden">
           <span>15 EPISODES · 15 PUZZLES · 9 ARCADE · 6 ENDINGS</span>
-          <span>OFFLINE LOCAL SAVE</span>
+          <span>
+            {topRelayNode
+              ? `${topRelayNode.city}, ${topRelayNode.countryCode}${topRelayEp ? ` · ${topRelayEp.code}` : ''}`
+              : 'OFFLINE LOCAL SAVE'}
+          </span>
         </footer>
       </div>
     </section>

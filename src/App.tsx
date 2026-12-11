@@ -116,7 +116,12 @@ import {
   normalizeCharacterStates,
 } from './logic/characterEngine';
 import { soundEngine } from './audio/soundEngine';
-import { setTelemetryShareGeo, trackTelemetryEvent } from './telemetry/telemetryClient';
+import {
+  getInitialAttributionContext,
+  setTelemetryShareGeo,
+  trackFunnelStep,
+  trackTelemetryEvent,
+} from './telemetry/telemetryClient';
 import {
   ChapterSelectScreen,
   EndingGalleryScreen,
@@ -124,6 +129,7 @@ import {
   InterludeScreen,
   LandingScreen,
   SetupScreen,
+  type IncomingShareContext,
 } from './components/screens/LandingAndMeta';
 import type { CaseFileTab } from './components/panels/CaseFilePanel';
 import type { MapFocusTarget } from './components/panels/MapPanel';
@@ -271,6 +277,16 @@ export default function App() {
   const [ownerConsoleOpen, setOwnerConsoleOpen] = useState(
     () => typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('owner') === '1'
   );
+  const [incomingShareContext, setIncomingShareContext] = useState<IncomingShareContext | null>(() => {
+    const attr = getInitialAttributionContext();
+    if (!attr.sharedEpisodeId) return null;
+    const matched = EPISODES.find((e) => e.id === attr.sharedEpisodeId);
+    if (!matched) return null;
+    return {
+      episode: matched,
+      refSource: attr.refSource || 'share',
+    };
+  });
   const [globalMapOpen, setGlobalMapOpen] = useState(false);
   const [recapOpen, setRecapOpen] = useState(false);
   const [signalOsLaunchApp, setSignalOsLaunchApp] = useState<SignalOsAppId | null>(null);
@@ -1031,7 +1047,20 @@ export default function App() {
     );
   };
 
+  const handleInstantPlay = () => {
+    const fallbackName = state.playerName?.trim() || 'Alex';
+    const activeDiff = settings.puzzleDifficulty || 'standard';
+    trackFunnelStep(
+      'instant_play',
+      incomingShareContext?.episode.id ?? 's1e1',
+      incomingShareContext ? `ep_${incomingShareContext.episode.id}` : 'direct',
+      state.cycleCount ?? 1
+    );
+    handleStartNewGame(fallbackName, activeDiff);
+  };
+
   const handleInspectHotspot = (hs: Hotspot) => {
+    trackFunnelStep('first_hotspot', episode.id, hs.id, state.cycleCount ?? 1);
     const alreadyInspected = (state.inspectedHotspots[episode.id] ?? []).includes(hs.id);
     soundEngine.playDiscovery(hs.soundCue ?? `Evidence logged: ${hs.title}`);
     if (alreadyInspected) return;
@@ -3106,8 +3135,25 @@ export default function App() {
           <LandingScreen
             state={state}
             hasSave={state.started}
+            settingsReducedMotion={settings.reducedMotion}
+            settingsAudioEnabled={settings.audioEnabled}
+            incomingShareContext={incomingShareContext}
+            onDismissIncomingShare={() => setIncomingShareContext(null)}
+            onJumpToSharedEpisode={(idx) => {
+              enterEpisode(idx);
+              setScreen('game');
+            }}
             onContinue={() => setRecapOpen(true)}
-            onNewGame={() => setScreen('setup')}
+            onInstantPlay={handleInstantPlay}
+            onNewGame={() => {
+              trackFunnelStep(
+                'setup_opened',
+                incomingShareContext?.episode.id ?? 's1e1',
+                state.started ? 'new_cycle' : 'custom',
+                state.cycleCount ?? 1
+              );
+              setScreen('setup');
+            }}
             onOpenChapters={() => {
               setChapterReturnTo('landing');
               setScreen('chapterSelect');

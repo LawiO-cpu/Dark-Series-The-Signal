@@ -27,7 +27,15 @@ export type TelemetryEventType =
   | 'ending_reached'
   | 'arcade_played'
   | 'episode_share'
+  | 'funnel_step'
   | 'heartbeat';
+
+export type FunnelStepId =
+  | 'landing_viewed'
+  | 'hero_preview'
+  | 'instant_play'
+  | 'setup_opened'
+  | 'first_hotspot';
 
 type FirestoreMilestoneType =
   | 'session_start'
@@ -55,6 +63,35 @@ let worldSignalSent = false;
 let cachedResolvedGeo: CoarseGeoHub | null = null;
 let shareGeoEnabled: boolean | null = null;
 const sentEpisodeStarts = new Set<string>();
+const sentFunnelSteps = new Set<string>();
+
+export interface InitialAttributionContext {
+  sharedEpisodeId: string | null;
+  refSource: string | null;
+}
+
+let cachedAttribution: InitialAttributionContext | null = null;
+
+export function getInitialAttributionContext(): InitialAttributionContext {
+  if (cachedAttribution) return cachedAttribution;
+  if (typeof window === 'undefined') {
+    cachedAttribution = { sharedEpisodeId: null, refSource: null };
+    return cachedAttribution;
+  }
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const rawEp = (params.get('ep') || '').trim().toLowerCase();
+    const rawRef = (params.get('ref') || params.get('utm_source') || '').trim().toLowerCase();
+    const sharedEpisodeId = /^[a-z0-9_-]{3,24}$/.test(rawEp) ? rawEp : null;
+    const cleanRef = rawRef.replace(/[^a-z0-9_-]/g, '').slice(0, 32);
+    const refSource = cleanRef || (sharedEpisodeId ? 'share' : null);
+    cachedAttribution = { sharedEpisodeId, refSource };
+    return cachedAttribution;
+  } catch {
+    cachedAttribution = { sharedEpisodeId: null, refSource: null };
+    return cachedAttribution;
+  }
+}
 
 function makeRandomToken(prefix: string): string {
   const bytes = new Uint8Array(8);
@@ -161,6 +198,13 @@ export function detectDeviceType(): 'mobile' | 'tablet' | 'desktop' {
 }
 
 export function getReferrerHost(): string {
+  const attr = getInitialAttributionContext();
+  if (attr.sharedEpisodeId) {
+    return `share.${attr.sharedEpisodeId}`;
+  }
+  if (attr.refSource && attr.refSource !== 'direct') {
+    return `ref.${attr.refSource}`;
+  }
   if (typeof document === 'undefined' || !document.referrer) return 'direct';
   try {
     const u = new URL(document.referrer);
@@ -343,6 +387,26 @@ export function trackTelemetryEvent(
       // Never disrupt gameplay if offline or quota-capped
     });
   }
+}
+
+export function trackFunnelStep(
+  step: FunnelStepId,
+  episodeId = 's1e1',
+  extraDetail?: string,
+  cycle = 1
+): void {
+  if (typeof window === 'undefined') return;
+  if (sentFunnelSteps.has(step)) return;
+  sentFunnelSteps.add(step);
+  const attr = getInitialAttributionContext();
+  const detailParts: string[] = [step];
+  if (extraDetail) detailParts.push(extraDetail.replace(/:/g, '_').slice(0, 40));
+  if (attr.sharedEpisodeId) detailParts.push(`ep_${attr.sharedEpisodeId}`);
+  trackTelemetryEvent('funnel_step', {
+    episodeId,
+    detail: detailParts.join(':'),
+    cycle,
+  });
 }
 
 export interface GlobalRelayNode {

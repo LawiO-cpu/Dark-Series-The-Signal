@@ -26,6 +26,7 @@ const ALLOWED_EVENTS = new Set([
   'ending_reached',
   'arcade_played',
   'episode_share',
+  'funnel_step',
   'heartbeat',
 ]);
 const ALLOWED_DEVICES = new Set(['mobile', 'tablet', 'desktop']);
@@ -104,10 +105,12 @@ interface SessionEngagementRecord {
   visitorId: string;
   isReturning: boolean;
   channel: string;
+  deviceType: string;
   startedAt: number;
   lastSeenAt: number;
   eventsCount: number;
   visitedEpisodes: Set<string>;
+  funnelSteps: Set<string>;
   puzzlesSolvedCount: number;
   assistSolvesCount: number;
   endingsCount: number;
@@ -165,6 +168,7 @@ const countryCounts: Record<string, number> = {};
 const cityCounts: Record<string, number> = {};
 const sharesByEpisode: Record<string, number> = {};
 const shareMethodCounts: Record<string, number> = {};
+const sharedEpReferrals: Record<string, number> = {};
 const cycleCounts: Record<string, number> = {};
 const hourlyStats = new Map<string, HourlyBucket>();
 const dailyStats = new Map<string, DailyStat>();
@@ -218,6 +222,14 @@ function classifyChannel(referrerHost: string): string {
   const host = (referrerHost || 'direct').toLowerCase();
   if (host === 'direct' || !host) return 'Direct';
   if (host === 'internal') return 'Internal';
+  if (host.startsWith('share.')) return 'Shared Invite';
+  if (host.startsWith('ref.')) {
+    const tag = host.slice(4);
+    if (/(^x$|twitter|reddit|instagram|fb|facebook|tiktok|threads|discord|whatsapp|wa)/.test(tag)) {
+      return 'Social Media';
+    }
+    return tag === 'share' ? 'Shared Invite' : 'Referral';
+  }
   if (/(google\.|bing\.com|duckduckgo\.|yahoo\.|search\.|ecosia\.|yandex\.|baidu\.)/.test(host)) {
     return 'Organic Search';
   }
@@ -225,6 +237,41 @@ function classifyChannel(referrerHost: string): string {
     return 'Social Media';
   }
   return 'Referral';
+}
+
+interface FunnelMetricsBucket {
+  landingViewed: number;
+  heroPreview: number;
+  instantPlay: number;
+  setupOpened: number;
+  episode1Started: number;
+  firstHotspot: number;
+  puzzle1Solved: number;
+  episode2Started: number;
+}
+
+function summarizeFunnel(records: SessionEngagementRecord[]): FunnelMetricsBucket {
+  const out: FunnelMetricsBucket = {
+    landingViewed: 0,
+    heroPreview: 0,
+    instantPlay: 0,
+    setupOpened: 0,
+    episode1Started: 0,
+    firstHotspot: 0,
+    puzzle1Solved: 0,
+    episode2Started: 0,
+  };
+  for (const r of records) {
+    if (r.funnelSteps.has('landing_viewed')) out.landingViewed += 1;
+    if (r.funnelSteps.has('hero_preview')) out.heroPreview += 1;
+    if (r.funnelSteps.has('instant_play')) out.instantPlay += 1;
+    if (r.funnelSteps.has('setup_opened')) out.setupOpened += 1;
+    if (r.funnelSteps.has('episode1_started')) out.episode1Started += 1;
+    if (r.funnelSteps.has('first_hotspot')) out.firstHotspot += 1;
+    if (r.funnelSteps.has('puzzle1_solved')) out.puzzle1Solved += 1;
+    if (r.funnelSteps.has('episode2_started')) out.episode2Started += 1;
+  }
+  return out;
 }
 
 function ensureDailyStat(dateKey: string): DailyStat {
@@ -570,10 +617,12 @@ async function startServer(): Promise<void> {
         visitorId,
         isReturning: isReturningSession,
         channel,
+        deviceType,
         startedAt: now,
         lastSeenAt: now,
         eventsCount: 0,
         visitedEpisodes: new Set<string>(),
+        funnelSteps: new Set<string>(),
         puzzlesSolvedCount: 0,
         assistSolvesCount: 0,
         endingsCount: 0,
@@ -638,6 +687,10 @@ async function startServer(): Promise<void> {
         incrementCounter(osCounts, ua.os);
         incrementCounter(referrerCounts, referrerHost);
         incrementCounter(channelCounts, channel);
+        if (referrerHost.startsWith('share.')) {
+          const sharedEp = referrerHost.slice(6).slice(0, 24);
+          if (sharedEp) incrementCounter(sharedEpReferrals, sharedEp, 32);
+        }
         incrementCounter(cycleCounts, cycleNum > 1 ? `Cycle ${cycleNum}` : 'Cycle 1');
         if (session.geo) {
           incrementCounter(countryCounts, session.geo.countryName);
@@ -647,12 +700,31 @@ async function startServer(): Promise<void> {
         }
       } else if (eventType === 'screen_view' && detail) {
         incrementCounter(screenViews, detail);
+      } else if (eventType === 'funnel_step' && detail) {
+        const stepId = detail.split(':')[0] || '';
+        if (
+          stepId === 'landing_viewed' ||
+          stepId === 'hero_preview' ||
+          stepId === 'instant_play' ||
+          stepId === 'setup_opened' ||
+          stepId === 'first_hotspot'
+        ) {
+          engagementRec.funnelSteps.add(stepId);
+        }
       } else if (eventType === 'episode_start' && episodeId) {
         incrementCounter(episodeStarts, episodeId);
+        if (episodeId === 's1e1') {
+          engagementRec.funnelSteps.add('episode1_started');
+        } else if (/^s(1e[2-5]|[23]e[1-5])$/.test(episodeId)) {
+          engagementRec.funnelSteps.add('episode2_started');
+        }
       } else if (eventType === 'puzzle_solved' && detail) {
         today.puzzlesSolved += 1;
         hourBucket.puzzles += 1;
         incrementCounter(puzzlesSolved, detail);
+        if (episodeId === 's1e1' || detail.startsWith('p1_') || detail.startsWith('s1e1')) {
+          engagementRec.funnelSteps.add('puzzle1_solved');
+        }
         if (detail.includes('_skip')) {
           assistSolveCount += 1;
           engagementRec.assistSolvesCount += 1;
@@ -894,6 +966,22 @@ async function startServer(): Promise<void> {
       );
     }
 
+    const acquisitionFunnel = {
+      all: summarizeFunnel(records),
+      byChannel: {
+        shared: summarizeFunnel(records.filter((r) => r.channel === 'Shared Invite')),
+        direct: summarizeFunnel(records.filter((r) => r.channel === 'Direct')),
+        socialOrReferral: summarizeFunnel(
+          records.filter((r) => r.channel === 'Social Media' || r.channel === 'Referral' || r.channel === 'Organic Search')
+        ),
+      },
+      byDevice: {
+        mobile: summarizeFunnel(records.filter((r) => r.deviceType === 'mobile')),
+        desktop: summarizeFunnel(records.filter((r) => r.deviceType === 'desktop')),
+        tablet: summarizeFunnel(records.filter((r) => r.deviceType === 'tablet')),
+      },
+    };
+
     res.json({
       serverStartedAt: new Date(SERVER_STARTED_AT).toISOString(),
       uptimeSec: Math.floor((now - SERVER_STARTED_AT) / 1000),
@@ -915,6 +1003,8 @@ async function startServer(): Promise<void> {
       cityCounts,
       sharesByEpisode,
       shareMethodCounts,
+      sharedEpReferrals,
+      acquisitionFunnel,
       cycleCounts,
       hourly24h,
       gaSummary: {
@@ -979,6 +1069,7 @@ async function startServer(): Promise<void> {
       cityCounts,
       sharesByEpisode,
       shareMethodCounts,
+      sharedEpReferrals,
       cycleCounts,
     ]) {
       for (const k of Object.keys(bucket)) delete bucket[k];

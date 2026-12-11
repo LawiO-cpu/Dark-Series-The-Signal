@@ -13,6 +13,7 @@ import {
 import type { EpisodeDef, RouteId } from '../../types/game';
 import {
   buildEpisodeShareText,
+  buildEpisodeShareUrl,
   canNativeShareFiles,
   copyCardImageToClipboard,
   downloadCardPng,
@@ -150,7 +151,7 @@ export default function EpisodeShareModal({
     [episode, route, casePct, spoilerShield, fieldNote]
   );
 
-  const shareUrl = typeof window !== 'undefined' ? window.location.origin : '';
+  const shareUrl = useMemo(() => buildEpisodeShareUrl(episode.id), [episode.id]);
   const nativeFileShareSupported = useMemo(
     () => (card ? canNativeShareFiles(card.file) : canNativeShareFiles()),
     [card]
@@ -170,7 +171,8 @@ export default function EpisodeShareModal({
       const outcome = await shareCardToApps(
         card,
         shareText,
-        `SIGNAL 1986 · ${episode.code}: ${episode.title}`
+        `SIGNAL 1986 · ${episode.code}: ${episode.title}`,
+        shareUrl
       );
       if (outcome === 'unsupported') {
         downloadCardPng(card);
@@ -217,7 +219,7 @@ export default function EpisodeShareModal({
     try {
       await navigator.clipboard.writeText(`${shareText}${shareUrl ? `\n${shareUrl}` : ''}`);
       setCopiedCaption(true);
-      triggerFeedback('Post caption & game link copied.');
+      triggerFeedback(`Post caption & ${episode.code} invite link copied.`);
       window.setTimeout(() => setCopiedCaption(false), 2200);
     } catch {
       triggerFeedback('Clipboard permission blocked.');
@@ -482,7 +484,7 @@ export default function EpisodeShareModal({
                 </a>
               </div>
               <p className="mt-2 text-[11px] text-[#6d7c8e]">
-                Desktop tip: Copy or Save PNG, then paste/attach directly into X, Discord, or Instagram.
+                Shared links include a direct <span className="font-mono text-[#9fb0c2]">{episode.code}</span> arrival tag so friends see which episode relayed the signal.
               </p>
             </div>
           </div>

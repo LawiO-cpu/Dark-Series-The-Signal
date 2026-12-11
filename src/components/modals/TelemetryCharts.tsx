@@ -845,6 +845,219 @@ export function CampaignFunnelExploration({
   );
 }
 
+export interface FunnelMetricsBucket {
+  landingViewed: number;
+  heroPreview: number;
+  instantPlay: number;
+  setupOpened: number;
+  episode1Started: number;
+  firstHotspot: number;
+  puzzle1Solved: number;
+  episode2Started: number;
+}
+
+export interface AcquisitionFunnelData {
+  all: FunnelMetricsBucket;
+  byChannel: {
+    shared: FunnelMetricsBucket;
+    direct: FunnelMetricsBucket;
+    socialOrReferral: FunnelMetricsBucket;
+  };
+  byDevice: {
+    mobile: FunnelMetricsBucket;
+    desktop: FunnelMetricsBucket;
+    tablet: FunnelMetricsBucket;
+  };
+}
+
+export function HomepageAcquisitionFunnel({
+  funnel,
+}: {
+  funnel: AcquisitionFunnelData | null | undefined;
+}) {
+  const [segment, setSegment] = useState<'all' | 'shared' | 'direct' | 'mobile' | 'desktop'>('all');
+
+  const bucket = useMemo<FunnelMetricsBucket>(() => {
+    if (!funnel) {
+      return {
+        landingViewed: 0,
+        heroPreview: 0,
+        instantPlay: 0,
+        setupOpened: 0,
+        episode1Started: 0,
+        firstHotspot: 0,
+        puzzle1Solved: 0,
+        episode2Started: 0,
+      };
+    }
+    switch (segment) {
+      case 'shared':
+        return funnel.byChannel.shared;
+      case 'direct':
+        return funnel.byChannel.direct;
+      case 'mobile':
+        return funnel.byDevice.mobile;
+      case 'desktop':
+        return funnel.byDevice.desktop;
+      case 'all':
+      default:
+        return funnel.all;
+    }
+  }, [funnel, segment]);
+
+  const e1StartsTotal = Math.max(
+    bucket.episode1Started,
+    bucket.instantPlay
+  );
+  const entryTop = Math.max(1, bucket.landingViewed, e1StartsTotal);
+
+  const stages = [
+    { id: 'landing', label: 'Landing Viewed', count: bucket.landingViewed },
+    { id: 'preview', label: '86.6 FM Preview', count: bucket.heroPreview },
+    { id: 'e1', label: 'E1 Started', count: e1StartsTotal },
+    { id: 'hotspot', label: '1st Lead Inspected', count: bucket.firstHotspot },
+    { id: 'puzzle1', label: 'E1 Cipher Solved', count: bucket.puzzle1Solved },
+    { id: 'ep2', label: 'Episode 2+ Reached', count: bucket.episode2Started },
+  ];
+
+  const leadToPlayPct =
+    bucket.landingViewed > 0
+      ? Math.min(100, Math.round((e1StartsTotal / bucket.landingViewed) * 1000) / 10)
+      : 0;
+  const totalEntrySplit = Math.max(1, bucket.instantPlay + bucket.setupOpened);
+  const instantPct =
+    bucket.instantPlay + bucket.setupOpened > 0
+      ? Math.round((bucket.instantPlay / totalEntrySplit) * 100)
+      : 0;
+  const setupPct =
+    bucket.instantPlay + bucket.setupOpened > 0 ? 100 - instantPct : 0;
+
+  return (
+    <div className="border border-[#1e2937] bg-[#0b1017] p-3.5 sm:p-4 lg:p-5">
+      <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
+        <div className="min-w-0">
+          <h4 className="font-display text-base font-semibold text-[#f0f4f8] sm:text-lg">
+            Homepage-to-Play Acquisition Funnel
+          </h4>
+          <p className="text-xs text-[#939fae]">
+            Landing visits, 86.6 FM preview auditions, Episode 1 starts, and Episode 2 retention
+          </p>
+        </div>
+
+        <div className="flex flex-nowrap items-center gap-1 overflow-x-auto cockpit-scroll border border-[#1f2b3a] bg-[#070b11] p-1">
+          {(
+            [
+              { id: 'all', label: 'All' },
+              { id: 'shared', label: 'Shared Links' },
+              { id: 'direct', label: 'Direct' },
+              { id: 'mobile', label: 'Mobile' },
+              { id: 'desktop', label: 'Desktop' },
+            ] as const
+          ).map((opt) => (
+            <button
+              key={opt.id}
+              type="button"
+              onClick={() => setSegment(opt.id)}
+              className={`inline-flex min-h-[40px] items-center justify-center whitespace-nowrap shrink-0 px-3 font-mono text-[11px] transition-colors touch-manipulation sm:min-h-[30px] sm:px-2.5 ${
+                segment === opt.id
+                  ? 'bg-[#5ba4a4] font-semibold text-[#07090d]'
+                  : 'text-[#939fae] hover:text-[#f0f4f8]'
+              }`}
+            >
+              {opt.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div className="mt-3.5 grid gap-2 sm:grid-cols-2 lg:grid-cols-6">
+        {stages.map((stage, idx) => {
+          const pctOfTop =
+            bucket.landingViewed > 0 || e1StartsTotal > 0
+              ? Math.min(100, Math.round((stage.count / entryTop) * 100))
+              : 0;
+          const prevCount = idx > 0 ? stages[idx - 1].count : stage.count;
+          const stepConv =
+            idx === 0
+              ? 100
+              : prevCount > 0
+              ? Math.min(100, Math.round((stage.count / prevCount) * 100))
+              : 0;
+
+          return (
+            <div
+              key={stage.id}
+              className="flex flex-col justify-between border border-[#1a2433] bg-[#080d14] p-3"
+            >
+              <div>
+                <div className="flex items-center justify-between gap-1 font-mono text-[10px] text-[#7e8e9f]">
+                  <span>STAGE 0{idx + 1}</span>
+                  <span className={idx > 0 ? 'text-[#70c7c4]' : 'text-[#eab867]'}>
+                    {idx === 0 ? 'TOP' : `${stepConv}% step`}
+                  </span>
+                </div>
+                <div className="mt-1 font-mono text-xs font-medium text-[#e2e8f0]">
+                  {stage.label}
+                </div>
+              </div>
+              <div className="mt-3">
+                <div className="flex items-baseline justify-between font-mono">
+                  <strong className="text-xl font-semibold tabular-nums text-[#f8fafc]">
+                    {stage.count}
+                  </strong>
+                  <span className="text-[11px] tabular-nums text-[#eab867]">{pctOfTop}%</span>
+                </div>
+                <div className="mt-1.5 h-1.5 w-full bg-[#131b26]">
+                  <div
+                    className="h-full bg-[#5ba4a4] transition-[width] duration-300"
+                    style={{ width: `${Math.max(stage.count > 0 ? 6 : 0, pctOfTop)}%` }}
+                  />
+                </div>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+
+      {/* Entry Path Split & Lead Conversion Summary */}
+      <div className="mt-3.5 grid gap-3 border-t border-[#161f2b] pt-3 sm:grid-cols-2 sm:items-center">
+        <div className="space-y-1">
+          <div className="flex items-center justify-between font-mono text-[11px]">
+            <span className="text-[#cbd5e1]">Entry Path Split (Instant Play vs. Setup)</span>
+            <span className="tabular-nums text-[#9aa7b8]">
+              <strong className="text-[#eab867]">{bucket.instantPlay}</strong> instant ·{' '}
+              <strong className="text-[#70c7c4]">{bucket.setupOpened}</strong> setup
+            </span>
+          </div>
+          <div className="flex h-2 w-full overflow-hidden bg-[#131b26]">
+            <div className="h-full bg-[#d99b43] transition-[width]" style={{ width: `${instantPct}%` }} />
+            <div className="h-full bg-[#5ba4a4] transition-[width]" style={{ width: `${setupPct}%` }} />
+          </div>
+        </div>
+        <div className="flex flex-wrap items-center justify-between gap-2 font-mono text-xs sm:justify-end sm:gap-4">
+          <span className="tabular-nums text-[#9aa7b8]">
+            Homepage → Play:{' '}
+            <strong className="text-[#eab867]">{leadToPlayPct}%</strong>
+          </span>
+          <span className="tabular-nums text-[#9aa7b8]">
+            E1 Solve → E2 Retention:{' '}
+            <strong className="text-[#70c7c4]">
+              {bucket.puzzle1Solved > 0
+                ? `${Math.min(100, Math.round((bucket.episode2Started / bucket.puzzle1Solved) * 100))}%`
+                : '—'}
+            </strong>
+          </span>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export function resolveEpisodeLabel(episodeId: string): string {
+  const ep = EPISODES.find((e) => e.id === episodeId);
+  return ep ? `${ep.code} · ${ep.title}` : episodeId;
+}
+
 export function resolveEndingTitle(endingId: string): string {
   const found = ENDINGS.find((e) => e.id === endingId);
   return found ? `${found.code} · ${found.title}` : endingId;

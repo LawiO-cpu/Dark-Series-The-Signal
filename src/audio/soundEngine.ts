@@ -1610,6 +1610,26 @@ class SignalSoundEngine {
         break;
     }
   }
+
+  public playHeroSignalPreview(active: boolean) {
+    if (!active) {
+      this.setRadioMonitor(false);
+      this.emitCaption('86.6 FM · Carrier preview disengaged');
+      return;
+    }
+    this.ensureContext();
+    this.emitCaption('86.6 FM · Carrier lock — “Daniel? Follow the 02:12 tape…”');
+    this.playStaticBurst(0.18);
+    this.setRadioMonitor(true, 0.78, 866);
+    this.playTone(86.6, 0.9, 'sine', 'signal', 0.09);
+    window.setTimeout(() => {
+      if (!this.radioActive) return;
+      this.playTone(433, 0.45, 'triangle', 'signal', 0.06);
+      window.setTimeout(() => {
+        if (this.radioActive) this.setRadioMonitor(true, 0.92, 866);
+      }, 280);
+    }, 180);
+  }
 }
 
 export const soundEngine = new SignalSoundEngine();
