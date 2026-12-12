@@ -1199,10 +1199,23 @@ export function LandingGeographyPanel({
           </div>
 
           {barItems.length === 0 ? (
-            <div className="flex min-h-[160px] items-center justify-center px-4 text-center font-mono text-xs text-[#939fae]">
-              {surfaceScope === 'landing'
-                ? 'Landing page regional telemetry populates as visitors load the homepage.'
-                : 'Geographic signals populate as sessions connect with location sharing enabled.'}
+            <div className="flex min-h-[160px] flex-col items-center justify-center gap-2.5 px-4 text-center font-mono text-xs text-[#939fae]">
+              <span>
+                {surfaceScope === 'landing'
+                  ? 'No landing-only location records in this filter yet.'
+                  : 'Geographic signals populate as sessions connect with location sharing enabled.'}
+              </span>
+              {surfaceScope === 'landing' &&
+                Object.values(allGeo.countries ?? {}).reduce((a, b) => a + b, 0) > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setSurfaceScope('all')}
+                    className="border border-[#5ba4a4]/60 bg-[#0d1f22] px-3 py-1.5 text-[11px] text-[#70c7c4] transition-colors hover:border-[#70c7c4] hover:text-[#f0f4f8]"
+                  >
+                    Show All Historical Relay Beacons (
+                    {Object.values(allGeo.countries ?? {}).reduce((a, b) => a + b, 0)})
+                  </button>
+                )}
             </div>
           ) : (
             <div className="mt-3 space-y-2.5">

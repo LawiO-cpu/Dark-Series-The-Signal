@@ -1573,6 +1573,84 @@ test('Landing page geography helpers, region breakdown, Homepage -> Play convers
   assert.equal(keMerged.visits, 3);
   assert.equal(keMerged.plays, 2);
   assert.equal(keMerged.convertPct, 66.7);
+
+  // Historical published telemetry_events (lacking geo) correlated with legacy world_signals (city+country only)
+  const histT0 = Date.parse('2026-11-18T14:00:00.000Z');
+  const histRows = [
+    {
+      id: 'h1',
+      visitorId: 'hv1',
+      sessionId: 'hs1',
+      eventType: 'funnel_step',
+      episodeId: 's1e1',
+      detail: 'landing_viewed:direct',
+      deviceType: 'mobile',
+      referrerHost: 'direct',
+      cycle: 1,
+      createdAtMs: histT0,
+    },
+    {
+      id: 'h2',
+      visitorId: 'hv1',
+      sessionId: 'hs1',
+      eventType: 'episode_start',
+      episodeId: 's1e1',
+      detail: '',
+      deviceType: 'mobile',
+      referrerHost: 'direct',
+      cycle: 1,
+      createdAtMs: histT0 + 4000,
+    },
+    {
+      id: 'h3',
+      visitorId: 'hv2',
+      sessionId: 'hs2',
+      eventType: 'session_start',
+      episodeId: 's1e1',
+      detail: '',
+      deviceType: 'desktop',
+      referrerHost: 'direct',
+      cycle: 1,
+      countryCode: 'GB',
+      countryName: 'United Kingdom',
+      region: 'England',
+      city: 'London',
+      macroRegion: 'Europe',
+      surface: 'game' as const,
+      createdAtMs: histT0 + 900_000,
+    },
+  ];
+  const histSignals = [
+    {
+      countryCode: 'US',
+      countryName: 'United States',
+      city: 'San Francisco',
+      episodeId: 's1e1',
+      createdAtMs: histT0 + 1800,
+    },
+    {
+      countryCode: 'KE',
+      countryName: 'Kenya',
+      city: 'Nairobi',
+      episodeId: 's1e1',
+      createdAtMs: histT0 + 500_000,
+    },
+    {
+      countryCode: 'KE',
+      countryName: 'Kenya',
+      city: 'Mombasa',
+      episodeId: 's1e1',
+      createdAtMs: histT0 + 600_000,
+    },
+  ];
+  const histAgg = aggregateCloudTelemetry(histRows, histSignals);
+  assert.equal(histAgg.regions['California, US'], 1, 'San Francisco world_signal must infer California, US');
+  assert.equal(histAgg.countries.Kenya, 2, 'Unmatched historical world_signals must not clamp to 1');
+  assert.equal(histAgg.regions['Nairobi Area, KE'], 1);
+  assert.equal(histAgg.regions['Mombasa, KE'], 1);
+  assert.equal(histAgg.landingGeo.regions['California, US'], 1);
+  assert.equal(histAgg.sessionGeoById.hs1?.region, 'California');
+  assert.equal(histAgg.sessionGeoById.hs1?.city, 'San Francisco');
 });
 
 console.log(`\nAll ${passed} integrity & logic suites passed.`);

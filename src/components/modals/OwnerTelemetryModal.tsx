@@ -284,7 +284,7 @@ export function OwnerTelemetryModal({ onClose }: { onClose: () => void }) {
   const [savingNote, setSavingNote] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<OperatorTab>('overview');
-  const [rangePreset, setRangePreset] = useState<HistoricalRangePreset>('7d');
+  const [rangePreset, setRangePreset] = useState<HistoricalRangePreset>('30d');
   const [customFromDate, setCustomFromDate] = useState<string>(() =>
     toLocalDateInputValue(Date.now() - 30 * 86_400_000)
   );
@@ -444,7 +444,7 @@ export function OwnerTelemetryModal({ onClose }: { onClose: () => void }) {
         if (queryBounds.hasEndCap) {
           worldConstraints.push(where('createdAt', '<=', Timestamp.fromMillis(queryBounds.endMs)));
         }
-        worldConstraints.push(orderBy('createdAt', 'desc'), limit(400));
+        worldConstraints.push(orderBy('createdAt', 'desc'), limit(2000));
         const wq = query(collection(db, 'world_signals'), ...worldConstraints);
         const wSnap = await getDocs(wq);
         const wRows: FirestoreWorldSignalRow[] = wSnap.docs.map((d) => {
@@ -654,21 +654,24 @@ export function OwnerTelemetryModal({ onClose }: { onClose: () => void }) {
       'VisitorId',
       'SessionId',
     ];
-    const rows = cloudRows.map((r) => [
-      new Date(r.createdAtMs).toISOString(),
-      r.eventType,
-      r.surface || '',
-      r.episodeId,
-      r.detail,
-      r.countryName || r.countryCode || '',
-      r.region || '',
-      r.city || '',
-      r.deviceType,
-      r.referrerHost,
-      r.cycle,
-      r.visitorId,
-      r.sessionId,
-    ]);
+    const rows = cloudRows.map((r) => {
+      const sGeo = r.sessionId ? cloudSummary.sessionGeoById[r.sessionId] : undefined;
+      return [
+        new Date(r.createdAtMs).toISOString(),
+        r.eventType,
+        r.surface || '',
+        r.episodeId,
+        r.detail,
+        r.countryName || sGeo?.countryName || r.countryCode || sGeo?.countryCode || '',
+        r.region || sGeo?.region || '',
+        r.city || sGeo?.city || '',
+        r.deviceType,
+        r.referrerHost,
+        r.cycle,
+        r.visitorId,
+        r.sessionId,
+      ];
+    });
     const csvLines = [headers, ...rows].map((line) => line.map(escapeCsvCell).join(','));
     const blob = new Blob([csvLines.join('\n')], { type: 'text/csv;charset=utf-8' });
     const url = URL.createObjectURL(blob);
@@ -928,18 +931,22 @@ export function OwnerTelemetryModal({ onClose }: { onClose: () => void }) {
     return cloudRows.filter((r) => {
       if (eventFilter !== 'all' && r.eventType !== eventFilter) return false;
       if (!q) return true;
+      const sGeo = r.sessionId ? cloudSummary.sessionGeoById[r.sessionId] : undefined;
+      const city = r.city || sGeo?.city || '';
+      const region = r.region || sGeo?.region || '';
+      const country = r.countryName || sGeo?.countryName || '';
       return (
         r.eventType.toLowerCase().includes(q) ||
         r.episodeId.toLowerCase().includes(q) ||
         r.detail.toLowerCase().includes(q) ||
         r.visitorId.toLowerCase().includes(q) ||
         r.referrerHost.toLowerCase().includes(q) ||
-        (r.city || '').toLowerCase().includes(q) ||
-        (r.region || '').toLowerCase().includes(q) ||
-        (r.countryName || '').toLowerCase().includes(q)
+        city.toLowerCase().includes(q) ||
+        region.toLowerCase().includes(q) ||
+        country.toLowerCase().includes(q)
       );
     });
-  }, [cloudRows, eventFilter, searchQuery]);
+  }, [cloudRows, cloudSummary.sessionGeoById, eventFilter, searchQuery]);
 
   const totalPuzzlesSolved = Object.values(mergedPuzzles).reduce((a, b) => a + b, 0);
   const totalEndingsReached = Object.values(mergedEndings).reduce((a, b) => a + b, 0);
@@ -1808,7 +1815,13 @@ export function OwnerTelemetryModal({ onClose }: { onClose: () => void }) {
                           ))
                         ) : (
                           filteredCloudRows.map((r) => {
-                            const locLabel = formatRowLocationLabel(r);
+                            const sGeo = r.sessionId ? cloudSummary.sessionGeoById[r.sessionId] : undefined;
+                            const locLabel = formatRowLocationLabel({
+                              city: r.city || sGeo?.city,
+                              region: r.region || sGeo?.region,
+                              countryCode: r.countryCode || sGeo?.countryCode,
+                              countryName: r.countryName || sGeo?.countryName,
+                            });
                             return (
                               <tr
                                 key={r.id}

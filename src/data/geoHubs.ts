@@ -199,6 +199,91 @@ export function roundCoarseCoord(value: number): number {
   return Math.round(value * 10) / 10;
 }
 
+const EXTRA_CITY_REGION_MAP: Record<string, string> = {
+  'san francisco|us': 'California',
+  'san diego|us': 'California',
+  'san jose|us': 'California',
+  'sacramento|us': 'California',
+  'oakland|us': 'California',
+  'seattle|us': 'Washington',
+  'austin|us': 'Texas',
+  'dallas|us': 'Texas',
+  'houston|us': 'Texas',
+  'san antonio|us': 'Texas',
+  'miami|us': 'Florida',
+  'orlando|us': 'Florida',
+  'tampa|us': 'Florida',
+  'atlanta|us': 'Georgia',
+  'boston|us': 'Massachusetts',
+  'philadelphia|us': 'Pennsylvania',
+  'las vegas|us': 'Nevada',
+  'portland|us': 'Oregon',
+  'minneapolis|us': 'Minnesota',
+  'charlotte|us': 'North Carolina',
+  'washington|us': 'District of Columbia',
+  'ottawa|ca': 'Ontario',
+  'calgary|ca': 'Alberta',
+  'edmonton|ca': 'Alberta',
+  'manchester|gb': 'England',
+  'birmingham|gb': 'England',
+  'leeds|gb': 'England',
+  'liverpool|gb': 'England',
+  'edinburgh|gb': 'Scotland',
+  'glasgow|gb': 'Scotland',
+  'munich|de': 'Bavaria',
+  'hamburg|de': 'Hamburg',
+  'frankfurt|de': 'Hesse',
+  'cologne|de': 'North Rhine-Westphalia',
+  'mombasa|ke': 'Mombasa',
+  'kisumu|ke': 'Kisumu',
+  'nakuru|ke': 'Nakuru',
+  'eldoret|ke': 'Uasin Gishu',
+  'abuja|ng': 'FCT',
+  'cape town|za': 'Western Cape',
+  'durban|za': 'KwaZulu-Natal',
+  'delhi|in': 'Delhi',
+  'new delhi|in': 'Delhi',
+  'bengaluru|in': 'Karnataka',
+  'bangalore|in': 'Karnataka',
+  'hyderabad|in': 'Telangana',
+  'chennai|in': 'Tamil Nadu',
+  'osaka|jp': 'Osaka',
+  'kyoto|jp': 'Kyoto',
+  'busan|kr': 'Busan',
+};
+
+let cachedHubCityRegionMap: Map<string, string> | null = null;
+
+export function inferRegionFromCity(
+  city: string | undefined | null,
+  countryCode?: string | null,
+): string | undefined {
+  const cleanCity = (city || '').trim().toLowerCase();
+  if (!cleanCity) return undefined;
+  const cc = (countryCode || '').trim().toLowerCase();
+
+  if (!cachedHubCityRegionMap) {
+    cachedHubCityRegionMap = new Map<string, string>(Object.entries(EXTRA_CITY_REGION_MAP));
+    for (const hub of Object.values(TIMEZONE_GEO_HUBS)) {
+      if (hub.city && hub.region) {
+        const keyCc = `${hub.city.toLowerCase()}|${hub.countryCode.toLowerCase()}`;
+        if (!cachedHubCityRegionMap.has(keyCc)) {
+          cachedHubCityRegionMap.set(keyCc, hub.region);
+        }
+        if (!cachedHubCityRegionMap.has(hub.city.toLowerCase())) {
+          cachedHubCityRegionMap.set(hub.city.toLowerCase(), hub.region);
+        }
+      }
+    }
+  }
+
+  if (cc) {
+    const exact = cachedHubCityRegionMap.get(`${cleanCity}|${cc}`);
+    if (exact) return exact;
+  }
+  return cachedHubCityRegionMap.get(cleanCity);
+}
+
 export function resolveReadableRegion(
   rawRegion: unknown,
   countryCode: string,
@@ -223,6 +308,8 @@ export function resolveReadableRegion(
   }
 
   if (fallbackRegion) return fallbackRegion;
+  const inferred = inferRegionFromCity(city, cc);
+  if (inferred) return inferred;
   if (city && city !== getCountryName(cc)) return city;
   return getMacroRegion(cc);
 }

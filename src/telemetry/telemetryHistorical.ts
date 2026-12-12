@@ -303,6 +303,14 @@ export function mergeAcquisitionFunnels(
   };
 }
 
+export interface SessionGeoSummary {
+  countryCode?: string;
+  countryName?: string;
+  region?: string;
+  city?: string;
+  macroRegion?: string;
+}
+
 export interface AggregatedCloudTelemetry {
   uniqueVisitors: number;
   newVisitors: number;
@@ -328,6 +336,7 @@ export interface AggregatedCloudTelemetry {
   cities: Record<string, number>;
   macroRegions: Record<string, number>;
   landingGeo: LandingGeoSummary;
+  sessionGeoById: Record<string, SessionGeoSummary>;
   arcade: Record<string, number>;
   sharesByEpisode: Record<string, number>;
   shareMethods: Record<string, number>;
@@ -488,16 +497,54 @@ export function aggregateCloudTelemetry(
       : 0;
   const medianDurSec = durations.length > 0 ? durations[Math.floor(durations.length / 2)] : 0;
 
+  // Correlate historical `world_signals` (city + country logged since launch) onto matching
+  // historical sessions lacking geo fields via timestamp & episode proximity (1-to-1, zero double-count).
+  const CORRELATION_WINDOW_MS = 180_000;
+  const matchedWorldIndices = new Set<number>();
+  const sortedSessions = [...allSessionRecords].sort((a, b) => a.minMs - b.minMs);
+
+  for (const s of sortedSessions) {
+    if (s.countryCode || s.countryName || s.region || s.city) continue;
+    let bestIdx = -1;
+    let bestScore = Number.POSITIVE_INFINITY;
+
+    for (let i = 0; i < worldSignalRows.length; i += 1) {
+      if (matchedWorldIndices.has(i)) continue;
+      const w = worldSignalRows[i];
+      const deltaMin = Math.abs(w.createdAtMs - s.minMs);
+      const withinRange =
+        w.createdAtMs >= s.minMs - CORRELATION_WINDOW_MS &&
+        w.createdAtMs <= s.maxMs + CORRELATION_WINDOW_MS;
+      if (!withinRange) continue;
+
+      const epMatch = Boolean(w.episodeId && s.eps.has(w.episodeId));
+      const score = deltaMin - (epMatch ? 30_000 : 0);
+      if (score < bestScore) {
+        bestScore = score;
+        bestIdx = i;
+      }
+    }
+
+    if (bestIdx !== -1) {
+      matchedWorldIndices.add(bestIdx);
+      const w = worldSignalRows[bestIdx];
+      const cc = (w.countryCode || '').toUpperCase();
+      s.countryCode = cc;
+      s.countryName = w.countryName || (cc ? getCountryName(cc) : 'Unknown Region');
+      s.region = resolveReadableRegion(w.region, cc, undefined, w.city);
+      s.city = w.city;
+      s.macroRegion = w.macroRegion || (cc ? getMacroRegion(cc) : 'Global');
+    }
+  }
+
   const countries: Record<string, number> = {};
   const regions: Record<string, number> = {};
   const cities: Record<string, number> = {};
   const macroRegions: Record<string, number> = {};
+  const sessionGeoById: Record<string, SessionGeoSummary> = {};
 
-  // Prefer session-level geo from telemetry_events when available, plus world_signals beacons
-  let sessionGeoCount = 0;
   for (const s of allSessionRecords) {
     if (!s.countryCode && !s.countryName && !s.region && !s.city) continue;
-    sessionGeoCount += 1;
     const cc = (s.countryCode || '').toUpperCase();
     const countryLabel = s.countryName || (cc ? getCountryName(cc) : 'Unknown Region');
     const regLabel = resolveReadableRegion(s.region, cc, undefined, s.city);
@@ -515,9 +562,21 @@ export function aggregateCloudTelemetry(
       const cityKey = cc ? `${s.city}, ${cc}` : s.city;
       cities[cityKey] = (cities[cityKey] || 0) + 1;
     }
+    sessionGeoById[s.sessionId] = {
+      countryCode: cc || undefined,
+      countryName: countryLabel,
+      region: regLabel,
+      city: s.city || undefined,
+      macroRegion: macroLabel,
+    };
   }
 
-  for (const w of worldSignalRows) {
+  // Apply all remaining unmatched historical `world_signals` beacons at full +1 weight
+  const unmatchedWorldSignals: FirestoreWorldSignalRow[] = [];
+  for (let i = 0; i < worldSignalRows.length; i += 1) {
+    if (matchedWorldIndices.has(i)) continue;
+    const w = worldSignalRows[i];
+    unmatchedWorldSignals.push(w);
     const cc = (w.countryCode || '').toUpperCase();
     const countryLabel = w.countryName || (cc ? getCountryName(cc) : 'Unknown Region');
     const regLabel = resolveReadableRegion(w.region, cc, undefined, w.city);
@@ -528,23 +587,12 @@ export function aggregateCloudTelemetry(
       city: w.city,
     });
     const macroLabel = w.macroRegion || (cc ? getMacroRegion(cc) : 'Global');
-
-    if (sessionGeoCount === 0) {
-      countries[countryLabel] = (countries[countryLabel] || 0) + 1;
-      regions[regKey] = (regions[regKey] || 0) + 1;
-      macroRegions[macroLabel] = (macroRegions[macroLabel] || 0) + 1;
-      if (w.city) {
-        const key = `${w.city}, ${w.countryCode}`;
-        cities[key] = (cities[key] || 0) + 1;
-      }
-    } else {
-      countries[countryLabel] = Math.max(countries[countryLabel] || 0, 1);
-      regions[regKey] = Math.max(regions[regKey] || 0, 1);
-      macroRegions[macroLabel] = Math.max(macroRegions[macroLabel] || 0, 1);
-      if (w.city) {
-        const key = `${w.city}, ${w.countryCode}`;
-        cities[key] = Math.max(cities[key] || 0, 1);
-      }
+    countries[countryLabel] = (countries[countryLabel] || 0) + 1;
+    regions[regKey] = (regions[regKey] || 0) + 1;
+    macroRegions[macroLabel] = (macroRegions[macroLabel] || 0) + 1;
+    if (w.city) {
+      const key = cc ? `${w.city}, ${cc}` : w.city;
+      cities[key] = (cities[key] || 0) + 1;
     }
   }
 
@@ -599,32 +647,40 @@ export function aggregateCloudTelemetry(
     ctyConvMap.set(countryLabel, cConv);
   }
 
-  // Enrich landing geo with world_signals recorded specifically from surface === 'landing'
-  // if no session-level landing geo was populated yet (legacy fallback)
-  if (Object.keys(landingCountries).length === 0) {
-    for (const w of worldSignalRows) {
-      if (w.surface !== 'landing') continue;
-      const cc = (w.countryCode || '').toUpperCase();
-      const countryLabel = w.countryName || (cc ? getCountryName(cc) : 'Unknown Region');
-      const regLabel = resolveReadableRegion(w.region, cc, undefined, w.city);
-      const regKey = formatRegionKey({
-        region: regLabel,
-        countryCode: cc,
-        countryName: countryLabel,
-        city: w.city,
-      });
-      const macroLabel = w.macroRegion || (cc ? getMacroRegion(cc) : 'Global');
-      landingCountries[countryLabel] = (landingCountries[countryLabel] || 0) + 1;
-      landingRegions[regKey] = (landingRegions[regKey] || 0) + 1;
-      landingMacroRegions[macroLabel] = (landingMacroRegions[macroLabel] || 0) + 1;
-      if (w.city) {
-        const key = `${w.city}, ${w.countryCode}`;
-        landingCities[key] = (landingCities[key] || 0) + 1;
-      }
-      const rConv = regConvMap.get(regKey) ?? { label: regKey, visits: 0, plays: 0 };
-      rConv.visits += 1;
-      regConvMap.set(regKey, rConv);
+  // Enrich landing geo with unmatched world_signals recorded from landing (or legacy pre-tag beacons)
+  for (const w of unmatchedWorldSignals) {
+    const isExplicitLanding = w.surface === 'landing';
+    const isLegacyInitialBeacon =
+      w.surface === undefined && (!w.episodeId || w.episodeId === 's1e1');
+    if (!isExplicitLanding && !isLegacyInitialBeacon) continue;
+
+    const cc = (w.countryCode || '').toUpperCase();
+    const countryLabel = w.countryName || (cc ? getCountryName(cc) : 'Unknown Region');
+    const regLabel = resolveReadableRegion(w.region, cc, undefined, w.city);
+    const regKey = formatRegionKey({
+      region: regLabel,
+      countryCode: cc,
+      countryName: countryLabel,
+      city: w.city,
+    });
+    const macroLabel = w.macroRegion || (cc ? getMacroRegion(cc) : 'Global');
+
+    totalLandingVisits += 1;
+    landingCountries[countryLabel] = (landingCountries[countryLabel] || 0) + 1;
+    landingRegions[regKey] = (landingRegions[regKey] || 0) + 1;
+    landingMacroRegions[macroLabel] = (landingMacroRegions[macroLabel] || 0) + 1;
+    if (w.city) {
+      const key = cc ? `${w.city}, ${cc}` : w.city;
+      landingCities[key] = (landingCities[key] || 0) + 1;
     }
+
+    const rConv = regConvMap.get(regKey) ?? { label: regKey, visits: 0, plays: 0 };
+    rConv.visits += 1;
+    regConvMap.set(regKey, rConv);
+
+    const cConv = ctyConvMap.get(countryLabel) ?? { label: countryLabel, visits: 0, plays: 0 };
+    cConv.visits += 1;
+    ctyConvMap.set(countryLabel, cConv);
   }
 
   const formatConvRows = (m: Map<string, { label: string; visits: number; plays: number }>) =>
@@ -695,6 +751,7 @@ export function aggregateCloudTelemetry(
     cities,
     macroRegions,
     landingGeo,
+    sessionGeoById,
     arcade,
     sharesByEpisode,
     shareMethods,
