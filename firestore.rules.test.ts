@@ -15,4 +15,11 @@ export const DIRTY_DOZEN_CASES = [
   { id: 12, target: 'telemetry_events/evt_1', op: 'update', actor: 'visitor', payload: { cycle: 2 }, expected: 'PERMISSION_DENIED' },
   { id: 13, target: 'world_signals/sig_1', op: 'create', actor: 'visitor', payload: { lat: 200, lng: 0, ip: '1.2.3.4' }, expected: 'PERMISSION_DENIED' },
   { id: 14, target: 'world_signals/sig_1', op: 'update', actor: 'visitor', payload: { city: 'Spoof' }, expected: 'PERMISSION_DENIED' },
+  { id: 15, target: 'user_saves/other_user_uid', op: 'get', actor: 'signed_in_user', expected: 'PERMISSION_DENIED' },
+  { id: 16, target: 'user_saves', op: 'list', actor: 'signed_in_user', expected: 'PERMISSION_DENIED' },
+  { id: 17, target: 'user_saves/user_uid', op: 'create', actor: 'signed_in_user', payload: { uid: 'other_uid', payloadJson: 'x'.repeat(300001) }, expected: 'PERMISSION_DENIED' },
+  { id: 18, target: 'user_saves/user_uid', op: 'update', actor: 'unverified_email_user', payload: { casePct: 100 }, expected: 'PERMISSION_DENIED' },
+  { id: 19, target: 'telemetry_events/evt_geo_bad', op: 'create', actor: 'visitor', payload: { countryCode: 'usa', surface: 'admin' }, expected: 'PERMISSION_DENIED' },
+  { id: 20, target: 'world_signals/sig_geo_bad', op: 'create', actor: 'visitor', payload: { region: 'x'.repeat(80), surface: 'operator' }, expected: 'PERMISSION_DENIED' },
 ] as const;
+

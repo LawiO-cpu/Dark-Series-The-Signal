@@ -682,6 +682,21 @@ html[data-high-visibility="true"] .loader-scan-beam {
   animation: cab09GhostRoll 0.9s linear infinite;
 }
 
+@keyframes anomReticleBreath {
+  0%, 100% {
+    opacity: 0.42;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.78;
+    transform: scale(1.006);
+  }
+}
+
+.anom-reticle-drift {
+  animation: anomReticleBreath 6.5s ease-in-out infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .loader-coil-cw,
   .loader-coil-ccw,
@@ -693,6 +708,7 @@ html[data-high-visibility="true"] .loader-scan-beam {
   .arcade-coin-drop,
   .arcade-coin-flash,
   .cab09-scan-roll,
+  .anom-reticle-drift,
   .cin-establish-active,
   .cin-micro-shake,
   .cin-quick-fade,

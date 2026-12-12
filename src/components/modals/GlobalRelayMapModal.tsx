@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { geoGraticule10, geoNaturalEarth1, geoPath } from 'd3-geo';
 import { feature } from 'topojson-client';
 import type { GeometryCollection, Topology } from 'topojson-specification';
@@ -22,6 +22,10 @@ import {
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
+
+const ThreeSignalGlobe = lazy(() =>
+  import('../visuals/ThreeSignalGlobe').then((m) => ({ default: m.ThreeSignalGlobe })),
+);
 
 const MAP_WIDTH = 960;
 const MAP_HEIGHT = 480;
@@ -65,6 +69,7 @@ export function GlobalRelayMapModal({
   const [data, setData] = useState<GlobalRelayMapData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [viewMode, setViewMode] = useState<'2d' | '3d'>('2d');
   const [filterMode, setFilterMode] = useState<'all' | 'live'>('all');
   const [regionPreset, setRegionPreset] = useState<MapRegionPreset>('global');
   const [zoomScale, setZoomScale] = useState(1);
@@ -290,26 +295,55 @@ export function GlobalRelayMapModal({
               {/* Map Toolbar */}
               <div className="flex min-w-0 flex-col gap-2 border-b border-[#17212e] bg-[#0a1018] px-2.5 py-2 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:px-3">
                 <div className="flex min-w-0 flex-wrap items-center gap-1">
-                  {(Object.keys(REGION_VIEWBOX) as MapRegionPreset[]).map((key) => (
-                    <button
-                      key={key}
-                      type="button"
-                      onClick={() => {
-                        setRegionPreset(key);
-                        setZoomScale(1);
-                      }}
-                      className={`inline-flex min-h-[38px] items-center whitespace-nowrap px-2.5 font-mono text-[10px] transition-colors touch-manipulation sm:min-h-[30px] ${
-                        regionPreset === key
-                          ? 'border border-[#5ce1d4]/60 bg-[#0c2024] text-[#a7f5ec]'
-                          : 'border border-transparent text-[#939fae] hover:text-[#f0f4f8]'
-                      }`}
-                    >
-                      {REGION_VIEWBOX[key].label}
-                    </button>
-                  ))}
+                  {viewMode === '2d' ? (
+                    (Object.keys(REGION_VIEWBOX) as MapRegionPreset[]).map((key) => (
+                      <button
+                        key={key}
+                        type="button"
+                        onClick={() => {
+                          setRegionPreset(key);
+                          setZoomScale(1);
+                        }}
+                        className={`inline-flex min-h-[38px] items-center whitespace-nowrap px-2.5 font-mono text-[10px] transition-colors touch-manipulation sm:min-h-[30px] ${
+                          regionPreset === key
+                            ? 'border border-[#5ce1d4]/60 bg-[#0c2024] text-[#a7f5ec]'
+                            : 'border border-transparent text-[#939fae] hover:text-[#f0f4f8]'
+                        }`}
+                      >
+                        {REGION_VIEWBOX[key].label}
+                      </button>
+                    ))
+                  ) : (
+                    <span className="inline-flex min-h-[30px] items-center px-1.5 font-mono text-[10px] tracking-wider text-[#5ce1d4]">
+                      DRAG GLOBE TO ORBIT · CLICK BEACON
+                    </span>
+                  )}
                 </div>
 
                 <div className="flex min-w-0 w-full flex-wrap items-center justify-between gap-2 sm:w-auto sm:justify-end sm:gap-1.5">
+                  <div className="flex min-w-0 border border-[#243142] bg-[#070b10]">
+                    <button
+                      type="button"
+                      onClick={() => setViewMode('2d')}
+                      aria-pressed={viewMode === '2d'}
+                      className={`inline-flex min-h-[38px] items-center px-2.5 font-mono text-[10px] whitespace-nowrap touch-manipulation sm:min-h-[30px] ${
+                        viewMode === '2d' ? 'bg-[#0b2124] text-[#5ce1d4]' : 'text-[#939fae] hover:text-[#f0f4f8]'
+                      }`}
+                    >
+                      2D Radar
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setViewMode('3d')}
+                      aria-pressed={viewMode === '3d'}
+                      className={`inline-flex min-h-[38px] items-center border-l border-[#243142] px-2.5 font-mono text-[10px] whitespace-nowrap touch-manipulation sm:min-h-[30px] ${
+                        viewMode === '3d' ? 'bg-[#1a150c] text-[#eab867]' : 'text-[#939fae] hover:text-[#f0f4f8]'
+                      }`}
+                    >
+                      3D Globe
+                    </button>
+                  </div>
+
                   <div className="flex min-w-0 border border-[#243142] bg-[#070b10]">
                     <button
                       type="button"
@@ -331,32 +365,51 @@ export function GlobalRelayMapModal({
                     </button>
                   </div>
 
-                  <div className="flex shrink-0 border border-[#243142] bg-[#070b10]">
-                    <button
-                      type="button"
-                      aria-label="Zoom out"
-                      onClick={() => setZoomScale((z) => Math.max(1, Number((z - 0.35).toFixed(2))))}
-                      disabled={zoomScale <= 1}
-                      className="inline-flex min-h-[38px] min-w-[38px] items-center justify-center text-[#cbd5e1] touch-manipulation hover:text-[#5ce1d4] disabled:opacity-35 sm:min-h-[30px] sm:min-w-[30px]"
-                    >
-                      <ZoomOut className="h-3.5 w-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      aria-label="Zoom in"
-                      onClick={() => setZoomScale((z) => Math.min(2.2, Number((z + 0.35).toFixed(2))))}
-                      disabled={zoomScale >= 2.2}
-                      className="inline-flex min-h-[38px] min-w-[38px] items-center justify-center border-l border-[#243142] text-[#cbd5e1] touch-manipulation hover:text-[#5ce1d4] disabled:opacity-35 sm:min-h-[30px] sm:min-w-[30px]"
-                    >
-                      <ZoomIn className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
+                  {viewMode === '2d' && (
+                    <div className="flex shrink-0 border border-[#243142] bg-[#070b10]">
+                      <button
+                        type="button"
+                        aria-label="Zoom out"
+                        onClick={() => setZoomScale((z) => Math.max(1, Number((z - 0.35).toFixed(2))))}
+                        disabled={zoomScale <= 1}
+                        className="inline-flex min-h-[38px] min-w-[38px] items-center justify-center text-[#cbd5e1] touch-manipulation hover:text-[#5ce1d4] disabled:opacity-35 sm:min-h-[30px] sm:min-w-[30px]"
+                      >
+                        <ZoomOut className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        aria-label="Zoom in"
+                        onClick={() => setZoomScale((z) => Math.min(2.2, Number((z + 0.35).toFixed(2))))}
+                        disabled={zoomScale >= 2.2}
+                        className="inline-flex min-h-[38px] min-w-[38px] items-center justify-center border-l border-[#243142] text-[#cbd5e1] touch-manipulation hover:text-[#5ce1d4] disabled:opacity-35 sm:min-h-[30px] sm:min-w-[30px]"
+                      >
+                        <ZoomIn className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  )}
                 </div>
               </div>
 
-              {/* SVG Projection Viewport (HUD sits below map on <sm so map pins are never obscured) */}
+              {/* Map / 3D Globe Projection Viewport (HUD sits below on <sm so pins are never obscured) */}
               <div className="relative flex flex-1 flex-col bg-[#05080d]">
                 <div className="relative aspect-[16/10] min-h-[210px] w-full flex-1 overflow-hidden sm:aspect-[16/9] sm:min-h-[300px] lg:min-h-[360px]">
+                {viewMode === '3d' ? (
+                  <Suspense
+                    fallback={
+                      <div className="flex h-full w-full items-center justify-center bg-[#05080d] font-mono text-xs text-[#939fae]">
+                        Initializing 3D carrier sphere...
+                      </div>
+                    }
+                  >
+                    <ThreeSignalGlobe
+                      nodes={visibleNodes}
+                      selectedId={inspectedEntry?.node.id ?? null}
+                      clientGeo={clientGeo}
+                      reducedMotion={reducedMotion}
+                      onSelectNode={(id) => setSelectedId(id)}
+                    />
+                  </Suspense>
+                ) : (
                 <svg
                   viewBox={viewBoxStr}
                   className="h-full w-full select-none"
@@ -500,6 +553,7 @@ export function GlobalRelayMapModal({
                     })}
                   </g>
                 </svg>
+                )}
 
                 {!inspectedEntry && (
                   <div className="pointer-events-none absolute inset-0 flex items-center justify-center p-4 text-center">
@@ -516,9 +570,13 @@ export function GlobalRelayMapModal({
                 )}
                 </div>
 
-                {/* Inspected Node Readout (stacks cleanly below map on mobile, overlays as HUD on sm+) */}
+                {/* Inspected Node Readout (stacks cleanly below map on mobile, overlays as HUD on sm+; zero backdrop-blur over 3D canvas) */}
                 {inspectedEntry && (
-                  <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#17212e] bg-[#070b11]/95 px-3 py-2 font-mono text-[11px] sm:pointer-events-none sm:absolute sm:inset-x-2.5 sm:bottom-2.5 sm:border sm:border-[#233245] sm:bg-[#070b11]/92 sm:py-1.5 sm:backdrop-blur-xs">
+                  <div
+                    className={`flex flex-wrap items-center justify-between gap-2 border-t border-[#17212e] bg-[#070b11]/95 px-3 py-2 font-mono text-[11px] sm:pointer-events-none sm:absolute sm:inset-x-2.5 sm:bottom-2.5 sm:border sm:border-[#233245] sm:py-1.5 ${
+                      viewMode === '3d' ? 'sm:bg-[#070b11]/95' : 'sm:bg-[#070b11]/92 sm:backdrop-blur-xs'
+                    }`}
+                  >
                     <div className="min-w-0">
                       <span className="font-semibold text-[#f3f6fa]">
                         {inspectedEntry.node.city}, {inspectedEntry.node.countryName}

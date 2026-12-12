@@ -860,7 +860,8 @@ export default function App() {
     globalMapOpen ||
     psychDebugOpen ||
     puzzleFocus ||
-    mobileMoreOpen;
+    mobileMoreOpen ||
+    Boolean(activeDreamSeq);
 
   // Keep canonical link, og:url, and share image URLs synced with the active deployment origin
   useEffect(() => {
@@ -3289,7 +3290,7 @@ export default function App() {
         {/* ========================= ACTIVE GAME SCREEN ========================= */}
         {screen === 'game' && (
           <div
-            className={`mx-auto flex max-w-[1600px] min-h-[calc(100dvh-56px)] pb-16 lg:pb-0 ${
+            className={`mx-auto flex w-full min-w-0 max-w-[1600px] min-h-[calc(100dvh-56px)] pb-16 lg:pb-0 ${
               panel === 'storyPanel' && (settings.layoutMode ?? 'cockpit') !== 'feed'
                 ? 'viewport-lock-lg'
                 : ''
@@ -3771,7 +3772,7 @@ export default function App() {
 
             {/* MAIN CONTENT COLUMN */}
             <section
-              className={`relative flex-1 min-w-0 ${
+              className={`relative w-full min-w-0 max-w-full flex-1 ${
                 panel === 'storyPanel' && (settings.layoutMode ?? 'cockpit') !== 'feed'
                   ? 'px-3 py-2.5 sm:px-4 lg:flex lg:min-h-0 lg:flex-col lg:overflow-hidden lg:px-5 lg:py-3'
                   : 'px-4 py-5 sm:px-6 lg:px-8 lg:py-6'

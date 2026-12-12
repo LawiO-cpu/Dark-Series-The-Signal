@@ -55,6 +55,12 @@ service cloud.firestore {
           'deviceType',
           'referrerHost',
           'cycle',
+          'countryCode',
+          'countryName',
+          'region',
+          'city',
+          'macroRegion',
+          'surface',
           'createdAt'
         ]) &&
         data.visitorId is string &&
@@ -65,7 +71,15 @@ service cloud.firestore {
         data.sessionId.size() >= 8 &&
         data.sessionId.size() <= 64 &&
         data.sessionId.matches('^[a-zA-Z0-9_\\-]+$') &&
-        data.eventType in ['session_start', 'episode_start', 'puzzle_solved', 'ending_reached', 'arcade_played'] &&
+        data.eventType in [
+          'session_start',
+          'episode_start',
+          'puzzle_solved',
+          'ending_reached',
+          'arcade_played',
+          'episode_share',
+          'funnel_step'
+        ] &&
         data.episodeId is string &&
         data.episodeId.size() <= 32 &&
         data.episodeId.matches('^[a-zA-Z0-9_\\-]*$') &&
@@ -77,6 +91,30 @@ service cloud.firestore {
         (data.cycle is int || data.cycle is float) &&
         data.cycle >= 1 &&
         data.cycle <= 99 &&
+        (!('countryCode' in data) || (
+          data.countryCode is string &&
+          data.countryCode.size() == 2 &&
+          data.countryCode.matches('^[A-Z]{2}$')
+        )) &&
+        (!('countryName' in data) || (
+          data.countryName is string &&
+          data.countryName.size() <= 64
+        )) &&
+        (!('region' in data) || (
+          data.region is string &&
+          data.region.size() <= 64
+        )) &&
+        (!('city' in data) || (
+          data.city is string &&
+          data.city.size() <= 64
+        )) &&
+        (!('macroRegion' in data) || (
+          data.macroRegion is string &&
+          data.macroRegion.size() <= 32
+        )) &&
+        (!('surface' in data) || (
+          data.surface in ['landing', 'game']
+        )) &&
         data.createdAt == request.time;
     }
 
@@ -135,7 +173,10 @@ service cloud.firestore {
         data.keys().hasOnly([
           'countryCode',
           'countryName',
+          'region',
+          'macroRegion',
           'city',
+          'surface',
           'lat',
           'lng',
           'episodeId',
@@ -148,6 +189,17 @@ service cloud.firestore {
         data.countryName is string &&
         data.countryName.size() >= 2 &&
         data.countryName.size() <= 64 &&
+        (!('region' in data) || (
+          data.region is string &&
+          data.region.size() <= 64
+        )) &&
+        (!('macroRegion' in data) || (
+          data.macroRegion is string &&
+          data.macroRegion.size() <= 32
+        )) &&
+        (!('surface' in data) || (
+          data.surface in ['landing', 'game']
+        )) &&
         data.city is string &&
         data.city.size() >= 1 &&
         data.city.size() <= 64 &&
@@ -163,6 +215,55 @@ service cloud.firestore {
         data.episodeId.matches('^[a-zA-Z0-9_\\-]+$') &&
         data.year in [1920, 1953, 1986, 2019] &&
         data.createdAt == request.time;
+    }
+
+    // Validation blueprint: UserSave (owner-isolated private cloud backup)
+    function isValidUserSave(data) {
+      return data.keys().hasAll([
+          'uid',
+          'playerName',
+          'episodeCode',
+          'episodeTitle',
+          'casePct',
+          'cycle',
+          'payloadJson',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid',
+          'playerName',
+          'episodeCode',
+          'episodeTitle',
+          'casePct',
+          'cycle',
+          'payloadJson',
+          'updatedAt'
+        ]) &&
+        data.uid is string &&
+        data.uid.size() >= 6 &&
+        data.uid.size() <= 128 &&
+        data.uid.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.uid == request.auth.uid &&
+        data.playerName is string &&
+        data.playerName.size() >= 1 &&
+        data.playerName.size() <= 64 &&
+        data.episodeCode is string &&
+        data.episodeCode.size() >= 1 &&
+        data.episodeCode.size() <= 32 &&
+        data.episodeCode.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.episodeTitle is string &&
+        data.episodeTitle.size() >= 1 &&
+        data.episodeTitle.size() <= 120 &&
+        (data.casePct is int || data.casePct is float) &&
+        data.casePct >= 0 &&
+        data.casePct <= 100 &&
+        (data.cycle is int || data.cycle is float) &&
+        data.cycle >= 1 &&
+        data.cycle <= 99 &&
+        data.payloadJson is string &&
+        data.payloadJson.size() >= 10 &&
+        data.payloadJson.size() <= 300000 &&
+        data.updatedAt == request.time;
     }
 
     match /telemetry_events/{eventId} {
@@ -204,6 +305,27 @@ service cloud.firestore {
       allow create: if isValidId(signalId) && isValidWorldSignal(incoming());
       allow update: if false;
       allow delete: if isAdmin() && isValidId(signalId);
+    }
+
+    match /user_saves/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && userId == request.auth.uid;
+      allow list: if false;
+      allow create: if isSignedIn() && isValidId(userId) && userId == request.auth.uid && isValidUserSave(incoming());
+      allow update: if isSignedIn() &&
+        isValidId(userId) &&
+        userId == request.auth.uid &&
+        isValidUserSave(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'playerName',
+          'episodeCode',
+          'episodeTitle',
+          'casePct',
+          'cycle',
+          'payloadJson',
+          'updatedAt'
+        ]);
+      allow delete: if isSignedIn() && isValidId(userId) && userId == request.auth.uid;
     }
   }
 }

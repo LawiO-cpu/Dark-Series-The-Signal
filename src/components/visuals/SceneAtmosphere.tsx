@@ -349,11 +349,19 @@ export function SceneAtmosphere({
       const anom = anomalyRef.current;
       const props = propStatesRef.current;
 
-      // 1. Era-aware ambient lamp tint / dim toggle
+      // 1. Era-aware ambient lamp tint / dim toggle + tungsten filament decay halo
       if (props.lampDimmed || anom === 'lamp_dim') {
-        const dimStrength = anom === 'lamp_dim' ? 0.32 + Math.sin(t * 9) * 0.03 : 0.28;
+        const dimStrength = anom === 'lamp_dim' ? 0.32 + Math.sin(t * 2.1) * 0.04 : 0.28;
         ctx.fillStyle = `rgba(4, 7, 12, ${dimStrength})`;
         ctx.fillRect(0, 0, w, h);
+        if (anom === 'lamp_dim') {
+          const haloAlpha = 0.09 + 0.05 * Math.sin(t * 1.9);
+          const lg = ctx.createRadialGradient(w * 0.5, h * 0.24, 6, w * 0.5, h * 0.24, w * 0.28);
+          lg.addColorStop(0, `rgba(217, 155, 67, ${haloAlpha})`);
+          lg.addColorStop(1, 'rgba(0, 0, 0, 0)');
+          ctx.fillStyle = lg;
+          ctx.fillRect(0, 0, w, h * 0.65);
+        }
       }
 
       // 2. Volumetric angular light shafts (matches low-poly aesthetic)
@@ -428,7 +436,7 @@ export function SceneAtmosphere({
         ctx.fillRect(0, 0, w, h);
       }
 
-      // 4. Spatial anomaly low-poly concentric rings (caves / Null Room / Origin / 2052 bleed)
+      // 4. Spatial anomaly low-poly concentric rings + crystalline era fracture seams
       if (profile?.spatialAnomalyRings || anom === 'era_bleed_2052') {
         const cx = w * 0.5;
         const cy = h * 0.48;
@@ -436,16 +444,15 @@ export function SceneAtmosphere({
         for (let r = 0; r < 3; r++) {
           const prog = ((t * 0.16 + r * 0.33) % 1);
           const rad = Math.min(w, h) * (0.1 + prog * 0.36);
-          const a = Math.sin(prog * Math.PI) * (anom === 'era_bleed_2052' ? 0.18 : 0.09);
+          const a = Math.sin(prog * Math.PI) * (anom === 'era_bleed_2052' ? 0.22 : 0.09);
           ctx.strokeStyle =
             anom === 'era_bleed_2052'
               ? `rgba(226, 116, 99, ${a})`
               : eraKey === 1920
               ? `rgba(234, 184, 103, ${a})`
               : `rgba(112, 199, 196, ${a})`;
-          ctx.lineWidth = 1;
+          ctx.lineWidth = anom === 'era_bleed_2052' ? 1.25 : 1;
           ctx.beginPath();
-          // Octagonal low-poly ring to harmonize with faceted art
           const sides = 8;
           for (let k = 0; k <= sides; k++) {
             const ang = (k / sides) * Math.PI * 2 + t * 0.08 * (r % 2 === 0 ? 1 : -1);
@@ -453,6 +460,47 @@ export function SceneAtmosphere({
             const py = cy + Math.sin(ang) * rad * 0.62;
             if (k === 0) ctx.moveTo(px, py);
             else ctx.lineTo(px, py);
+          }
+          ctx.stroke();
+        }
+        if (anom === 'era_bleed_2052') {
+          const seamAlpha = 0.24 + 0.1 * Math.sin(t * 2.2);
+          ctx.strokeStyle = `rgba(234, 184, 103, ${seamAlpha})`;
+          ctx.lineWidth = 1.2;
+          ctx.beginPath();
+          ctx.moveTo(w * 0.34, h * 0.14);
+          ctx.lineTo(w * 0.43, h * 0.36);
+          ctx.lineTo(w * 0.39, h * 0.54);
+          ctx.lineTo(w * 0.49, h * 0.78);
+          ctx.stroke();
+          ctx.strokeStyle = `rgba(226, 116, 99, ${seamAlpha * 0.85})`;
+          ctx.beginPath();
+          ctx.moveTo(w * 0.66, h * 0.18);
+          ctx.lineTo(w * 0.57, h * 0.41);
+          ctx.lineTo(w * 0.61, h * 0.62);
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+
+      // 4b. Cross-decade / Voice Echo dual sine carrier trace
+      if (anom === 'radio_cross_decade' || anom === 'voice_echo') {
+        ctx.save();
+        const bands = [
+          { y: h * 0.27, color: '234, 184, 103', phase: 0, amp: 8 },
+          { y: h * 0.31, color: '112, 199, 196', phase: 1.7, amp: 6 },
+        ];
+        for (const b of bands) {
+          ctx.strokeStyle = `rgba(${b.color}, 0.26)`;
+          ctx.lineWidth = 1.15;
+          ctx.beginPath();
+          const steps = 36;
+          for (let i = 0; i <= steps; i++) {
+            const x = (i / steps) * w;
+            const env = Math.sin((i / steps) * Math.PI);
+            const y = b.y + Math.sin(i * 0.45 - t * 2.4 + b.phase) * b.amp * env;
+            if (i === 0) ctx.moveTo(x, y);
+            else ctx.lineTo(x, y);
           }
           ctx.stroke();
         }
@@ -561,35 +609,69 @@ export function SceneAtmosphere({
         ctx.stroke();
 
         if (anom === 'clock_impossible') {
-          ctx.fillStyle = 'rgba(255, 198, 186, 0.85)';
+          const pulse = 0.5 + 0.5 * Math.sin(t * 2.0);
+          ctx.strokeStyle = `rgba(234, 184, 103, ${0.28 + pulse * 0.25})`;
+          ctx.lineWidth = 0.9;
+          ctx.beginPath();
+          for (let k = 0; k <= 8; k++) {
+            const a = (k / 8) * Math.PI * 2 + t * 0.25;
+            const px = Math.cos(a) * (r + 5);
+            const py = Math.sin(a) * (r + 5);
+            if (k === 0) ctx.moveTo(px, py);
+            else ctx.lineTo(px, py);
+          }
+          ctx.stroke();
+
           ctx.font = '600 9px monospace';
           ctx.textAlign = 'center';
-          ctx.fillText('33:33', 0, r + 11);
+          ctx.fillStyle = `rgba(255, 198, 186, ${0.42 + pulse * 0.5})`;
+          ctx.fillText(pulse > 0.45 ? '33:33' : '02:12', 0, r + 13);
         }
         ctx.restore();
       }
 
-      // 7. Distant eerie silhouette during `silhouette_vanish` psychological event
+      // 7. Distant eerie silhouette during `silhouette_vanish` psychological event (Fresnel rim + ground mist)
       if (anom === 'silhouette_vanish' && !silhouetteDismissedRef.current) {
         const sx = w * 0.62;
         const sy = h * 0.69;
-        const sh = h * 0.22;
-        const fade = 0.34 + 0.08 * Math.sin(t * 2.2);
+        const sh = h * 0.23;
+        const fade = 0.36 + 0.09 * Math.sin(t * 1.8);
         ctx.save();
-        ctx.fillStyle = `rgba(6, 10, 15, ${fade})`;
-        // Low-poly angular coat & head silhouette
+        // Ground mist halo
+        const aura = ctx.createRadialGradient(sx, sy - sh * 0.35, 4, sx, sy - sh * 0.35, sh * 0.62);
+        aura.addColorStop(0, `rgba(112, 199, 196, ${fade * 0.28})`);
+        aura.addColorStop(1, 'rgba(6, 10, 15, 0)');
+        ctx.fillStyle = aura;
         ctx.beginPath();
-        ctx.moveTo(sx - sh * 0.16, sy);
-        ctx.lineTo(sx - sh * 0.12, sy - sh * 0.66);
-        ctx.lineTo(sx - sh * 0.05, sy - sh * 0.76);
-        ctx.lineTo(sx + sh * 0.05, sy - sh * 0.76);
-        ctx.lineTo(sx + sh * 0.12, sy - sh * 0.66);
-        ctx.lineTo(sx + sh * 0.16, sy);
+        ctx.ellipse(sx, sy - sh * 0.2, sh * 0.48, sh * 0.55, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = `rgba(6, 10, 15, ${Math.min(0.75, fade + 0.22)})`;
+        ctx.strokeStyle = `rgba(112, 199, 196, ${fade * 0.65})`;
+        ctx.lineWidth = 1;
+        // Faceted coat & shoulder lapels
+        ctx.beginPath();
+        ctx.moveTo(sx - sh * 0.18, sy);
+        ctx.lineTo(sx - sh * 0.14, sy - sh * 0.58);
+        ctx.lineTo(sx - sh * 0.1, sy - sh * 0.72);
+        ctx.lineTo(sx - sh * 0.04, sy - sh * 0.77);
+        ctx.lineTo(sx + sh * 0.04, sy - sh * 0.77);
+        ctx.lineTo(sx + sh * 0.1, sy - sh * 0.72);
+        ctx.lineTo(sx + sh * 0.14, sy - sh * 0.58);
+        ctx.lineTo(sx + sh * 0.18, sy);
         ctx.closePath();
         ctx.fill();
+        ctx.stroke();
+
         ctx.beginPath();
-        ctx.arc(sx, sy - sh * 0.86, sh * 0.095, 0, Math.PI * 2);
+        ctx.arc(sx, sy - sh * 0.87, sh * 0.095, 0, Math.PI * 2);
         ctx.fill();
+        ctx.stroke();
+
+        // Subtle atmospheric eye-level gleam
+        ctx.fillStyle = `rgba(234, 184, 103, ${fade * 0.7})`;
+        ctx.fillRect(sx - sh * 0.032, sy - sh * 0.88, 1.8, 1.4);
+        ctx.fillRect(sx + sh * 0.014, sy - sh * 0.88, 1.8, 1.4);
         ctx.restore();
       }
 

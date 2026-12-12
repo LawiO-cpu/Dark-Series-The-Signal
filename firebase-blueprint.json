@@ -27,7 +27,9 @@
             "episode_start",
             "puzzle_solved",
             "ending_reached",
-            "arcade_played"
+            "arcade_played",
+            "episode_share",
+            "funnel_step"
           ]
         },
         "episodeId": {
@@ -54,6 +56,38 @@
         "cycle": {
           "type": "number",
           "description": "Current story cycle count."
+        },
+        "countryCode": {
+          "type": "string",
+          "description": "Optional two-letter uppercase ISO country code (coarse geo, zero PII).",
+          "minLength": 2,
+          "maxLength": 2,
+          "pattern": "^[A-Z]{2}$"
+        },
+        "countryName": {
+          "type": "string",
+          "description": "Optional human-readable country label (coarse geo).",
+          "maxLength": 64
+        },
+        "region": {
+          "type": "string",
+          "description": "Optional coarse state, province, or region name.",
+          "maxLength": 64
+        },
+        "city": {
+          "type": "string",
+          "description": "Optional coarse city hub label (zero IP/GPS).",
+          "maxLength": 64
+        },
+        "macroRegion": {
+          "type": "string",
+          "description": "Optional geographic macro-region (e.g., Europe, Africa, North America).",
+          "maxLength": 32
+        },
+        "surface": {
+          "type": "string",
+          "description": "Optional app surface where the milestone occurred.",
+          "enum": ["landing", "game"]
         },
         "createdAt": {
           "type": "string",
@@ -149,11 +183,26 @@
           "minLength": 2,
           "maxLength": 64
         },
+        "region": {
+          "type": "string",
+          "description": "Optional coarse state, province, or region name.",
+          "maxLength": 64
+        },
+        "macroRegion": {
+          "type": "string",
+          "description": "Optional geographic macro-region.",
+          "maxLength": 32
+        },
         "city": {
           "type": "string",
           "description": "Coarse city or regional relay label.",
           "minLength": 1,
           "maxLength": 64
+        },
+        "surface": {
+          "type": "string",
+          "description": "Optional app surface where the relay beacon fired.",
+          "enum": ["landing", "game"]
         },
         "lat": {
           "type": "number",
@@ -190,6 +239,68 @@
         "year",
         "createdAt"
       ]
+    },
+    "UserSave": {
+      "title": "UserSave",
+      "description": "Private signed-in investigator cloud backup snapshot owned strictly by the matching authenticated user.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the save owner.",
+          "minLength": 6,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
+        "playerName": {
+          "type": "string",
+          "description": "Investigator callsign displayed in restore UI.",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "episodeCode": {
+          "type": "string",
+          "description": "Active episode code (e.g. s1e3).",
+          "minLength": 1,
+          "maxLength": 32,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
+        "episodeTitle": {
+          "type": "string",
+          "description": "Active episode title.",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "casePct": {
+          "type": "number",
+          "description": "Case resolution percentage (0-100)."
+        },
+        "cycle": {
+          "type": "number",
+          "description": "Current story cycle count (1-99)."
+        },
+        "payloadJson": {
+          "type": "string",
+          "description": "Serialized Signal 1986 save JSON validated on restore.",
+          "minLength": 10,
+          "maxLength": 300000
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp enforced via request.time."
+        }
+      },
+      "required": [
+        "uid",
+        "playerName",
+        "episodeCode",
+        "episodeTitle",
+        "casePct",
+        "cycle",
+        "payloadJson",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -208,6 +319,10 @@
     "/world_signals/{signalId}": {
       "schema": { "$ref": "#/entities/WorldSignal" },
       "description": "Immutable coarse city-level relay beacons for the public Global Intercept World Map."
+    },
+    "/user_saves/{userId}": {
+      "schema": { "$ref": "#/entities/UserSave" },
+      "description": "Owner-isolated encrypted/serialized cloud save sync slot keyed by Firebase Auth UID."
     }
   }
 }

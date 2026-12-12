@@ -48,6 +48,7 @@ import { AudioLevelMeter, OscilloscopeCanvas } from '../visuals/SignalVisualizer
 import { ARCADE_MYSTERY_SECRETS, buildCaseDossierReport } from '../../data/benchmarkEnrichments';
 import { PWAInstallButton } from '../pwa/PWAControls';
 import type { RecoverySnapshot } from '../../state/durableStorage';
+import { CloudSaveCard } from './CloudSaveCard';
 
 const FOCUSABLE_SELECTOR =
   'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]), select:not([disabled]), summary, [tabindex]:not([tabindex="-1"])';
@@ -836,6 +837,14 @@ export function PauseOverlay({
                   : 'LOCAL DEVICE STORAGE'}
               </span>
             </div>
+
+            <CloudSaveCard
+              state={state}
+              episodeCode={ep.code}
+              episodeTitle={ep.title}
+              casePct={casePct}
+              onRestoreCloudState={onImportSave}
+            />
 
             {onRestoreSnapshot && (
               <details className="border border-[#232d3b] bg-[#070a0f] p-3.5 sm:p-4">

@@ -1387,6 +1387,7 @@ export function PuzzleWorkbench({
             <input
               type="text"
               inputMode="numeric"
+              size={4}
               maxLength={4}
               value={codeVal}
               onChange={(e) => setCodeVal(e.target.value.replace(/\D/g, '').slice(0, 4))}
@@ -1414,7 +1415,7 @@ export function PuzzleWorkbench({
               }}
               placeholder="____"
               aria-label="Four digit cassette code"
-              className="min-w-0 flex-1 border border-[#2c3849] bg-[#070a0f] px-2.5 py-2.5 text-center font-mono text-lg tracking-[0.28em] text-[#f0f4f8] tabular-nums sm:px-4 sm:text-xl sm:tracking-[0.45em]"
+              className="w-0 min-w-0 flex-1 border border-[#2c3849] bg-[#070a0f] px-2.5 py-2.5 text-center font-mono text-lg tracking-[0.28em] text-[#f0f4f8] tabular-nums sm:px-4 sm:text-xl sm:tracking-[0.45em]"
             />
             <button
               type="button"
@@ -1753,6 +1754,7 @@ export function PuzzleWorkbench({
                 <input
                   type="text"
                   inputMode="numeric"
+                  size={4}
                   maxLength={3}
                   value={lockerVal}
                   onChange={(e) => setLockerVal(e.target.value.replace(/\D/g, '').slice(0, 3))}
@@ -1779,7 +1781,7 @@ export function PuzzleWorkbench({
                   }}
                   placeholder="___"
                   aria-label="Three digit locker code"
-                  className="min-w-0 flex-1 border border-[#2c3849] bg-[#070a0f] px-2.5 py-2.5 text-center font-mono text-lg tracking-[0.28em] text-[#f0f4f8] sm:px-4 sm:tracking-[0.4em]"
+                  className="w-0 min-w-0 flex-1 border border-[#2c3849] bg-[#070a0f] px-2.5 py-2.5 text-center font-mono text-lg tracking-[0.28em] text-[#f0f4f8] sm:px-4 sm:tracking-[0.4em]"
                 />
                 <button
                   type="button"
@@ -1846,6 +1848,7 @@ export function PuzzleWorkbench({
                 <input
                   type="text"
                   inputMode="numeric"
+                  size={4}
                   maxLength={4}
                   value={boxVal}
                   onChange={(e) => setBoxVal(e.target.value.replace(/\D/g, '').slice(0, 4))}
@@ -1865,7 +1868,7 @@ export function PuzzleWorkbench({
                   }}
                   placeholder="____"
                   aria-label="Four digit inner dispatch box code"
-                  className="min-w-0 flex-1 border border-[#2c3849] bg-[#070a0f] px-2.5 py-2.5 text-center font-mono text-lg tracking-[0.28em] text-[#f0f4f8] sm:px-4 sm:tracking-[0.4em]"
+                  className="w-0 min-w-0 flex-1 border border-[#2c3849] bg-[#070a0f] px-2.5 py-2.5 text-center font-mono text-lg tracking-[0.28em] text-[#f0f4f8] sm:px-4 sm:tracking-[0.4em]"
                 />
                 <button
                   type="button"
@@ -2885,6 +2888,7 @@ export function PuzzleWorkbench({
                 <input
                   type="text"
                   inputMode="numeric"
+                  size={4}
                   maxLength={3}
                   value={coilTap}
                   onChange={(e) => setCoilTap(e.target.value.replace(/\D/g, '').slice(0, 3))}
@@ -2896,7 +2900,7 @@ export function PuzzleWorkbench({
                   }}
                   placeholder="__ turns"
                   aria-label="Silk grounding tap turn count"
-                  className="min-w-0 flex-1 border border-[#2c3849] bg-[#070a0f] px-2.5 py-2.5 text-center font-mono text-lg tracking-[0.2em] text-[#f0f4f8] sm:px-4 sm:text-xl sm:tracking-[0.25em]"
+                  className="w-0 min-w-0 flex-1 border border-[#2c3849] bg-[#070a0f] px-2.5 py-2.5 text-center font-mono text-lg tracking-[0.2em] text-[#f0f4f8] sm:px-4 sm:text-xl sm:tracking-[0.25em]"
                 />
                 <button
                   type="button"

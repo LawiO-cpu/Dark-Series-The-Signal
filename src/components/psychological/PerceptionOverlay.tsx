@@ -1,3 +1,4 @@
+import { Suspense, lazy } from 'react';
 import type {
   EnvironmentalAnomalyDef,
   LocationMemoryShiftDef,
@@ -21,6 +22,10 @@ import {
   X,
 } from 'lucide-react';
 import { AsciiMagicStage, type AsciiMagicPreset } from '../visuals/AsciiMagicStage';
+
+const AnomalyThreeStage = lazy(() =>
+  import('../visuals/AnomalyThreeStage').then((m) => ({ default: m.AnomalyThreeStage }))
+);
 
 function getAnomalyAsciiPreset(
   visualKind: EnvironmentalAnomalyDef['visualKind']
@@ -51,6 +56,7 @@ export interface PerceptionOverlayProps {
   memoryShift: LocationMemoryShiftDef | null;
   actionsTaken?: AnomalyInvestigationAction[];
   previewOnly?: boolean;
+  suspendThreeD?: boolean;
   onAction: (anomaly: EnvironmentalAnomalyDef, action: AnomalyInvestigationAction) => void;
   onDismissAnomaly: () => void;
   onDismissEcho: () => void;
@@ -210,6 +216,7 @@ export function PerceptionOverlay({
   memoryShift,
   actionsTaken = [],
   previewOnly = false,
+  suspendThreeD = false,
   onAction,
   onDismissAnomaly,
   onDismissEcho,
@@ -217,6 +224,13 @@ export function PerceptionOverlay({
 }: PerceptionOverlayProps) {
   const eff = getEffectivePsychSettings(settings);
   const allowDistort = eff.toggles.environmentalDistortions && !eff.highVisibility;
+  const showThreeStage = Boolean(activeAnomaly && allowDistort && !eff.reducedMotion && !suspendThreeD);
+  const anomalyAccentHex =
+    activeAnomaly?.significance === 'observer'
+      ? '#e38d66'
+      : activeAnomaly?.significance === 'revelation'
+        ? '#eab867'
+        : '#6bc2be';
 
   return (
     <>
@@ -230,6 +244,60 @@ export function PerceptionOverlay({
           activeAnomaly.overlapImage
         )}
 
+      {/* Three.js spatial anomaly WebGL stage (suspended automatically when modals cover scene) */}
+      {showThreeStage && activeAnomaly && (
+        <Suspense fallback={null}>
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 overflow-hidden mix-blend-screen transition-opacity duration-700"
+            style={{ opacity: Math.min(0.44, 0.36 * eff.visualOpacityScale) }}
+          >
+            <AnomalyThreeStage
+              mode={activeAnomaly.visualKind}
+              intensity01={eff.visualOpacityScale}
+              reducedMotion={eff.reducedMotion}
+            />
+          </div>
+        </Suspense>
+      )}
+
+      {/* Architectural Phase-Shift Reticle & Classification Telemetry Frame */}
+      {activeAnomaly && allowDistort && (
+        <div
+          aria-hidden="true"
+          className={`pointer-events-none absolute inset-2.5 z-[5] ${
+            eff.reducedMotion ? '' : 'anom-reticle-drift'
+          }`}
+        >
+          <span
+            className="absolute top-0 left-0 h-4 w-4 border-t-2 border-l-2"
+            style={{ borderColor: anomalyAccentHex }}
+          />
+          <span
+            className="absolute top-0 right-0 h-4 w-4 border-t-2 border-r-2"
+            style={{ borderColor: anomalyAccentHex }}
+          />
+          <span
+            className="absolute bottom-0 left-0 h-4 w-4 border-b-2 border-l-2"
+            style={{ borderColor: anomalyAccentHex }}
+          />
+          <span
+            className="absolute bottom-0 right-0 h-4 w-4 border-b-2 border-r-2"
+            style={{ borderColor: anomalyAccentHex }}
+          />
+          <div
+            className="absolute top-1.5 left-6 flex items-center gap-1.5 border bg-[#060a0f]/88 px-2 py-0.5 font-mono text-[9px] tracking-[0.18em]"
+            style={{ borderColor: `${anomalyAccentHex}66`, color: anomalyAccentHex }}
+          >
+            <span
+              className="inline-block h-1.5 w-1.5 rounded-full"
+              style={{ backgroundColor: anomalyAccentHex }}
+            />
+            <span>SIGNAL INTEGRITY // PHASE SHIFT</span>
+          </div>
+        </div>
+      )}
+
       {/* Subtle procedural ASCII trace for active psychological anomalies */}
       {activeAnomaly &&
         allowDistort &&
@@ -240,7 +308,7 @@ export function PerceptionOverlay({
             <div
               aria-hidden="true"
               className="pointer-events-none absolute inset-0 overflow-hidden mix-blend-screen transition-opacity duration-700"
-              style={{ opacity: Math.min(0.2, 0.14 * eff.visualOpacityScale) }}
+              style={{ opacity: Math.min(0.22, 0.16 * eff.visualOpacityScale) }}
             >
               <AsciiMagicStage
                 preset={cfg.preset}
@@ -382,12 +450,14 @@ export function PerceptionOverlay({
         </div>
       )}
 
-      {/* Active Environmental Anomaly compact investigation card */}
+      {/* Active Environmental Anomaly compact investigation card (zero backdrop-blur when 3D WebGL stage is mounted) */}
       {activeAnomaly && (
         <div
           role="status"
           aria-live="polite"
-          className="absolute bottom-3 left-3 right-3 z-20 max-w-xl border bg-[#090d13]/94 p-3.5 shadow-2xl backdrop-blur-sm sm:right-auto"
+          className={`absolute bottom-3 left-3 right-3 z-20 max-w-xl border p-3.5 shadow-2xl sm:right-auto ${
+            showThreeStage ? 'bg-[#090d13]/96' : 'bg-[#090d13]/94 backdrop-blur-sm'
+          }`}
           style={{
             borderColor:
               activeAnomaly.significance === 'observer'

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { Suspense, lazy, useEffect, useMemo, useState } from 'react';
 import { EPISODES } from '../../data/episodes';
 import { ENDINGS, SEASON_META } from '../../data/world';
 import { DIFFICULTY_META } from '../../data/puzzleLore';
@@ -35,6 +35,10 @@ import { CoverArt, EndingArt } from '../visuals/SceneArt';
 import { CharacterPortrait } from '../visuals/CharacterPortraits';
 import { OscilloscopeCanvas } from '../visuals/SignalVisualizers';
 import { AsciiMagicStage } from '../visuals/AsciiMagicStage';
+
+const AnomalyThreeStage = lazy(() =>
+  import('../visuals/AnomalyThreeStage').then((m) => ({ default: m.AnomalyThreeStage }))
+);
 import { PWAInstallButton } from '../pwa/PWAControls';
 import { BranchingFlowchart } from './BranchingFlowchart';
 import {
@@ -250,9 +254,20 @@ export function LandingScreen({
         <div className="relative aspect-[16/9] min-h-[205px] w-full overflow-hidden border border-[#1f2733] lg:aspect-auto lg:h-full lg:min-h-[280px]">
           <CoverArt />
 
-          {/* Interactive 86.6 FM carrier ASCII trace when toggled */}
+          {/* Interactive 86.6 FM carrier 3D WebGL field + ASCII trace when toggled */}
           {previewActive && (
-            <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-[#06090f]/55 backdrop-blur-[1px]">
+            <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-[#06090f]/60">
+              {!settingsReducedMotion && (
+                <Suspense fallback={null}>
+                  <div className="pointer-events-none absolute inset-0 opacity-72 mix-blend-screen">
+                    <AnomalyThreeStage
+                      mode="carrier_hero"
+                      intensity01={0.78}
+                      reducedMotion={false}
+                    />
+                  </div>
+                </Suspense>
+              )}
               <AsciiMagicStage
                 preset={previewPhase === 'clock' ? 'clock_0212' : 'carrier_wave'}
                 variant="backdrop"
@@ -264,7 +279,7 @@ export function LandingScreen({
                 accentHex="#eab867"
                 secondaryHex="#70c7c4"
                 reducedMotion={settingsReducedMotion}
-                className="opacity-75"
+                className="relative z-[1] opacity-75"
               />
             </div>
           )}
@@ -275,10 +290,10 @@ export function LandingScreen({
               type="button"
               aria-pressed={previewActive}
               onClick={toggleHeroPreview}
-              className={`inline-flex min-h-[44px] items-center gap-1.5 whitespace-nowrap border px-3 py-1.5 font-mono text-[11px] tracking-[0.12em] backdrop-blur-sm transition-colors touch-manipulation sm:min-h-[36px] ${
+              className={`inline-flex min-h-[44px] items-center gap-1.5 whitespace-nowrap border px-3 py-1.5 font-mono text-[11px] tracking-[0.12em] transition-colors touch-manipulation sm:min-h-[36px] ${
                 previewActive
                   ? 'border-[#d99b43] bg-[#1a1308]/95 text-[#f7dfad]'
-                  : 'border-[#2c3849] bg-[#070a0f]/88 text-[#e2e8f0] hover:border-[#d99b43] hover:text-[#f7dfad]'
+                  : 'border-[#2c3849] bg-[#070a0f]/92 text-[#e2e8f0] hover:border-[#d99b43] hover:text-[#f7dfad]'
               }`}
             >
               {previewActive ? (

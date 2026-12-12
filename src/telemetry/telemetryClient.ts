@@ -14,6 +14,7 @@ import { db } from '../firebase';
 import { OperationType, handleFirestoreError } from '../firestoreErrors';
 import {
   getCountryName,
+  getMacroRegion,
   resolveTimezoneHub,
   roundCoarseCoord,
   type CoarseGeoHub,
@@ -42,7 +43,9 @@ type FirestoreMilestoneType =
   | 'episode_start'
   | 'puzzle_solved'
   | 'ending_reached'
-  | 'arcade_played';
+  | 'arcade_played'
+  | 'episode_share'
+  | 'funnel_step';
 
 const FIRESTORE_MILESTONES = new Set<TelemetryEventType>([
   'session_start',
@@ -50,6 +53,8 @@ const FIRESTORE_MILESTONES = new Set<TelemetryEventType>([
   'puzzle_solved',
   'ending_reached',
   'arcade_played',
+  'episode_share',
+  'funnel_step',
 ]);
 
 const VISITOR_STORAGE_KEY = 's86_telemetry_visitor_id';
@@ -61,6 +66,7 @@ let cachedSessionId: string | null = null;
 let sessionStartSent = false;
 let worldSignalSent = false;
 let cachedResolvedGeo: CoarseGeoHub | null = null;
+let inFlightGeoPromise: Promise<CoarseGeoHub | null> | null = null;
 let shareGeoEnabled: boolean | null = null;
 const sentEpisodeStarts = new Set<string>();
 const sentFunnelSteps = new Set<string>();
@@ -234,6 +240,66 @@ function resolveYearForEpisode(episodeId: string): 1920 | 1953 | 1986 | 2019 {
   return 1986;
 }
 
+function sanitizeGeoText(value: string | undefined, maxLen = 64): string {
+  if (!value) return '';
+  return value.replace(/[\u0000-\u001f\u007f<>]/g, '').trim().slice(0, maxLen);
+}
+
+function buildSanitizedGeoFields(geo: CoarseGeoHub | null | undefined): {
+  countryCode?: string;
+  countryName?: string;
+  region?: string;
+  city?: string;
+  macroRegion?: string;
+} {
+  if (!geo) return {};
+  const out: {
+    countryCode?: string;
+    countryName?: string;
+    region?: string;
+    city?: string;
+    macroRegion?: string;
+  } = {};
+  const upperCc = (geo.countryCode || '').trim().toUpperCase();
+  if (/^[A-Z]{2}$/.test(upperCc)) {
+    out.countryCode = upperCc;
+    const cName = sanitizeGeoText(geo.countryName || getCountryName(upperCc), 64);
+    if (cName) out.countryName = cName;
+    const mReg = sanitizeGeoText(geo.macroRegion || getMacroRegion(upperCc), 32);
+    if (mReg) out.macroRegion = mReg;
+  }
+  const cleanReg = sanitizeGeoText(geo.region, 64);
+  if (cleanReg) out.region = cleanReg;
+  const cleanCity = sanitizeGeoText(geo.city, 64);
+  if (cleanCity) out.city = cleanCity;
+  return out;
+}
+
+async function resolveGeoForMilestone(
+  shareGeo: boolean,
+  timeZone: string,
+  expressPromise: Promise<CoarseGeoHub | null> | null,
+): Promise<CoarseGeoHub | null> {
+  if (!shareGeo) return null;
+  if (cachedResolvedGeo) return cachedResolvedGeo;
+  const source = expressPromise ?? inFlightGeoPromise;
+  if (source) {
+    try {
+      const winner = await Promise.race<CoarseGeoHub | null>([
+        source,
+        new Promise<null>((resolve) => {
+          window.setTimeout(() => resolve(null), 900);
+        }),
+      ]);
+      if (winner) return winner;
+    } catch {
+      // Fallback cleanly to timezone hub below
+    }
+  }
+  if (cachedResolvedGeo) return cachedResolvedGeo;
+  return timeZone ? resolveTimezoneHub(timeZone) : null;
+}
+
 async function persistFirestoreMilestone(payload: {
   visitorId: string;
   sessionId: string;
@@ -243,7 +309,17 @@ async function persistFirestoreMilestone(payload: {
   deviceType: 'mobile' | 'tablet' | 'desktop';
   referrerHost: string;
   cycle: number;
+  surface: 'landing' | 'game';
+  shareGeo: boolean;
+  timeZone: string;
+  expressGeoPromise: Promise<CoarseGeoHub | null> | null;
 }): Promise<void> {
+  const geo = await resolveGeoForMilestone(
+    payload.shareGeo,
+    payload.timeZone,
+    payload.expressGeoPromise,
+  );
+  const geoFields = buildSanitizedGeoFields(geo);
   const eventId = `evt_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
   const path = `telemetry_events/${eventId}`;
   try {
@@ -256,6 +332,8 @@ async function persistFirestoreMilestone(payload: {
       deviceType: payload.deviceType,
       referrerHost: payload.referrerHost,
       cycle: payload.cycle,
+      surface: payload.surface,
+      ...geoFields,
       createdAt: serverTimestamp(),
     });
   } catch (error) {
@@ -263,7 +341,11 @@ async function persistFirestoreMilestone(payload: {
   }
 }
 
-async function persistCoarseWorldSignal(geo: CoarseGeoHub, episodeId: string): Promise<void> {
+async function persistCoarseWorldSignal(
+  geo: CoarseGeoHub,
+  episodeId: string,
+  surface: 'landing' | 'game' = 'game',
+): Promise<void> {
   if (worldSignalSent) return;
   worldSignalSent = true;
   const signalId = `sig_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
@@ -272,7 +354,9 @@ async function persistCoarseWorldSignal(geo: CoarseGeoHub, episodeId: string): P
     ? geo.countryCode.toUpperCase()
     : 'US';
   const cleanCountry = (geo.countryName || getCountryName(cleanCode)).trim().slice(0, 64);
-  const cleanCity = (geo.city || cleanCountry).replace(/[\u0000-\u001f\u007f<>]/g, '').trim().slice(0, 64) || cleanCountry;
+  const cleanCity = sanitizeGeoText(geo.city || cleanCountry, 64) || cleanCountry;
+  const cleanRegion = sanitizeGeoText(geo.region, 64);
+  const cleanMacro = sanitizeGeoText(geo.macroRegion || getMacroRegion(cleanCode), 32);
   const safeLat = Math.max(-85, Math.min(85, roundCoarseCoord(geo.lat)));
   const safeLng = Math.max(-180, Math.min(180, roundCoarseCoord(geo.lng)));
   const safeEp = sanitizeSlug(episodeId || 's1e1', 32) || 's1e1';
@@ -282,7 +366,10 @@ async function persistCoarseWorldSignal(geo: CoarseGeoHub, episodeId: string): P
     await setDoc(doc(db, 'world_signals', signalId), {
       countryCode: cleanCode,
       countryName: cleanCountry,
+      ...(cleanRegion ? { region: cleanRegion } : {}),
+      ...(cleanMacro ? { macroRegion: cleanMacro } : {}),
       city: cleanCity,
+      surface,
       lat: safeLat,
       lng: safeLng,
       episodeId: safeEp,
@@ -298,6 +385,7 @@ export interface TrackOptions {
   episodeId?: string;
   detail?: string;
   cycle?: number;
+  surface?: 'landing' | 'game';
 }
 
 export function trackTelemetryEvent(
@@ -331,9 +419,16 @@ export function trackTelemetryEvent(
     typeof options.cycle === 'number' && Number.isFinite(options.cycle)
       ? Math.max(1, Math.min(99, Math.floor(options.cycle)))
       : 1;
+  const inferredSurface: 'landing' | 'game' =
+    options.surface ??
+    (detail === 'landing' ||
+    (eventType === 'funnel_step' &&
+      (detail.startsWith('landing_viewed') || detail.startsWith('hero_preview')))
+      ? 'landing'
+      : 'game');
 
   // 1. Send to first-party Express server (ad-blocker-proof + live active sessions + coarse IP geo)
-  void fetch('/api/telemetry/collect', {
+  const geoPromise: Promise<CoarseGeoHub | null> = fetch('/api/telemetry/collect', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     keepalive: true,
@@ -346,31 +441,46 @@ export function trackTelemetryEvent(
       deviceType,
       referrerHost,
       cycle,
+      surface: inferredSurface,
       shareGeo,
       timeZone,
       isReturning,
     }),
   })
-    .then(async (res) => {
-      if (!res.ok) return;
+    .then(async (res): Promise<CoarseGeoHub | null> => {
+      if (!res.ok) return null;
       const json = (await res.json()) as { geo?: CoarseGeoHub | null };
       if (shareGeo && json.geo) {
         cachedResolvedGeo = json.geo;
         if (!worldSignalSent) {
-          void persistCoarseWorldSignal(json.geo, episodeId || 's1e1').catch(() => {});
+          void persistCoarseWorldSignal(json.geo, episodeId || 's1e1', inferredSurface).catch(
+            () => {},
+          );
         }
+        return json.geo;
       }
+      return null;
     })
-    .catch(() => {
+    .catch((): CoarseGeoHub | null => {
       // Offline / fallback: resolve timezone hub locally if sharing is enabled
-      if (shareGeo && !worldSignalSent) {
+      if (shareGeo) {
         const localHub = resolveTimezoneHub(timeZone);
         if (localHub) {
           cachedResolvedGeo = localHub;
-          void persistCoarseWorldSignal(localHub, episodeId || 's1e1').catch(() => {});
+          if (!worldSignalSent) {
+            void persistCoarseWorldSignal(localHub, episodeId || 's1e1', inferredSurface).catch(
+              () => {},
+            );
+          }
+          return localHub;
         }
       }
+      return null;
     });
+
+  if (shareGeo && (!inFlightGeoPromise || !cachedResolvedGeo)) {
+    inFlightGeoPromise = geoPromise;
+  }
 
   // 2. Persist meaningful milestones to Firestore for cross-restart cloud history
   if (FIRESTORE_MILESTONES.has(eventType)) {
@@ -383,6 +493,10 @@ export function trackTelemetryEvent(
       deviceType,
       referrerHost,
       cycle,
+      surface: inferredSurface,
+      shareGeo,
+      timeZone,
+      expressGeoPromise: geoPromise,
     }).catch(() => {
       // Never disrupt gameplay if offline or quota-capped
     });
@@ -402,10 +516,13 @@ export function trackFunnelStep(
   const detailParts: string[] = [step];
   if (extraDetail) detailParts.push(extraDetail.replace(/:/g, '_').slice(0, 40));
   if (attr.sharedEpisodeId) detailParts.push(`ep_${attr.sharedEpisodeId}`);
+  const surface: 'landing' | 'game' =
+    step === 'landing_viewed' || step === 'hero_preview' ? 'landing' : 'game';
   trackTelemetryEvent('funnel_step', {
     episodeId,
     detail: detailParts.join(':'),
     cycle,
+    surface,
   });
 }
 
@@ -413,6 +530,7 @@ export interface GlobalRelayNode {
   id: string;
   countryCode: string;
   countryName: string;
+  region?: string;
   city: string;
   lat: number;
   lng: number;

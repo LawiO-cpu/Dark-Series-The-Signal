@@ -133,6 +133,20 @@ import {
   normalizeGameState,
   parseImportedSave,
 } from '../src/state/gameReducer';
+import { buildCompactCloudPayloadJson } from '../src/state/cloudSave';
+import {
+  formatGeoLocationLine,
+  formatRegionKey,
+  getMacroRegion,
+  resolveReadableRegion,
+} from '../src/data/geoHubs';
+import {
+  aggregateCloudTelemetry,
+  buildHistoricalActivitySeries,
+  getDefaultGranularityForRange,
+  mergeLandingGeo,
+  resolveRangeBounds,
+} from '../src/telemetry/telemetryHistorical';
 import { evaluateTerminalCommand } from '../src/logic/terminalCommands';
 import type { ArcadeGameId, PuzzleType } from '../src/types/game';
 
@@ -1291,6 +1305,274 @@ test('Achievements catalog, clearance ranks, live progress, and retroactive badg
   const highSummary = computeAchievementSummary({ ...mastered, unlockedAchievements: evaluated });
   assert.ok(highSummary.rank.level >= 4);
   assert.ok(highSummary.earnedPoints >= 350);
+});
+
+test('Historical telemetry range resolution, multi-day aggregation, and compact cloud save payload', () => {
+  const fixedNow = Date.UTC(2026, 11, 12, 12, 0, 0);
+  const b7 = resolveRangeBounds('7d', '', '', fixedNow);
+  assert.equal(b7.overlapsNow, true);
+  assert.equal(Math.round((b7.endMs - b7.startMs) / 86_400_000), 7);
+  assert.equal(getDefaultGranularityForRange('7d', b7.startMs, b7.endMs), 'daily');
+
+  const bAll = resolveRangeBounds('all', '', '', fixedNow);
+  assert.equal(bAll.startMs, 0);
+  assert.equal(getDefaultGranularityForRange('all', bAll.startMs, bAll.endMs), 'weekly');
+
+  const bPast = resolveRangeBounds('custom', '2026-11-10', '2026-11-01', fixedNow);
+  assert.ok(bPast.startMs <= bPast.endMs, 'Swapped custom dates should auto-order');
+  assert.equal(bPast.overlapsNow, false);
+
+  const day1 = Date.UTC(2026, 10, 3, 14, 0, 0);
+  const day2 = Date.UTC(2026, 10, 5, 18, 0, 0);
+  const sampleRows = [
+    {
+      id: 'e1',
+      visitorId: 'v1',
+      sessionId: 's1',
+      eventType: 'session_start',
+      episodeId: 's1e1',
+      detail: '',
+      deviceType: 'mobile',
+      referrerHost: 'share.s1e2',
+      cycle: 1,
+      createdAtMs: day1,
+    },
+    {
+      id: 'e2',
+      visitorId: 'v1',
+      sessionId: 's1',
+      eventType: 'funnel_step',
+      episodeId: 's1e1',
+      detail: 'landing_viewed:hero',
+      deviceType: 'mobile',
+      referrerHost: 'share.s1e2',
+      cycle: 1,
+      createdAtMs: day1 + 1000,
+    },
+    {
+      id: 'e3',
+      visitorId: 'v1',
+      sessionId: 's1',
+      eventType: 'episode_start',
+      episodeId: 's1e1',
+      detail: '',
+      deviceType: 'mobile',
+      referrerHost: 'share.s1e2',
+      cycle: 1,
+      createdAtMs: day1 + 2000,
+    },
+    {
+      id: 'e4',
+      visitorId: 'v1',
+      sessionId: 's1',
+      eventType: 'puzzle_solved',
+      episodeId: 's1e1',
+      detail: 'p1_radio',
+      deviceType: 'mobile',
+      referrerHost: 'share.s1e2',
+      cycle: 1,
+      createdAtMs: day1 + 45_000,
+    },
+    {
+      id: 'e5',
+      visitorId: 'v1',
+      sessionId: 's2',
+      eventType: 'episode_share',
+      episodeId: 's1e2',
+      detail: 'download:square:shielded',
+      deviceType: 'desktop',
+      referrerHost: 'direct',
+      cycle: 1,
+      createdAtMs: day2,
+    },
+  ];
+
+  const agg = aggregateCloudTelemetry(sampleRows, [
+    { countryCode: 'KE', countryName: 'Kenya', city: 'Nairobi', episodeId: 's1e1', createdAtMs: day1 },
+  ]);
+  assert.equal(agg.uniqueVisitors, 1);
+  assert.equal(agg.returningVisitors, 1);
+  assert.equal(agg.uniqueSessions, 2);
+  assert.equal(agg.directSolves, 1);
+  assert.equal(agg.totalShares, 1);
+  assert.equal(agg.sharesByEpisode.s1e2, 1);
+  assert.equal(agg.shareMethods.download, 1);
+  assert.equal(agg.sharedEpReferrals.s1e2, 1);
+  assert.equal(agg.acquisitionFunnel.byChannel.shared.landingViewed, 1);
+  assert.equal(agg.acquisitionFunnel.byChannel.shared.puzzle1Solved, 1);
+
+  const series = buildHistoricalActivitySeries({
+    granularity: 'daily',
+    bounds: bPast,
+    cloudRows: sampleRows,
+    expressDaily: [
+      { date: '2026-11-04', httpHits: 999, sessions: 50, puzzlesSolved: 10, endingsReached: 2 },
+    ],
+  });
+  assert.ok(series.length >= 10);
+  const nov4 = series.find((b) => b.label === '11-04');
+  assert.equal(nov4?.primary, 0, 'Past custom window must not mix in live Express counters');
+
+  const base = createInitialGameState('Hannah');
+  const withCheckpoints = {
+    ...base,
+    checkpoints: { s1e1: base, s1e2: base },
+  };
+  const compactJson = buildCompactCloudPayloadJson(withCheckpoints);
+  assert.ok(compactJson.length >= 10 && compactJson.length <= 290_000);
+  const reparsed = parseImportedSave(compactJson);
+  assert.equal(reparsed.ok, true);
+  if (reparsed.ok) {
+    assert.equal(reparsed.state.playerName, 'Hannah');
+    assert.deepEqual(reparsed.state.checkpoints, {});
+  }
+});
+
+test('Landing page geography helpers, region breakdown, Homepage -> Play conversion & mergeLandingGeo', () => {
+  assert.equal(getMacroRegion('KE'), 'Africa');
+  assert.equal(getMacroRegion('US'), 'North America');
+  assert.equal(getMacroRegion('DE'), 'Europe');
+  assert.equal(getMacroRegion('XX'), 'Global');
+
+  assert.equal(resolveReadableRegion('CA', 'US'), 'California');
+  assert.equal(resolveReadableRegion('ON', 'CA'), 'Ontario');
+  assert.equal(resolveReadableRegion('ENG', 'GB'), 'England');
+  assert.equal(resolveReadableRegion('Bavaria', 'DE'), 'Bavaria');
+  assert.equal(resolveReadableRegion('42', 'KE', 'Nairobi Area'), 'Nairobi Area');
+
+  assert.equal(
+    formatRegionKey({ region: 'California', countryCode: 'US', countryName: 'United States' }),
+    'California, US',
+  );
+  assert.equal(
+    formatGeoLocationLine({ city: 'Nairobi', region: 'Nairobi Area', countryCode: 'KE' }),
+    'Nairobi, Nairobi Area, KE',
+  );
+  assert.equal(
+    formatGeoLocationLine({ city: 'Berlin', region: 'Berlin', countryCode: 'DE' }),
+    'Berlin, DE',
+  );
+
+  const now = Date.parse('2026-12-10T10:00:00.000Z');
+  const landingRows = [
+    {
+      id: 'l1',
+      visitorId: 'va',
+      sessionId: 'sa',
+      eventType: 'funnel_step',
+      episodeId: 's1e1',
+      detail: 'landing_viewed:direct',
+      deviceType: 'desktop',
+      referrerHost: 'direct',
+      cycle: 1,
+      countryCode: 'US',
+      countryName: 'United States',
+      region: 'California',
+      city: 'Los Angeles',
+      macroRegion: 'North America',
+      surface: 'landing' as const,
+      createdAtMs: now,
+    },
+    {
+      id: 'l2',
+      visitorId: 'va',
+      sessionId: 'sa',
+      eventType: 'funnel_step',
+      episodeId: 's1e1',
+      detail: 'instant_play:home',
+      deviceType: 'desktop',
+      referrerHost: 'direct',
+      cycle: 1,
+      countryCode: 'US',
+      countryName: 'United States',
+      region: 'California',
+      city: 'Los Angeles',
+      macroRegion: 'North America',
+      surface: 'landing' as const,
+      createdAtMs: now + 3000,
+    },
+    {
+      id: 'l3',
+      visitorId: 'vb',
+      sessionId: 'sb',
+      eventType: 'funnel_step',
+      episodeId: 's1e1',
+      detail: 'landing_viewed:direct',
+      deviceType: 'mobile',
+      referrerHost: 'direct',
+      cycle: 1,
+      countryCode: 'KE',
+      countryName: 'Kenya',
+      region: 'Nairobi Area',
+      city: 'Nairobi',
+      macroRegion: 'Africa',
+      surface: 'landing' as const,
+      createdAtMs: now + 5000,
+    },
+    {
+      id: 'l4',
+      visitorId: 'vc',
+      sessionId: 'sc',
+      eventType: 'session_start',
+      episodeId: 's1e1',
+      detail: 'resume',
+      deviceType: 'desktop',
+      referrerHost: 'direct',
+      cycle: 1,
+      countryCode: 'DE',
+      countryName: 'Germany',
+      region: 'Berlin',
+      city: 'Berlin',
+      macroRegion: 'Europe',
+      surface: 'game' as const,
+      createdAtMs: now + 7000,
+    },
+  ];
+
+  const agg = aggregateCloudTelemetry(landingRows, []);
+  assert.equal(agg.landingGeo.totalLandingVisits, 2);
+  assert.equal(agg.landingGeo.countries['United States'], 1);
+  assert.equal(agg.landingGeo.countries['Kenya'], 1);
+  assert.equal(agg.landingGeo.countries['Germany'], undefined);
+  assert.equal(agg.landingGeo.regions['California, US'], 1);
+  assert.equal(agg.landingGeo.regions['Nairobi Area, KE'], 1);
+  assert.equal(agg.landingGeo.macroRegions['North America'], 1);
+  assert.equal(agg.landingGeo.macroRegions['Africa'], 1);
+
+  const caConv = agg.landingGeo.conversionByRegion.find((r) => r.label === 'California, US');
+  assert.ok(caConv);
+  assert.equal(caConv.visits, 1);
+  assert.equal(caConv.plays, 1);
+  assert.equal(caConv.convertPct, 100);
+
+  const keConv = agg.landingGeo.conversionByRegion.find((r) => r.label === 'Nairobi Area, KE');
+  assert.ok(keConv);
+  assert.equal(keConv.visits, 1);
+  assert.equal(keConv.plays, 0);
+  assert.equal(keConv.convertPct, 0);
+
+  const merged = mergeLandingGeo(agg.landingGeo, {
+    totalLandingVisits: 4,
+    countries: { Kenya: 3, Japan: 1 },
+    regions: { 'Nairobi Area, KE': 3, 'Tokyo, JP': 1 },
+    cities: { 'Nairobi, KE': 3 },
+    macroRegions: { Africa: 3, 'Asia-Pacific': 1 },
+    conversionByRegion: [
+      { label: 'Nairobi Area, KE', visits: 3, plays: 2, convertPct: 66.7 },
+    ],
+    conversionByCountry: [
+      { label: 'Kenya', visits: 3, plays: 2, convertPct: 66.7 },
+    ],
+  });
+  assert.equal(merged.totalLandingVisits, 4);
+  assert.equal(merged.countries.Kenya, 3);
+  assert.equal(merged.countries.Japan, 1);
+  assert.equal(merged.regions['Tokyo, JP'], 1);
+  const keMerged = merged.conversionByRegion.find((r) => r.label === 'Nairobi Area, KE');
+  assert.ok(keMerged);
+  assert.equal(keMerged.visits, 3);
+  assert.equal(keMerged.plays, 2);
+  assert.equal(keMerged.convertPct, 66.7);
 });
 
 console.log(`\nAll ${passed} integrity & logic suites passed.`);

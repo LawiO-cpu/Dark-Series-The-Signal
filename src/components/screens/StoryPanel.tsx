@@ -1762,6 +1762,7 @@ export function StoryPanel({
           activeSilenceCaption={activeSilenceCaption}
           memoryShift={memoryShift}
           previewOnly={previewEventMode}
+          suspendThreeD={modalBlocked || (isCockpit && activeTab !== 'scene')}
           actionsTaken={
             activeAnomaly
               ? psychState.anomalyJournal[activeAnomaly.id]?.actionsTaken ?? []
@@ -2781,10 +2782,10 @@ export function StoryPanel({
         ref={puzzleRef}
         className={
           puzzleFocus
-            ? 'fixed inset-2 z-50 m-auto max-h-[calc(100dvh-1rem)] max-w-2xl space-y-3 overflow-y-auto cockpit-scroll border border-[#d99b43] bg-[#0a0e14] p-3.5 shadow-2xl sm:inset-4 sm:max-h-[90dvh] sm:space-y-4 sm:p-6'
+            ? 'fixed inset-2 z-50 m-auto max-h-[calc(100dvh-1rem)] max-w-2xl space-y-3 overflow-x-hidden overflow-y-auto cockpit-scroll border border-[#d99b43] bg-[#0a0e14] p-3.5 shadow-2xl sm:inset-4 sm:max-h-[90dvh] sm:space-y-4 sm:p-6'
             : compact
-            ? 'space-y-3.5'
-            : 'space-y-4 border-t border-[#1f2733] pt-6'
+            ? 'min-w-0 max-w-full space-y-3.5'
+            : 'min-w-0 max-w-full space-y-4 border-t border-[#1f2733] pt-6'
         }
       >
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -3292,7 +3293,7 @@ export function StoryPanel({
           };
 
     return (
-      <div className="flex flex-col gap-2.5 lg:h-full lg:min-h-0">
+      <div className="flex w-full min-w-0 max-w-full flex-col gap-2.5 lg:h-full lg:min-h-0">
         {/* Click-away layer for open HUD popovers */}
         {hudPopover !== null && (
           <div
@@ -3646,9 +3647,9 @@ export function StoryPanel({
         </header>
 
         {/* SPLIT-PANE MAIN COCKPIT STAGE */}
-        <div className="grid min-w-0 grid-cols-1 gap-3 lg:min-h-0 lg:flex-1 lg:grid-cols-[minmax(0,1.28fr)_minmax(0,1fr)]">
+        <div className="grid w-full min-w-0 max-w-full grid-cols-1 gap-3 lg:min-h-0 lg:flex-1 lg:grid-cols-[minmax(0,1.28fr)_minmax(0,1fr)]">
           {/* LEFT PANE: PINNED SCENE STAGE + BOTTOM DOCK */}
-          <div className="flex min-h-0 min-w-0 flex-col overflow-hidden border border-[#1f2733] bg-[#0b1017]">
+          <div className="flex w-full min-h-0 min-w-0 max-w-full flex-col overflow-hidden border border-[#1f2733] bg-[#0b1017]">
             {renderSceneViewport('cockpit')}
 
             {/* Bottom Room & Tool Dock */}
@@ -3808,7 +3809,7 @@ export function StoryPanel({
           </div>
 
           {/* RIGHT PANE: SELF-CONTAINED PHASE TABS */}
-          <div className="flex min-h-0 min-w-0 flex-col overflow-hidden border border-[#1f2733] bg-[#0b1017]">
+          <div className="flex w-full min-h-0 min-w-0 max-w-full flex-col overflow-hidden border border-[#1f2733] bg-[#0b1017]">
             {/* Phase Tab Strip */}
             <nav
               aria-label="Episode phases"
@@ -3869,7 +3870,7 @@ export function StoryPanel({
               className="min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto cockpit-scroll p-3 sm:p-5"
             >
               {resolvedTab === 'scene' && (
-                <div className="space-y-4">
+                <div className="min-w-0 max-w-full space-y-4">
                   <div className="flex flex-wrap items-center justify-between gap-2 font-mono text-[11px] text-[#8c9aab]">
                     <span>
                       {episode.locationLabel.toUpperCase()} · {episode.timeLabel}
@@ -4158,7 +4159,7 @@ export function StoryPanel({
   // ---------------- CLASSIC FEED MODE (OPT-IN VERTICAL SCROLL) ----------------
 
   return (
-    <div className="space-y-6">
+    <div className="w-full min-w-0 max-w-full space-y-6">
       {/* Scene Head with subtle era-tinted accent */}
       <header
         className={`relative flex flex-wrap items-end justify-between gap-4 border-b ${eraAccent.border} pt-2 pb-4`}

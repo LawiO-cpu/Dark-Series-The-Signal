@@ -148,12 +148,13 @@ export function SignalActivityChart({
 
             {points.map((p) => {
               const barH = Math.max(0, padT + plotH - p.y2);
+              const barW = Math.max(2, Math.min(8, Math.floor((plotW / Math.max(1, points.length)) * 0.48)));
               return (
                 <rect
                   key={`bar-${p.i}`}
-                  x={p.x - 4}
+                  x={p.x - barW / 2}
                   y={p.y2}
-                  width={8}
+                  width={barW}
                   height={barH}
                   fill="#5ba4a4"
                   fillOpacity={hoverIdx === p.i ? 0.6 : 0.24}
@@ -227,7 +228,7 @@ export function SignalActivityChart({
             })}
 
             {points.map((p) => {
-              const step = Math.max(1, Math.ceil(points.length / 6));
+              const step = Math.max(1, Math.ceil(points.length / 8));
               if (p.i % step !== 0 && p.i !== points.length - 1) return null;
               return (
                 <text
@@ -700,9 +701,11 @@ export function CohortQualitySplitCard({
 export function HourlyHeatmapStrip({
   slots,
   title = '24-Hour Signal Traffic Intensity',
+  subtitle = 'UTC hourly event volume & puzzle completions',
 }: {
   slots: HourlyActivitySlot[];
   title?: string;
+  subtitle?: string;
 }) {
   const [selectedIdx, setSelectedIdx] = useState<number | null>(null);
   const maxEvents = useMemo(() => Math.max(1, ...slots.map((s) => s.events)), [slots]);
@@ -721,7 +724,7 @@ export function HourlyHeatmapStrip({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h4 className="font-display text-base font-semibold text-[#f0f4f8] sm:text-lg">{title}</h4>
-          <p className="text-xs text-[#939fae]">UTC hourly event volume &amp; puzzle completions</p>
+          <p className="text-xs text-[#939fae]">{subtitle}</p>
         </div>
         {focused && (
           <div className="font-mono text-[11px] tabular-nums text-[#cbd5e1]">
@@ -1047,6 +1050,257 @@ export function HomepageAcquisitionFunnel({
                 : '—'}
             </strong>
           </span>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export interface GeoConversionItem {
+  label: string;
+  visits: number;
+  plays: number;
+  convertPct: number;
+}
+
+export interface GeoDimensionSet {
+  countries: Record<string, number>;
+  regions: Record<string, number>;
+  cities: Record<string, number>;
+  macroRegions: Record<string, number>;
+}
+
+export interface LandingGeoData extends GeoDimensionSet {
+  totalLandingVisits: number;
+  conversionByRegion: GeoConversionItem[];
+  conversionByCountry: GeoConversionItem[];
+}
+
+export function LandingGeographyPanel({
+  landingGeo,
+  allGeo,
+}: {
+  landingGeo: LandingGeoData;
+  allGeo: GeoDimensionSet;
+}) {
+  const [surfaceScope, setSurfaceScope] = useState<'landing' | 'all'>('landing');
+  const [geoDimension, setGeoDimension] = useState<'regions' | 'countries' | 'cities' | 'macroRegions'>(
+    'regions',
+  );
+  const [convLevel, setConvLevel] = useState<'region' | 'country'>('region');
+
+  const activeSet = surfaceScope === 'landing' ? landingGeo : allGeo;
+  const activeRecord = activeSet[geoDimension] ?? {};
+
+  const barItems = useMemo(
+    () =>
+      Object.entries(activeRecord)
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, 10),
+    [activeRecord],
+  );
+  const maxBar = useMemo(() => Math.max(1, ...barItems.map(([, v]) => v)), [barItems]);
+  const totalCount = useMemo(() => barItems.reduce((s, [, v]) => s + v, 0), [barItems]);
+
+  const conversionRows =
+    convLevel === 'region' ? landingGeo.conversionByRegion : landingGeo.conversionByCountry;
+
+  const uniqueRegionsCount = Object.keys(activeSet.regions ?? {}).length;
+  const uniqueCountriesCount = Object.keys(activeSet.countries ?? {}).length;
+
+  return (
+    <div className="border border-[#1e2937] bg-[#0b1017] p-3.5 sm:p-4 lg:p-5">
+      <div className="flex flex-col gap-2.5 lg:flex-row lg:items-center lg:justify-between">
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-2 font-mono text-[10px] tracking-[0.14em] text-[#5ce1d4]">
+            <span>GEOGRAPHIC INTELLIGENCE</span>
+            <span aria-hidden="true" className="text-[#39495e]">
+              ·
+            </span>
+            <span className="tabular-nums text-[#eab867]">
+              {landingGeo.totalLandingVisits} LANDING VISITS · {uniqueRegionsCount} REGIONS ·{' '}
+              {uniqueCountriesCount} COUNTRIES
+            </span>
+          </div>
+          <h4 className="mt-0.5 font-display text-base font-semibold text-[#f0f4f8] sm:text-lg">
+            Visitor Regions, Locations &amp; Homepage Conversion
+          </h4>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="flex border border-[#1f2b3a] bg-[#070b11] p-0.5">
+            <button
+              type="button"
+              onClick={() => setSurfaceScope('landing')}
+              className={`min-h-[34px] whitespace-nowrap px-2.5 font-mono text-[11px] transition-colors sm:min-h-[28px] ${
+                surfaceScope === 'landing'
+                  ? 'bg-[#d99b43] font-semibold text-[#07090d]'
+                  : 'text-[#939fae] hover:text-[#f0f4f8]'
+              }`}
+            >
+              Landing Page
+            </button>
+            <button
+              type="button"
+              onClick={() => setSurfaceScope('all')}
+              className={`min-h-[34px] whitespace-nowrap px-2.5 font-mono text-[11px] transition-colors sm:min-h-[28px] ${
+                surfaceScope === 'all'
+                  ? 'bg-[#5ba4a4] font-semibold text-[#07090d]'
+                  : 'text-[#939fae] hover:text-[#f0f4f8]'
+              }`}
+            >
+              All Sessions
+            </button>
+          </div>
+
+          <div className="flex flex-nowrap overflow-x-auto cockpit-scroll border border-[#1f2b3a] bg-[#070b11] p-0.5">
+            {(
+              [
+                { id: 'regions', label: 'Regions' },
+                { id: 'countries', label: 'Countries' },
+                { id: 'cities', label: 'Cities' },
+                { id: 'macroRegions', label: 'Macro' },
+              ] as const
+            ).map((d) => (
+              <button
+                key={d.id}
+                type="button"
+                onClick={() => setGeoDimension(d.id)}
+                className={`min-h-[34px] whitespace-nowrap shrink-0 px-2.5 font-mono text-[11px] transition-colors sm:min-h-[28px] ${
+                  geoDimension === d.id
+                    ? 'bg-[#172331] font-semibold text-[#5ce1d4]'
+                    : 'text-[#939fae] hover:text-[#f0f4f8]'
+                }`}
+              >
+                {d.label}
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      <div className="mt-4 grid gap-4 lg:grid-cols-2">
+        {/* Left: Ranked Regions / Countries / Cities / Macro Breakdown */}
+        <div className="flex flex-col border border-[#17212e] bg-[#080d14] p-3.5">
+          <div className="flex items-center justify-between gap-2 border-b border-[#161f2b] pb-2">
+            <span className="font-mono text-[11px] font-semibold text-[#e2e8f0]">
+              {surfaceScope === 'landing' ? 'Homepage Visits' : 'All Sessions'} by{' '}
+              {geoDimension === 'regions'
+                ? 'State / Region'
+                : geoDimension === 'countries'
+                ? 'Country'
+                : geoDimension === 'cities'
+                ? 'City Hub'
+                : 'Macro-Region'}
+            </span>
+            <span className="font-mono text-[10px] tabular-nums text-[#8f9cab]">
+              {totalCount} located
+            </span>
+          </div>
+
+          {barItems.length === 0 ? (
+            <div className="flex min-h-[160px] items-center justify-center px-4 text-center font-mono text-xs text-[#939fae]">
+              {surfaceScope === 'landing'
+                ? 'Landing page regional telemetry populates as visitors load the homepage.'
+                : 'Geographic signals populate as sessions connect with location sharing enabled.'}
+            </div>
+          ) : (
+            <div className="mt-3 space-y-2.5">
+              {barItems.map(([label, count]) => {
+                const w = Math.max(6, Math.round((count / maxBar) * 100));
+                const sharePct = totalCount > 0 ? Math.round((count / totalCount) * 100) : 0;
+                return (
+                  <div key={label} className="space-y-1">
+                    <div className="flex items-center justify-between gap-2 text-xs">
+                      <span className="truncate text-[#e2e8f0]" title={label}>
+                        {label}
+                      </span>
+                      <span className="shrink-0 font-mono tabular-nums text-[#9aa7b8]">
+                        <strong className="text-[#f0f4f8]">{count}</strong> · {sharePct}%
+                      </span>
+                    </div>
+                    <div className="h-1.5 w-full bg-[#131b26]">
+                      <div
+                        className="h-full transition-[width] duration-300"
+                        style={{
+                          width: `${w}%`,
+                          backgroundColor: surfaceScope === 'landing' ? '#d99b43' : '#5ba4a4',
+                        }}
+                      />
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+
+        {/* Right: Regional Homepage -> Play Conversion Table */}
+        <div className="flex flex-col border border-[#17212e] bg-[#080d14] p-3.5">
+          <div className="flex items-center justify-between gap-2 border-b border-[#161f2b] pb-2">
+            <span className="font-mono text-[11px] font-semibold text-[#e2e8f0]">
+              Homepage → Play Conversion
+            </span>
+            <div className="flex border border-[#1f2b3a] bg-[#06090f] p-0.5 font-mono text-[10px]">
+              <button
+                type="button"
+                onClick={() => setConvLevel('region')}
+                className={`px-2 py-0.5 transition-colors ${
+                  convLevel === 'region'
+                    ? 'bg-[#1a2636] text-[#eab867]'
+                    : 'text-[#8f9cab] hover:text-[#f0f4f8]'
+                }`}
+              >
+                Region
+              </button>
+              <button
+                type="button"
+                onClick={() => setConvLevel('country')}
+                className={`px-2 py-0.5 transition-colors ${
+                  convLevel === 'country'
+                    ? 'bg-[#1a2636] text-[#eab867]'
+                    : 'text-[#8f9cab] hover:text-[#f0f4f8]'
+                }`}
+              >
+                Country
+              </button>
+            </div>
+          </div>
+
+          {conversionRows.length === 0 ? (
+            <div className="flex min-h-[160px] items-center justify-center px-4 text-center font-mono text-xs text-[#939fae]">
+              Regional Homepage → Episode 1 conversion rates appear once located landing visits are logged.
+            </div>
+          ) : (
+            <div className="mt-2 max-h-[260px] overflow-auto cockpit-scroll">
+              <table className="w-full text-left font-mono text-xs tabular-nums">
+                <thead>
+                  <tr className="border-b border-[#161f2b] text-[10px] text-[#8f9cab]">
+                    <th className="py-1.5 pr-2 font-normal">
+                      {convLevel === 'region' ? 'Region / State' : 'Country'}
+                    </th>
+                    <th className="py-1.5 px-2 text-right font-normal">Visits</th>
+                    <th className="py-1.5 px-2 text-right font-normal">Played</th>
+                    <th className="py-1.5 pl-2 text-right font-normal">Conv %</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#131b26]">
+                  {conversionRows.map((row) => (
+                    <tr key={row.label} className="hover:bg-[#0e1520]">
+                      <td className="max-w-[160px] truncate py-2 pr-2 text-[#e2e8f0]" title={row.label}>
+                        {row.label}
+                      </td>
+                      <td className="py-2 px-2 text-right text-[#cbd5e1]">{row.visits}</td>
+                      <td className="py-2 px-2 text-right text-[#70c7c4]">{row.plays}</td>
+                      <td className="py-2 pl-2 text-right font-semibold text-[#eab867]">
+                        {row.convertPct}%
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
         </div>
       </div>
     </div>

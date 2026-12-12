@@ -1,10 +1,14 @@
-import { useEffect, useState } from 'react';
+import { Suspense, lazy, useEffect, useState } from 'react';
 import type { PsychSequenceDef } from '../../data/psychologicalData';
 import type { AccessibilitySettings } from '../../types/game';
 import { getEffectivePsychSettings } from '../../logic/atmosphereDirector';
 import { soundEngine } from '../../audio/soundEngine';
 import { ArrowRight, FastForward, Sparkles, Volume2 } from 'lucide-react';
 import { AsciiMagicStage, type AsciiMagicPreset } from '../visuals/AsciiMagicStage';
+
+const AnomalyThreeStage = lazy(() =>
+  import('../visuals/AnomalyThreeStage').then((m) => ({ default: m.AnomalyThreeStage }))
+);
 
 interface TemporalDreamOverlayProps {
   sequence: PsychSequenceDef;
@@ -193,6 +197,17 @@ export function TemporalDreamOverlay({
           }`}
           style={{ filter: beat.cssFilter }}
         />
+        {!eff.highVisibility && !eff.reducedMotion && (
+          <Suspense fallback={null}>
+            <div className="pointer-events-none absolute inset-0 opacity-45 mix-blend-screen">
+              <AnomalyThreeStage
+                mode="dream_vortex"
+                intensity01={eff.visualOpacityScale * 0.85}
+                reducedMotion={eff.reducedMotion}
+              />
+            </div>
+          </Suspense>
+        )}
         {!eff.highVisibility && (
           <div className="absolute inset-0 flex items-center justify-center opacity-20 mix-blend-screen">
             <AsciiMagicStage
@@ -219,7 +234,7 @@ export function TemporalDreamOverlay({
       </div>
 
       {/* Top clear distinction header */}
-      <header className="relative z-10 flex flex-wrap items-center justify-between gap-2 border-b border-[#1f2937]/80 bg-[#05080d]/75 px-4 py-3 backdrop-blur-sm sm:px-5">
+      <header className="relative z-10 flex flex-wrap items-center justify-between gap-2 border-b border-[#1f2937]/80 bg-[#05080d]/95 px-4 py-3 sm:px-5">
         <div className="flex min-w-0 items-center gap-2">
           <Sparkles className="h-4 w-4 shrink-0 text-[#eab867]" />
           <span className="truncate font-mono text-[10px] font-semibold tracking-[0.14em] text-[#eab867] sm:text-[11px] sm:tracking-[0.2em]">
@@ -274,7 +289,7 @@ export function TemporalDreamOverlay({
       </main>
 
       {/* Bottom progress & advance bar */}
-      <footer className="relative z-10 flex flex-wrap items-center justify-between gap-3 border-t border-[#1f2937]/80 bg-[#05080d]/82 px-4 py-3.5 backdrop-blur-sm sm:px-5 sm:py-4">
+      <footer className="relative z-10 flex flex-wrap items-center justify-between gap-3 border-t border-[#1f2937]/80 bg-[#05080d]/95 px-4 py-3.5 sm:px-5 sm:py-4">
         <div className="min-w-0 space-y-1">
           <div className="flex items-center gap-1.5">
             {sequence.beats.map((_, i) => (

@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { soundEngine } from '../../audio/soundEngine';
 
 function prefersReducedMotion(): boolean {
@@ -26,6 +26,7 @@ function subscribeLifecycle(fn: () => void): () => void {
 }
 
 const canvasSizeCache = new WeakMap<HTMLCanvasElement, { w: number; h: number }>();
+const canvasCtxCache = new WeakMap<HTMLCanvasElement, CanvasRenderingContext2D>();
 const canvasResizeObserved = new WeakSet<HTMLCanvasElement>();
 let sharedCanvasRO: ResizeObserver | null = null;
 
@@ -39,8 +40,8 @@ function ensureSizeObserver(canvas: HTMLCanvasElement): void {
         const target = entry.target as HTMLElement;
         const cr = entry.contentRect;
         if (cr.width > 0 && cr.height > 0) {
-          const w = Math.min(2048, Math.floor(cr.width));
-          const h = Math.min(1024, Math.floor(cr.height));
+          const w = Math.min(1440, Math.floor(cr.width));
+          const h = Math.min(720, Math.floor(cr.height));
           if (target instanceof HTMLCanvasElement) {
             canvasSizeCache.set(target, { w, h });
           } else {
@@ -60,17 +61,35 @@ function ensureSizeObserver(canvas: HTMLCanvasElement): void {
 function startVisualizerLoop(
   canvas: HTMLCanvasElement,
   draw: (now: number, reduced: boolean) => void,
-  shouldAnimate = true
+  shouldAnimate = true,
+  onContextLost?: () => void
 ): () => void {
   let raf = 0;
   let disposed = false;
   let inView = true;
 
+  const handleContextLost = (ev: Event) => {
+    ev.preventDefault?.();
+    disposed = true;
+    if (raf) {
+      cancelAnimationFrame(raf);
+      raf = 0;
+    }
+    onContextLost?.();
+  };
+  canvas.addEventListener('contextlost', handleContextLost);
+  canvas.addEventListener('webglcontextlost', handleContextLost);
+
   const tick = (now: number) => {
     raf = 0;
     if (disposed || document.hidden || !inView) return;
     const reduced = prefersReducedMotion();
-    draw(now, reduced);
+    try {
+      draw(now, reduced);
+    } catch {
+      handleContextLost(new Event('contextlost'));
+      return;
+    }
     if (shouldAnimate && !reduced && !document.hidden && inView) {
       raf = requestAnimationFrame(tick);
     }
@@ -110,6 +129,8 @@ function startVisualizerLoop(
 
   return () => {
     disposed = true;
+    canvas.removeEventListener('contextlost', handleContextLost);
+    canvas.removeEventListener('webglcontextlost', handleContextLost);
     io?.disconnect();
     unsub();
     if (raf) cancelAnimationFrame(raf);
@@ -126,23 +147,37 @@ function setupCanvas(canvas: HTMLCanvasElement): { ctx: CanvasRenderingContext2D
       return null;
     }
     cached = {
-      w: Math.max(1, Math.min(2048, Math.floor(rect.width))),
-      h: Math.max(1, Math.min(1024, Math.floor(rect.height))),
+      w: Math.max(1, Math.min(1440, Math.floor(rect.width))),
+      h: Math.max(1, Math.min(720, Math.floor(rect.height))),
     };
     canvasSizeCache.set(canvas, cached);
   }
   const { w, h } = cached;
   if (w < 2 || h < 2) return null;
-  const dpr = Math.min(window.devicePixelRatio || 1, 2);
-  const targetW = Math.min(2560, Math.max(1, Math.floor(w * dpr)));
-  const targetH = Math.min(1280, Math.max(1, Math.floor(h * dpr)));
-  if (canvas.width !== targetW || canvas.height !== targetH) {
+  // Cap DPR to 1.5 and backing bitmap size to avoid mobile Chromium 2D canvas GPU tile exhaustion
+  const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+  const targetW = Math.min(1440, Math.max(1, Math.floor(w * dpr)));
+  const targetH = Math.min(720, Math.max(1, Math.floor(h * dpr)));
+  if (Math.abs(canvas.width - targetW) > 1 || Math.abs(canvas.height - targetH) > 1) {
     canvas.width = targetW;
     canvas.height = targetH;
   }
-  const ctx = canvas.getContext('2d');
+  let ctx = canvasCtxCache.get(canvas) ?? null;
+  if (!ctx) {
+    try {
+      ctx = canvas.getContext('2d', { desynchronized: false });
+      if (ctx) canvasCtxCache.set(canvas, ctx);
+    } catch {
+      return null;
+    }
+  }
   if (!ctx || canvas.width <= 0 || canvas.height <= 0) return null;
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  if (typeof (ctx as CanvasRenderingContext2D & { isContextLost?: () => boolean }).isContextLost === 'function') {
+    if ((ctx as CanvasRenderingContext2D & { isContextLost?: () => boolean }).isContextLost?.()) {
+      return null;
+    }
+  }
+  ctx.setTransform(targetW / w, 0, 0, targetH / h, 0, 0);
   return { ctx, w, h };
 }
 
@@ -176,6 +211,7 @@ export function OscilloscopeCanvas({
 }) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const spikeRef = useRef(0);
+  const [contextFailed, setContextFailed] = useState(false);
 
   useEffect(() => {
     if (spikeSignal > 0) spikeRef.current = 1;
@@ -183,7 +219,7 @@ export function OscilloscopeCanvas({
 
   useEffect(() => {
     const canvas = canvasRef.current;
-    if (!canvas) return;
+    if (!canvas || contextFailed) return;
     const waveBuf = new Uint8Array(new ArrayBuffer(256));
     const xs = new Float32Array(221);
     const ys = new Float32Array(221);
@@ -294,17 +330,28 @@ export function OscilloscopeCanvas({
       ctx.restore();
     };
 
-    return startVisualizerLoop(canvas, draw, true);
-  }, [color, secondaryColor, frequency, amplitude, noise, speed, grid, reactive]);
+    return startVisualizerLoop(canvas, draw, true, () => setContextFailed(true));
+  }, [color, secondaryColor, frequency, amplitude, noise, speed, grid, reactive, contextFailed]);
 
   return (
-    <div className={`relative w-full min-w-0 overflow-hidden ${heightClass} ${className}`}>
-      <canvas
-        ref={canvasRef}
-        aria-label={label}
-        aria-hidden={!label}
-        className="absolute inset-0 block h-full w-full"
-      />
+    <div className={`relative w-full min-w-0 max-w-full overflow-hidden bg-[#05080c] ${heightClass} ${className}`}>
+      {contextFailed ? (
+        <div
+          aria-label={label}
+          aria-hidden={!label}
+          className="absolute inset-0 flex items-center justify-center px-2"
+        >
+          <div className="h-[1.5px] w-full opacity-70" style={{ backgroundColor: color }} />
+        </div>
+      ) : (
+        <canvas
+          ref={canvasRef}
+          aria-label={label}
+          aria-hidden={!label}
+          style={{ maxWidth: '100%', maxHeight: '100%' }}
+          className="absolute inset-0 block h-full w-full max-w-full"
+        />
+      )}
     </div>
   );
 }
@@ -322,10 +369,11 @@ export function RadioSpectrumCanvas({
   hideNotchHint?: boolean;
 }) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const [contextFailed, setContextFailed] = useState(false);
 
   useEffect(() => {
     const canvas = canvasRef.current;
-    if (!canvas) return;
+    if (!canvas || contextFailed) return;
     const freqBuf = new Uint8Array(new ArrayBuffer(128));
     const isLocked = freqInt === targetInt;
 
@@ -459,21 +507,42 @@ export function RadioSpectrumCanvas({
 
     };
 
-    return startVisualizerLoop(canvas, draw, true);
-  }, [freqInt, targetInt, proximity, hideNotchHint]);
+    return startVisualizerLoop(canvas, draw, true, () => setContextFailed(true));
+  }, [freqInt, targetInt, proximity, hideNotchHint, contextFailed]);
 
   return (
-    <div className="relative h-36 w-full min-w-0 overflow-hidden border border-[#1f2733] bg-[#05070b]">
-      <canvas
-        ref={canvasRef}
-        aria-label={`Radio oscilloscope and spectrum tuned to ${(freqInt / 10).toFixed(1)} FM`}
-        className="absolute inset-0 block h-full w-full"
-      />
+    <div className="relative h-36 w-full min-w-0 max-w-full overflow-hidden border border-[#1f2733] bg-[#05070b]">
+      {contextFailed ? (
+        <div className="flex h-full w-full flex-col justify-between p-3 font-mono text-[10px] text-[#9fb0c2]">
+          <div className="flex justify-between">
+            <span>CH-A · RF CARRIER MONITOR</span>
+            <span className="text-[#eab867]">SNR {Math.round(proximity * 42 - 8)} dB</span>
+          </div>
+          <div className="h-2 w-full bg-[#131a24]">
+            <div
+              className="h-full transition-all"
+              style={{
+                width: `${Math.max(4, Math.min(100, ((freqInt - 820) / 100) * 100))}%`,
+                backgroundColor: freqInt === targetInt ? '#eab867' : '#5ba4a4',
+              }}
+            />
+          </div>
+        </div>
+      ) : (
+        <canvas
+          ref={canvasRef}
+          aria-label={`Radio oscilloscope and spectrum tuned to ${(freqInt / 10).toFixed(1)} FM`}
+          style={{ maxWidth: '100%', maxHeight: '100%' }}
+          className="absolute inset-0 block h-full w-full max-w-full"
+        />
+      )}
     </div>
   );
 }
 
 /* ========================= 3. CASSETTE TAPE WAVEFORM & DUAL VU METER ========================= */
+const CASSETTE_BAR_COUNT = 32;
+
 export function CassetteTapeVisualizer({
   playing,
   progress01,
@@ -481,75 +550,106 @@ export function CassetteTapeVisualizer({
   playing: boolean;
   progress01: number;
 }) {
-  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const barsRef = useRef<(HTMLSpanElement | null)[]>([]);
+  const staticHeights = useMemo(
+    () =>
+      Array.from({ length: CASSETTE_BAR_COUNT }, (_, i) =>
+        Number((0.16 + (Math.sin(i * 1.9 + 0.5) * 0.5 + 0.5) * 0.34).toFixed(3))
+      ),
+    []
+  );
 
   useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const draw = (now: number, reduced: boolean) => {
-      const setup = setupCanvas(canvas);
-      if (!setup) return;
-      const { ctx, w, h } = setup;
-      const t = reduced ? progress01 * 10 : now * 0.001;
-      const audioBoost = playing ? soundEngine.getEnergy() * 0.35 : 0;
+    if (!playing || prefersReducedMotion()) {
+      for (let i = 0; i < CASSETTE_BAR_COUNT; i++) {
+        const el = barsRef.current[i];
+        if (el) el.style.transform = `scaleY(${staticHeights[i]})`;
+      }
+      return;
+    }
 
-      ctx.clearRect(0, 0, w, h);
+    let raf = 0;
+    let disposed = false;
 
-      // Subtle center line
-      const mid = h * 0.5;
-      ctx.strokeStyle = 'rgba(217, 155, 67, 0.14)';
-      ctx.lineWidth = 1;
-      ctx.beginPath();
-      ctx.moveTo(0, mid);
-      ctx.lineTo(w, mid);
-      ctx.stroke();
-
-      // Dual-channel symmetric magnetic tape spectrum
-      const bars = Math.max(24, Math.min(54, Math.floor(w / 6)));
-      const step = w / bars;
-      for (let i = 0; i < bars; i++) {
-        const u = i / bars;
+    const tick = (now: number) => {
+      raf = 0;
+      if (disposed || document.hidden) return;
+      const t = now * 0.001;
+      const audioBoost = soundEngine.getEnergy() * 0.35;
+      for (let i = 0; i < CASSETTE_BAR_COUNT; i++) {
+        const el = barsRef.current[i];
+        if (!el) continue;
         const speechMod =
           0.5 +
-          0.5 * Math.sin(i * 0.55 + t * (playing ? 6.2 : 0)) *
-            Math.cos(i * 0.22 - t * (playing ? 3.4 : 0));
-        const tapeHiss = playing ? 0.14 + 0.18 * Math.abs(Math.sin(i * 19.1 + t * 14.3)) : 0.08;
-        const pastHead = u <= progress01;
-        const amp = playing
-          ? Math.min(0.95, speechMod * 0.72 + tapeHiss + audioBoost)
-          : 0.1 + (Math.sin(i * 1.9 + 0.5) * 0.5 + 0.5) * 0.18;
-        const barH = Math.max(2, amp * (h * 0.82));
-
-        ctx.fillStyle = playing
-          ? amp > 0.78
-            ? '#f7dfad'
-            : '#d99b43'
-          : pastHead
-          ? 'rgba(217, 155, 67, 0.45)'
-          : 'rgba(62, 76, 94, 0.65)';
-        ctx.fillRect(i * step + 1, mid - barH / 2, Math.max(2, step - 2.2), barH);
+          0.5 * Math.sin(i * 0.55 + t * 6.2) * Math.cos(i * 0.22 - t * 3.4);
+        const tapeHiss = 0.14 + 0.18 * Math.abs(Math.sin(i * 19.1 + t * 14.3));
+        const amp = Math.max(0.12, Math.min(0.98, speechMod * 0.72 + tapeHiss + audioBoost));
+        el.style.transform = `scaleY(${amp.toFixed(3)})`;
       }
-
-      // Playhead vertical hairline
-      const headX = Math.max(1, Math.min(w - 1, progress01 * w));
-      ctx.strokeStyle = playing ? '#f7dfad' : 'rgba(234, 184, 103, 0.55)';
-      ctx.lineWidth = 1.5;
-      ctx.beginPath();
-      ctx.moveTo(headX, 0);
-      ctx.lineTo(headX, h);
-      ctx.stroke();
-
+      raf = requestAnimationFrame(tick);
     };
 
-    return startVisualizerLoop(canvas, draw, playing);
-  }, [playing, progress01]);
+    const handleVisibility = () => {
+      if (disposed) return;
+      if (document.hidden && raf) {
+        cancelAnimationFrame(raf);
+        raf = 0;
+      } else if (!document.hidden && !raf) {
+        raf = requestAnimationFrame(tick);
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleVisibility);
+    raf = requestAnimationFrame(tick);
+
+    return () => {
+      disposed = true;
+      document.removeEventListener('visibilitychange', handleVisibility);
+      if (raf) cancelAnimationFrame(raf);
+    };
+  }, [playing, staticHeights]);
+
+  const clampedPct = Math.max(0, Math.min(100, progress01 * 100));
 
   return (
-    <div className="relative h-11 min-w-0 flex-1 overflow-hidden border border-[#1a222d] bg-[#05070a]">
-      <canvas
-        ref={canvasRef}
-        aria-hidden="true"
-        className="absolute inset-0 block h-full w-full"
+    <div
+      aria-hidden="true"
+      className="relative flex h-11 min-w-0 max-w-full flex-1 items-center gap-[2px] overflow-hidden border border-[#1a222d] bg-[#05070a] px-1.5"
+    >
+      {/* Subtle center axis */}
+      <span className="pointer-events-none absolute inset-x-0 top-1/2 h-px -translate-y-1/2 bg-[#d99b43]/15" />
+
+      {staticHeights.map((h, i) => {
+        const pastHead = (i + 0.5) / CASSETTE_BAR_COUNT <= progress01;
+        return (
+          <span
+            key={i}
+            ref={(node) => {
+              barsRef.current[i] = node;
+            }}
+            style={{
+              height: '82%',
+              transform: `scaleY(${h})`,
+            }}
+            className={`min-w-0 flex-1 origin-center rounded-[1px] transition-colors duration-150 ${
+              playing
+                ? i % 5 === 0
+                  ? 'bg-[#f7dfad]'
+                  : 'bg-[#d99b43]'
+                : pastHead
+                ? 'bg-[#d99b43]/55'
+                : 'bg-[#3e4c5e]/70'
+            }`}
+          />
+        );
+      })}
+
+      {/* Live vertical playhead hairline */}
+      <span
+        className={`pointer-events-none absolute inset-y-0 w-[1.5px] -translate-x-1/2 ${
+          playing ? 'bg-[#f7dfad]' : 'bg-[#eab867]/60'
+        }`}
+        style={{ left: `${clampedPct}%` }}
       />
     </div>
   );
@@ -564,13 +664,14 @@ export function FusePhaseVisualizer({
   targets?: [number, number, number];
 }) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const [contextFailed, setContextFailed] = useState(false);
   const balanced = buses[0] === targets[0] && buses[1] === targets[1] && buses[2] === targets[2];
   const uniformTarget = targets[0] === targets[1] && targets[1] === targets[2];
   const targetSum = targets[0] + targets[1] + targets[2];
 
   useEffect(() => {
     const canvas = canvasRef.current;
-    if (!canvas) return;
+    if (!canvas || contextFailed) return;
     const colors = ['#d99b43', '#5ba4a4', '#94b0cf'];
 
     const draw = (now: number, reduced: boolean) => {
@@ -632,16 +733,24 @@ export function FusePhaseVisualizer({
       );
     };
 
-    return startVisualizerLoop(canvas, draw, true);
-  }, [buses, targets, balanced, uniformTarget, targetSum]);
+    return startVisualizerLoop(canvas, draw, true, () => setContextFailed(true));
+  }, [buses, targets, balanced, uniformTarget, targetSum, contextFailed]);
 
   return (
-    <div className="relative h-24 w-full min-w-0 overflow-hidden border border-[#1f2733] bg-[#05080c]">
-      <canvas
-        ref={canvasRef}
-        aria-label={`Three-phase bus monitor: ${buses.join(', ')} megawatt-seconds`}
-        className="absolute inset-0 block h-full w-full"
-      />
+    <div className="relative h-24 w-full min-w-0 max-w-full overflow-hidden border border-[#1f2733] bg-[#05080c]">
+      {contextFailed ? (
+        <div className="flex h-full items-center justify-between px-3 font-mono text-[11px] text-[#9fb0c2] tabular-nums">
+          <span>{balanced ? `3-PHASE HARMONIC LOCK · ${targetSum} MWs` : `3-PHASE BUS · ${buses.join(' / ')} MWs`}</span>
+          <span className={balanced ? 'text-[#77c294]' : 'text-[#eab867]'}>{targets.join(' / ')}</span>
+        </div>
+      ) : (
+        <canvas
+          ref={canvasRef}
+          aria-label={`Three-phase bus monitor: ${buses.join(', ')} megawatt-seconds`}
+          style={{ maxWidth: '100%', maxHeight: '100%' }}
+          className="absolute inset-0 block h-full w-full max-w-full"
+        />
+      )}
     </div>
   );
 }
@@ -655,11 +764,12 @@ export function CoilHarmonicVisualizer({
   targets?: [number, number, number];
 }) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const [contextFailed, setContextFailed] = useState(false);
   const locked = coils[0] === targets[0] && coils[1] === targets[1] && coils[2] === targets[2];
 
   useEffect(() => {
     const canvas = canvasRef.current;
-    if (!canvas) return;
+    if (!canvas || contextFailed) return;
     const draw = (now: number, reduced: boolean) => {
       const setup = setupCanvas(canvas);
       if (!setup) return;
@@ -733,16 +843,23 @@ export function CoilHarmonicVisualizer({
 
     };
 
-    return startVisualizerLoop(canvas, draw, true);
-  }, [coils, locked]);
+    return startVisualizerLoop(canvas, draw, true, () => setContextFailed(true));
+  }, [coils, locked, contextFailed]);
 
   return (
-    <div className="relative h-28 w-full min-w-0 overflow-hidden border border-[#1f2733] bg-[#05070b]">
-      <canvas
-        ref={canvasRef}
-        aria-label={`Copper coil harmonic scope ${coils.join(':')}`}
-        className="absolute inset-0 block h-full w-full"
-      />
+    <div className="relative h-28 w-full min-w-0 max-w-full overflow-hidden border border-[#1f2733] bg-[#05070b]">
+      {contextFailed ? (
+        <div className="flex h-full items-center justify-between px-3 font-mono text-[11px] text-[#9fb0c2] tabular-nums">
+          <span>{locked ? 'HARMONIC RATIO 1:2:3 LOCKED' : `COIL RATIO ${coils.join(':')}`}</span>
+        </div>
+      ) : (
+        <canvas
+          ref={canvasRef}
+          aria-label={`Copper coil harmonic scope ${coils.join(':')}`}
+          style={{ maxWidth: '100%', maxHeight: '100%' }}
+          className="absolute inset-0 block h-full w-full max-w-full"
+        />
+      )}
     </div>
   );
 }
@@ -758,10 +875,11 @@ export function VoiceprintVisualizer({
   candidateId?: string;
 }) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const [contextFailed, setContextFailed] = useState(false);
 
   useEffect(() => {
     const canvas = canvasRef.current;
-    if (!canvas) return;
+    if (!canvas || contextFailed) return;
     const draw = (now: number, reduced: boolean) => {
       const setup = setupCanvas(canvas);
       if (!setup) return;
@@ -880,16 +998,23 @@ export function VoiceprintVisualizer({
 
     };
 
-    return startVisualizerLoop(canvas, draw, true);
-  }, [mode, sequence, candidateId]);
+    return startVisualizerLoop(canvas, draw, true, () => setContextFailed(true));
+  }, [mode, sequence, candidateId, contextFailed]);
 
   return (
-    <div className="relative h-24 w-full min-w-0 overflow-hidden border border-[#1f2733] bg-[#05070b]">
-      <canvas
-        ref={canvasRef}
-        aria-label={mode === 'assemble' ? 'Voice transmission segments visualizer' : 'Voiceprint correlation spectrogram'}
-        className="absolute inset-0 block h-full w-full"
-      />
+    <div className="relative h-24 w-full min-w-0 max-w-full overflow-hidden border border-[#1f2733] bg-[#05070b]">
+      {contextFailed ? (
+        <div className="flex h-full items-center justify-between px-3 font-mono text-[11px] text-[#9fb0c2]">
+          <span>{mode === 'assemble' ? `VOICEPRINT SEGMENTS: ${sequence.length}/4` : '86.6 FM VOICEPRINT'}</span>
+        </div>
+      ) : (
+        <canvas
+          ref={canvasRef}
+          aria-label={mode === 'assemble' ? 'Voice transmission segments visualizer' : 'Voiceprint correlation spectrogram'}
+          style={{ maxWidth: '100%', maxHeight: '100%' }}
+          className="absolute inset-0 block h-full w-full max-w-full"
+        />
+      )}
     </div>
   );
 }
@@ -903,13 +1028,14 @@ export function TemporalPhaseVisualizer({
   expected: string[];
 }) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const [contextFailed, setContextFailed] = useState(false);
   const allMatch =
     selectedYears.length === expected.length &&
     selectedYears.every((yr, i) => yr === expected[i]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
-    if (!canvas) return;
+    if (!canvas || contextFailed) return;
     const draw = (now: number, reduced: boolean) => {
       const setup = setupCanvas(canvas);
       if (!setup) return;
@@ -957,16 +1083,24 @@ export function TemporalPhaseVisualizer({
 
     };
 
-    return startVisualizerLoop(canvas, draw, true);
-  }, [selectedYears, expected, allMatch]);
+    return startVisualizerLoop(canvas, draw, true, () => setContextFailed(true));
+  }, [selectedYears, expected, allMatch, contextFailed]);
 
   return (
-    <div className="relative h-28 w-full min-w-0 overflow-hidden border border-[#1f2733] bg-[#05070b]">
-      <canvas
-        ref={canvasRef}
-        aria-label="Temporal phase synchronization ring"
-        className="absolute inset-0 block h-full w-full"
-      />
+    <div className="relative h-28 w-full min-w-0 max-w-full overflow-hidden border border-[#1f2733] bg-[#05070b]">
+      {contextFailed ? (
+        <div className="flex h-full items-center justify-between px-3 font-mono text-[11px] text-[#9fb0c2] tabular-nums">
+          <span>{allMatch ? 'PHASE LOCKED · +33 YR AXIS' : `SYNC ${selectedYears.length}/${expected.length}`}</span>
+          <span>{selectedYears.length > 0 ? selectedYears.join(' → ') : 'AWAITING'}</span>
+        </div>
+      ) : (
+        <canvas
+          ref={canvasRef}
+          aria-label="Temporal phase synchronization ring"
+          style={{ maxWidth: '100%', maxHeight: '100%' }}
+          className="absolute inset-0 block h-full w-full max-w-full"
+        />
+      )}
     </div>
   );
 }
@@ -980,10 +1114,11 @@ export function AudioLevelMeter({
   masterVolume: number;
 }) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const [contextFailed, setContextFailed] = useState(false);
 
   useEffect(() => {
     const canvas = canvasRef.current;
-    if (!canvas) return;
+    if (!canvas || contextFailed) return;
     const freqBuf = new Uint8Array(new ArrayBuffer(128));
 
     const draw = (now: number, reduced: boolean) => {
@@ -1021,16 +1156,24 @@ export function AudioLevelMeter({
 
     };
 
-    return startVisualizerLoop(canvas, draw, enabled);
-  }, [enabled, masterVolume]);
+    return startVisualizerLoop(canvas, draw, enabled, () => setContextFailed(true));
+  }, [enabled, masterVolume, contextFailed]);
 
   return (
-    <div className="relative h-9 w-full min-w-0 overflow-hidden border border-[#1f2733] bg-[#05080c]">
-      <canvas
-        ref={canvasRef}
-        aria-label={enabled ? 'Live audio output spectrum' : 'Audio muted'}
-        className="absolute inset-0 block h-full w-full"
-      />
+    <div className="relative h-9 w-full min-w-0 max-w-full overflow-hidden border border-[#1f2733] bg-[#05080c]">
+      {contextFailed ? (
+        <div className="flex h-full items-center justify-between px-3 font-mono text-[10px] text-[#9fb0c2] tabular-nums">
+          <span>{enabled ? 'OUTPUT CARRIER ACTIVE' : 'AUDIO MUTED'}</span>
+          <span>{enabled ? `${masterVolume}%` : '0%'}</span>
+        </div>
+      ) : (
+        <canvas
+          ref={canvasRef}
+          aria-label={enabled ? 'Live audio output spectrum' : 'Audio muted'}
+          style={{ maxWidth: '100%', maxHeight: '100%' }}
+          className="absolute inset-0 block h-full w-full max-w-full"
+        />
+      )}
     </div>
   );
 }
