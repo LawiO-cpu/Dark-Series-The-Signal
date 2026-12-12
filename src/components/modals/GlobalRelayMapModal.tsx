@@ -47,7 +47,18 @@ function formatRelativeAge(iso: string): string {
   const diffMin = Math.round(diffSec / 60);
   if (diffMin < 60) return `${diffMin}m ago`;
   const diffHr = Math.round(diffMin / 60);
-  return `${diffHr}h ago`;
+  if (diffHr < 24) return `${diffHr}h ago`;
+  const diffDays = Math.round(diffHr / 24);
+  if (diffDays < 30) return `${diffDays}d ago`;
+  return new Date(ts).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+}
+
+function formatNodeRegionLine(node: GlobalRelayNode): string {
+  const reg = (node.region || '').trim();
+  if (reg && reg.toLowerCase() !== node.city.toLowerCase()) {
+    return `${node.city}, ${reg} · ${node.countryName}`;
+  }
+  return `${node.city}, ${node.countryName}`;
 }
 
 function getEpisodeTitle(epId: string): string {
@@ -70,7 +81,7 @@ export function GlobalRelayMapModal({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [viewMode, setViewMode] = useState<'2d' | '3d'>('2d');
-  const [filterMode, setFilterMode] = useState<'all' | 'live'>('all');
+  const [filterMode, setFilterMode] = useState<'archive' | '24h' | 'live'>('archive');
   const [regionPreset, setRegionPreset] = useState<MapRegionPreset>('global');
   const [zoomScale, setZoomScale] = useState(1);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -81,7 +92,7 @@ export function GlobalRelayMapModal({
     setLoading(true);
     setError(null);
     try {
-      const res = await fetchGlobalRelayMap();
+      const res = await fetchGlobalRelayMap({ range: 'all', docLimit: 1200 });
       setData(res);
       setSelectedId((prev) => {
         if (prev && res.nodes.some((n) => n.id === prev)) return prev;
@@ -131,8 +142,16 @@ export function GlobalRelayMapModal({
     if (filterMode === 'live') {
       return nodes.filter((n) => n.liveCount > 0);
     }
+    if (filterMode === '24h') {
+      return nodes.filter((n) => n.liveCount > 0 || n.recentCount > 0);
+    }
     return nodes;
   }, [data, filterMode]);
+
+  const visibleCountriesCount = useMemo(
+    () => new Set(visibleNodes.map((n) => n.countryCode)).size,
+    [visibleNodes],
+  );
 
   const projectedNodes = useMemo(() => {
     return visibleNodes
@@ -243,15 +262,17 @@ export function GlobalRelayMapModal({
                 </strong>
               </div>
               <div className="min-w-0 bg-[#0b1017] px-2.5 py-2 sm:px-4">
-                <span className="block truncate text-[9px] tracking-wider text-[#939fae] sm:text-[10px]">SIGNALS (24H)</span>
+                <span className="block truncate text-[9px] tracking-wider text-[#939fae] sm:text-[10px]">
+                  {filterMode === 'archive' ? 'ALL SIGNALS' : 'SIGNALS (24H)'}
+                </span>
                 <strong className="mt-0.5 block text-lg font-semibold text-[#eab867] sm:text-xl">
-                  {data ? data.recentCount : '—'}
+                  {data ? (filterMode === 'archive' ? data.historicalCount : data.recentCount) : '—'}
                 </strong>
               </div>
               <div className="min-w-0 bg-[#0b1017] px-2.5 py-2 sm:px-4">
                 <span className="block truncate text-[9px] tracking-wider text-[#939fae] sm:text-[10px]">COUNTRIES</span>
                 <strong className="mt-0.5 block text-lg font-semibold text-[#f0f4f8] sm:text-xl">
-                  {data ? data.countriesCount : '—'}
+                  {data ? visibleCountriesCount : '—'}
                 </strong>
               </div>
             </div>
@@ -347,12 +368,21 @@ export function GlobalRelayMapModal({
                   <div className="flex min-w-0 border border-[#243142] bg-[#070b10]">
                     <button
                       type="button"
-                      onClick={() => setFilterMode('all')}
+                      onClick={() => setFilterMode('archive')}
                       className={`inline-flex min-h-[38px] items-center px-2.5 font-mono text-[10px] whitespace-nowrap touch-manipulation sm:min-h-[30px] ${
-                        filterMode === 'all' ? 'bg-[#1a150c] text-[#eab867]' : 'text-[#939fae] hover:text-[#f0f4f8]'
+                        filterMode === 'archive' ? 'bg-[#1a150c] text-[#eab867]' : 'text-[#939fae] hover:text-[#f0f4f8]'
                       }`}
                     >
-                      24h + Live
+                      All History
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setFilterMode('24h')}
+                      className={`inline-flex min-h-[38px] items-center border-l border-[#243142] px-2.5 font-mono text-[10px] whitespace-nowrap touch-manipulation sm:min-h-[30px] ${
+                        filterMode === '24h' ? 'bg-[#141a24] text-[#cbd5e1]' : 'text-[#939fae] hover:text-[#f0f4f8]'
+                      }`}
+                    >
+                      24h
                     </button>
                     <button
                       type="button"
@@ -361,7 +391,7 @@ export function GlobalRelayMapModal({
                         filterMode === 'live' ? 'bg-[#0b2124] text-[#5ce1d4]' : 'text-[#939fae] hover:text-[#f0f4f8]'
                       }`}
                     >
-                      Live Only
+                      Live
                     </button>
                   </div>
 
@@ -466,6 +496,7 @@ export function GlobalRelayMapModal({
                   <g>
                     {projectedNodes.map(({ node, x, y }) => {
                       const isLive = node.liveCount > 0;
+                      const isRecent24h = !isLive && node.recentCount > 0;
                       const isSelected = inspectedEntry?.node.id === node.id;
                       const isSelf =
                         clientGeo &&
@@ -473,7 +504,9 @@ export function GlobalRelayMapModal({
                         clientGeo.city.toLowerCase() === node.city.toLowerCase();
                       const radius = isLive
                         ? Math.min(7.5, 4 + Math.log2(node.liveCount + 1) * 1.4)
-                        : Math.min(5.5, 3 + Math.log2(node.recentCount + 1));
+                        : isRecent24h
+                        ? Math.min(5.5, 3.2 + Math.log2(node.recentCount + 1))
+                        : Math.min(5, 2.8 + Math.log2((node.historicalCount || 1) + 1) * 0.85);
 
                       return (
                         <g
@@ -539,13 +572,20 @@ export function GlobalRelayMapModal({
                               stroke="#041215"
                               strokeWidth={1.2}
                             />
-                          ) : (
+                          ) : isRecent24h ? (
                             <polygon
                               points={`0,${-radius} ${radius},0 0,${radius} ${-radius},0`}
                               fill="#eab867"
-                              fillOpacity={0.85}
+                              fillOpacity={0.88}
                               stroke="#090704"
                               strokeWidth={1}
+                            />
+                          ) : (
+                            <circle
+                              r={radius}
+                              fill="#1e2c3d"
+                              stroke="#8fa8c2"
+                              strokeWidth={1.3}
                             />
                           )}
                         </g>
@@ -563,8 +603,10 @@ export function GlobalRelayMapModal({
                         : error
                         ? error
                         : filterMode === 'live'
-                        ? 'No live operators broadcasting in the last 90s. Switch to 24h + Live.'
-                        : 'No relay beacons recorded yet in this window.'}
+                        ? 'No live operators broadcasting in the last 90s. Switch to All History or 24h.'
+                        : filterMode === '24h'
+                        ? 'No signals logged in the last 24h. Switch to All History for previous regions.'
+                        : 'No relay beacons recorded yet.'}
                     </div>
                   </div>
                 )}
@@ -579,17 +621,27 @@ export function GlobalRelayMapModal({
                   >
                     <div className="min-w-0">
                       <span className="font-semibold text-[#f3f6fa]">
-                        {inspectedEntry.node.city}, {inspectedEntry.node.countryName}
+                        {formatNodeRegionLine(inspectedEntry.node)}
                       </span>
                       <span className="ml-2 text-[10px] text-[#939fae]">
                         {inspectedEntry.node.lat.toFixed(1)}°, {inspectedEntry.node.lng.toFixed(1)}°
                       </span>
                     </div>
                     <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[10px] tabular-nums">
-                      <span className={inspectedEntry.node.liveCount > 0 ? 'text-[#5ce1d4]' : 'text-[#eab867]'}>
+                      <span
+                        className={
+                          inspectedEntry.node.liveCount > 0
+                            ? 'text-[#5ce1d4]'
+                            : inspectedEntry.node.recentCount > 0
+                            ? 'text-[#eab867]'
+                            : 'text-[#9ab0c7]'
+                        }
+                      >
                         {inspectedEntry.node.liveCount > 0
                           ? `● ${inspectedEntry.node.liveCount} LIVE`
-                          : `◆ ${inspectedEntry.node.recentCount} IN 24H`}
+                          : inspectedEntry.node.recentCount > 0
+                          ? `◆ ${inspectedEntry.node.recentCount} IN 24H`
+                          : `◎ ${inspectedEntry.node.historicalCount} LOGGED`}
                       </span>
                       <span className="text-[#cbd5e1]">{getEpisodeTitle(inspectedEntry.node.topEpisode)}</span>
                       <span className="text-[#8f9cab]">{formatRelativeAge(inspectedEntry.node.lastSeenAt)}</span>
@@ -603,16 +655,20 @@ export function GlobalRelayMapModal({
                 <div className="flex flex-wrap items-center gap-3">
                   <span className="inline-flex items-center gap-1.5 text-[#5ce1d4]">
                     <span className="inline-block h-2.5 w-2.5 rounded-full bg-[#5ce1d4]" aria-hidden="true" />
-                    Circle · Live Now
+                    Live Now
                   </span>
                   <span className="inline-flex items-center gap-1.5 text-[#eab867]">
                     <span className="inline-block h-2 w-2 rotate-45 bg-[#eab867]" aria-hidden="true" />
-                    Diamond · Recent 24h
+                    Recent 24h
+                  </span>
+                  <span className="inline-flex items-center gap-1.5 text-[#9ab0c7]">
+                    <span className="inline-block h-2.5 w-2.5 rounded-full border border-[#8fa8c2] bg-[#1e2c3d]" aria-hidden="true" />
+                    Previous Signal
                   </span>
                   {clientGeo && (
                     <span className="inline-flex items-center gap-1.5 text-[#cbd5e1]">
                       <Compass className="h-3 w-3 text-[#eab867]" />
-                      Dashed Ring · Your Region ({clientGeo.city})
+                      Your Region ({clientGeo.city})
                     </span>
                   )}
                 </div>
@@ -644,6 +700,8 @@ export function GlobalRelayMapModal({
                       clientGeo &&
                       clientGeo.countryCode === node.countryCode &&
                       clientGeo.city.toLowerCase() === node.city.toLowerCase();
+                    const hasRegionSub =
+                      node.region && node.region.toLowerCase() !== node.city.toLowerCase();
 
                     return (
                       <button
@@ -658,14 +716,19 @@ export function GlobalRelayMapModal({
                           <div className="flex items-center gap-1.5">
                             <span
                               className={`font-mono text-[10px] ${
-                                node.liveCount > 0 ? 'text-[#5ce1d4]' : 'text-[#eab867]'
+                                node.liveCount > 0
+                                  ? 'text-[#5ce1d4]'
+                                  : node.recentCount > 0
+                                  ? 'text-[#eab867]'
+                                  : 'text-[#8fa8c2]'
                               }`}
                               aria-hidden="true"
                             >
-                              {node.liveCount > 0 ? '●' : '◆'}
+                              {node.liveCount > 0 ? '●' : node.recentCount > 0 ? '◆' : '◎'}
                             </span>
                             <strong className="truncate text-xs font-medium text-[#f0f4f8]">
                               {node.city}
+                              {hasRegionSub ? `, ${node.region}` : ''}
                             </strong>
                             <span className="shrink-0 font-mono text-[10px] text-[#8f9cab]">
                               {node.countryCode}
@@ -688,13 +751,23 @@ export function GlobalRelayMapModal({
                             <span className="block text-xs font-semibold text-[#5ce1d4]">
                               {node.liveCount} live
                             </span>
-                          ) : (
+                          ) : node.recentCount > 0 ? (
                             <span className="block text-xs font-semibold text-[#eab867]">
                               {node.recentCount}
                             </span>
+                          ) : (
+                            <span className="block text-xs font-semibold text-[#9ab0c7]">
+                              {node.historicalCount}
+                            </span>
                           )}
                           <span className="block text-[10px] text-[#8f9cab]">
-                            {node.liveCount > 0 ? `${node.recentCount} / 24h` : '24h total'}
+                            {node.liveCount > 0
+                              ? `${node.historicalCount} total`
+                              : node.recentCount > 0
+                              ? node.historicalCount > node.recentCount
+                                ? `24h · ${node.historicalCount} total`
+                                : '24h total'
+                              : 'archived'}
                           </span>
                         </div>
                       </button>

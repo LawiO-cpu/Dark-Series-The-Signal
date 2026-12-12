@@ -902,6 +902,7 @@ async function startServer(): Promise<void> {
         id: string;
         countryCode: string;
         countryName: string;
+        region?: string;
         city: string;
         lat: number;
         lng: number;
@@ -917,6 +918,7 @@ async function startServer(): Promise<void> {
         id: bucket.id,
         countryCode: bucket.countryCode,
         countryName: bucket.countryName,
+        region: bucket.region,
         city: bucket.city,
         lat: bucket.lat,
         lng: bucket.lng,
@@ -936,6 +938,7 @@ async function startServer(): Promise<void> {
           id,
           countryCode: session.geo.countryCode,
           countryName: session.geo.countryName,
+          region: session.geo.region,
           city: session.geo.city,
           lat: session.geo.lat,
           lng: session.geo.lng,
@@ -945,6 +948,8 @@ async function startServer(): Promise<void> {
           lastSeenAtMs: session.lastSeenAt,
         };
         nodeMap.set(id, node);
+      } else if (!node.region && session.geo.region) {
+        node.region = session.geo.region;
       }
       node.liveCount += 1;
       node.recentCount = Math.max(node.recentCount, node.liveCount);
@@ -968,11 +973,13 @@ async function startServer(): Promise<void> {
           id: n.id,
           countryCode: n.countryCode,
           countryName: n.countryName,
+          region: resolveReadableRegion(n.region, n.countryCode, undefined, n.city),
           city: n.city,
           lat: n.lat,
           lng: n.lng,
           liveCount: n.liveCount,
           recentCount: n.recentCount,
+          historicalCount: n.recentCount,
           topEpisode: topEpEntry?.[0] || 's1e1',
           lastSeenAt: new Date(n.lastSeenAtMs).toISOString(),
         };

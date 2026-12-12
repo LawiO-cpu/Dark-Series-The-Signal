@@ -142,6 +142,7 @@ import {
 } from '../src/data/geoHubs';
 import {
   aggregateCloudTelemetry,
+  buildGlobalRelayMapFromBeacons,
   buildHistoricalActivitySeries,
   getDefaultGranularityForRange,
   mergeLandingGeo,
@@ -1651,6 +1652,84 @@ test('Landing page geography helpers, region breakdown, Homepage -> Play convers
   assert.equal(histAgg.landingGeo.regions['California, US'], 1);
   assert.equal(histAgg.sessionGeoById.hs1?.region, 'California');
   assert.equal(histAgg.sessionGeoById.hs1?.city, 'San Francisco');
+
+  const relayNowMs = Date.parse('2026-12-12T12:00:00.000Z');
+  const relayBeacons = [
+    {
+      countryCode: 'US',
+      countryName: 'United States',
+      city: 'San Francisco',
+      lat: 37.8,
+      lng: -122.4,
+      episodeId: 's1e2',
+      createdAtMs: relayNowMs - 14 * 86_400_000,
+    },
+    {
+      countryCode: 'KE',
+      countryName: 'Kenya',
+      city: 'Nairobi',
+      lat: -1.3,
+      lng: 36.8,
+      episodeId: 's1e1',
+      createdAtMs: relayNowMs - 5 * 86_400_000,
+    },
+    {
+      countryCode: 'DE',
+      countryName: 'Germany',
+      region: 'Berlin',
+      city: 'Berlin',
+      lat: 52.5,
+      lng: 13.4,
+      episodeId: 's2e1',
+      createdAtMs: relayNowMs - 2 * 3_600_000,
+    },
+  ];
+  const relayAll = buildGlobalRelayMapFromBeacons({
+    expressNodes: [
+      {
+        id: 'DE_berlin_52.5_13.4',
+        countryCode: 'DE',
+        countryName: 'Germany',
+        region: 'Berlin',
+        city: 'Berlin',
+        lat: 52.5,
+        lng: 13.4,
+        liveCount: 1,
+        recentCount: 1,
+        historicalCount: 1,
+        topEpisode: 's2e1',
+        lastSeenAt: new Date(relayNowMs - 10_000).toISOString(),
+      },
+    ],
+    expressLiveCount: 1,
+    beacons: relayBeacons,
+    expressOk: true,
+    cloudOk: true,
+    range: 'all',
+    nowMs: relayNowMs,
+  });
+  assert.equal(relayAll.nodes.length, 3, 'All-history relay map must include older launched regions');
+  assert.equal(relayAll.countriesCount, 3);
+  assert.equal(relayAll.liveCount, 1);
+  assert.equal(relayAll.recentCount, 1);
+  assert.equal(relayAll.historicalCount, 3);
+  const sfRelay = relayAll.nodes.find((n) => n.city === 'San Francisco');
+  const nboRelay = relayAll.nodes.find((n) => n.city === 'Nairobi');
+  assert.equal(sfRelay?.region, 'California');
+  assert.equal(sfRelay?.recentCount, 0);
+  assert.equal(sfRelay?.historicalCount, 1);
+  assert.equal(nboRelay?.region, 'Nairobi Area');
+
+  const relay24h = buildGlobalRelayMapFromBeacons({
+    expressNodes: [],
+    expressLiveCount: 0,
+    beacons: relayBeacons,
+    cloudOk: true,
+    range: '24h',
+    nowMs: relayNowMs,
+  });
+  assert.equal(relay24h.nodes.length, 1, '24h window should only include nodes inside last 24h');
+  assert.equal(relay24h.nodes[0].city, 'Berlin');
 });
 
 console.log(`\nAll ${passed} integrity & logic suites passed.`);

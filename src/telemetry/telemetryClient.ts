@@ -19,6 +19,13 @@ import {
   roundCoarseCoord,
   type CoarseGeoHub,
 } from '../data/geoHubs';
+import {
+  buildGlobalRelayMapFromBeacons,
+  type GlobalRelayMapData,
+  type GlobalRelayNode,
+  type GlobalRelayRange,
+  type WorldSignalBeaconInput,
+} from './telemetryHistorical';
 
 export type TelemetryEventType =
   | 'session_start'
@@ -526,39 +533,19 @@ export function trackFunnelStep(
   });
 }
 
-export interface GlobalRelayNode {
-  id: string;
-  countryCode: string;
-  countryName: string;
-  region?: string;
-  city: string;
-  lat: number;
-  lng: number;
-  liveCount: number;
-  recentCount: number;
-  topEpisode: string;
-  lastSeenAt: string;
-}
+export type { GlobalRelayMapData, GlobalRelayNode, GlobalRelayRange };
 
-export interface GlobalRelayMapData {
-  generatedAt: string;
-  liveCount: number;
-  recentCount: number;
-  countriesCount: number;
-  nodes: GlobalRelayNode[];
-  source: 'hybrid' | 'express' | 'cloud';
-}
-
-function makeClientBucketId(countryCode: string, city: string, lat: number, lng: number): string {
-  const safeCity = city.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 24) || 'hub';
-  return `${countryCode}_${safeCity}_${roundCoarseCoord(lat).toFixed(1)}_${roundCoarseCoord(lng).toFixed(1)}`;
-}
-
-export async function fetchGlobalRelayMap(): Promise<GlobalRelayMapData> {
-  const merged = new Map<string, GlobalRelayNode>();
+export async function fetchGlobalRelayMap(options?: {
+  range?: GlobalRelayRange;
+  docLimit?: number;
+}): Promise<GlobalRelayMapData> {
+  const range = options?.range ?? 'all';
+  const docLimit = Math.max(100, Math.min(2000, options?.docLimit ?? 1200));
+  const nowMs = Date.now();
   let expressOk = false;
   let cloudOk = false;
   let expressLiveCount = 0;
+  let expressNodes: GlobalRelayNode[] = [];
 
   // 1. Fetch live + recent 24h clusters from Express first-party backend
   try {
@@ -573,98 +560,63 @@ export async function fetchGlobalRelayMap(): Promise<GlobalRelayMapData> {
       };
       expressOk = true;
       expressLiveCount = payload.liveCount || 0;
-      for (const n of payload.nodes || []) {
-        merged.set(n.id, { ...n });
-      }
+      expressNodes = payload.nodes || [];
     }
   } catch {
     // Express unavailable (e.g. offline mode)
   }
 
-  // 2. Merge recent 24h immutable beacons from Firestore (survives Cloud Run cold restarts)
+  // 2. Merge immutable world_signals beacons from Firestore (historical + recent 24h)
+  const beacons: WorldSignalBeaconInput[] = [];
   try {
-    const since = Timestamp.fromMillis(Date.now() - 24 * 60 * 60 * 1000);
+    const sinceMs =
+      range === '24h'
+        ? nowMs - 24 * 60 * 60 * 1000
+        : range === '30d'
+        ? nowMs - 30 * 24 * 60 * 60 * 1000
+        : 0;
     const q = query(
       collection(db, 'world_signals'),
-      where('createdAt', '>=', since),
+      where('createdAt', '>=', Timestamp.fromMillis(sinceMs)),
       orderBy('createdAt', 'desc'),
-      limit(120),
+      limit(docLimit),
     );
     const snap = await getDocs(q);
     cloudOk = true;
-    const cloudBucketCounts = new Map<string, { count: number; lastMs: number; ep: string }>();
 
     snap.forEach((docSnap) => {
       const d = docSnap.data() as {
         countryCode?: string;
         countryName?: string;
+        region?: string;
         city?: string;
         lat?: number;
         lng?: number;
         episodeId?: string;
         createdAt?: { toMillis?: () => number };
       };
-      if (!d.countryCode || !d.city || typeof d.lat !== 'number' || typeof d.lng !== 'number') return;
-      const lat = roundCoarseCoord(d.lat);
-      const lng = roundCoarseCoord(d.lng);
-      const id = makeClientBucketId(d.countryCode, d.city, lat, lng);
-      const createdMs = d.createdAt?.toMillis?.() ?? Date.now();
-      const prev = cloudBucketCounts.get(id);
-      if (prev) {
-        prev.count += 1;
-        if (createdMs > prev.lastMs) {
-          prev.lastMs = createdMs;
-          prev.ep = d.episodeId || prev.ep;
-        }
-      } else {
-        cloudBucketCounts.set(id, { count: 1, lastMs: createdMs, ep: d.episodeId || 's1e1' });
-      }
-
-      if (!merged.has(id)) {
-        merged.set(id, {
-          id,
-          countryCode: d.countryCode,
-          countryName: d.countryName || getCountryName(d.countryCode),
-          city: d.city,
-          lat,
-          lng,
-          liveCount: 0,
-          recentCount: 1,
-          topEpisode: d.episodeId || 's1e1',
-          lastSeenAt: new Date(createdMs).toISOString(),
-        });
-      }
+      beacons.push({
+        countryCode: d.countryCode,
+        countryName: d.countryName,
+        region: d.region,
+        city: d.city,
+        lat: d.lat,
+        lng: d.lng,
+        episodeId: d.episodeId,
+        createdAtMs: d.createdAt?.toMillis?.() ?? nowMs,
+      });
     });
-
-    for (const [id, info] of cloudBucketCounts.entries()) {
-      const existing = merged.get(id);
-      if (existing) {
-        existing.recentCount = Math.max(existing.recentCount, info.count, existing.liveCount);
-        const existingMs = Date.parse(existing.lastSeenAt) || 0;
-        if (info.lastMs > existingMs) {
-          existing.lastSeenAt = new Date(info.lastMs).toISOString();
-          existing.topEpisode = info.ep;
-        }
-      }
-    }
   } catch {
-    // Firestore query may fail offline or if composite index is building; fall back cleanly to Express
+    // Firestore query may fail offline; fall back cleanly to Express
   }
 
-  const nodes = Array.from(merged.values())
-    .sort((a, b) => b.liveCount - a.liveCount || b.recentCount - a.recentCount)
-    .slice(0, 180);
-
-  const countries = new Set(nodes.map((n) => n.countryCode));
-  const recentTotal = nodes.reduce((acc, n) => acc + n.recentCount, 0);
-  const liveTotal = Math.max(expressLiveCount, nodes.reduce((acc, n) => acc + n.liveCount, 0));
-
-  return {
-    generatedAt: new Date().toISOString(),
-    liveCount: liveTotal,
-    recentCount: recentTotal,
-    countriesCount: countries.size,
-    nodes,
-    source: expressOk && cloudOk ? 'hybrid' : expressOk ? 'express' : 'cloud',
-  };
+  return buildGlobalRelayMapFromBeacons({
+    expressNodes,
+    expressLiveCount,
+    beacons,
+    expressOk,
+    cloudOk,
+    range,
+    nowMs,
+  });
 }

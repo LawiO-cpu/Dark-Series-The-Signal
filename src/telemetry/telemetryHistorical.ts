@@ -3,6 +3,7 @@ import {
   getCountryName,
   getMacroRegion,
   resolveReadableRegion,
+  roundCoarseCoord,
 } from '../data/geoHubs';
 import type {
   AcquisitionFunnelData,
@@ -1053,3 +1054,212 @@ export function buildHourlyHeatmapProfile(params: {
 
   return { slots, isAggregateProfile: true };
 }
+
+export type GlobalRelayRange = '24h' | '30d' | 'all';
+
+export interface GlobalRelayNode {
+  id: string;
+  countryCode: string;
+  countryName: string;
+  region?: string;
+  city: string;
+  lat: number;
+  lng: number;
+  liveCount: number;
+  recentCount: number;
+  historicalCount: number;
+  topEpisode: string;
+  lastSeenAt: string;
+}
+
+export interface GlobalRelayMapData {
+  generatedAt: string;
+  liveCount: number;
+  recentCount: number;
+  historicalCount: number;
+  countriesCount: number;
+  nodes: GlobalRelayNode[];
+  source: 'hybrid' | 'express' | 'cloud';
+  range: GlobalRelayRange;
+}
+
+export interface WorldSignalBeaconInput {
+  countryCode?: string;
+  countryName?: string;
+  region?: string;
+  city?: string;
+  lat?: number;
+  lng?: number;
+  episodeId?: string;
+  createdAtMs?: number;
+}
+
+export function makeRelayBucketId(countryCode: string, city: string, lat: number, lng: number): string {
+  const safeCity =
+    city
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-|-$/g, '')
+      .slice(0, 24) || 'hub';
+  return `${countryCode.toUpperCase()}_${safeCity}_${roundCoarseCoord(lat).toFixed(1)}_${roundCoarseCoord(lng).toFixed(1)}`;
+}
+
+export function buildGlobalRelayMapFromBeacons(params: {
+  expressNodes?: GlobalRelayNode[];
+  expressLiveCount?: number;
+  beacons: WorldSignalBeaconInput[];
+  expressOk?: boolean;
+  cloudOk?: boolean;
+  range?: GlobalRelayRange;
+  nowMs?: number;
+}): GlobalRelayMapData {
+  const {
+    expressNodes = [],
+    expressLiveCount = 0,
+    beacons,
+    expressOk = false,
+    cloudOk = false,
+    range = 'all',
+    nowMs = Date.now(),
+  } = params;
+
+  const recentCutoffMs = nowMs - 86_400_000;
+  const rangeCutoffMs =
+    range === '24h'
+      ? recentCutoffMs
+      : range === '30d'
+      ? nowMs - 30 * 86_400_000
+      : 0;
+
+  const merged = new Map<string, GlobalRelayNode>();
+
+  for (const n of expressNodes) {
+    const cc = (n.countryCode || '').trim().toUpperCase();
+    const resolvedRegion = resolveReadableRegion(n.region, cc, undefined, n.city);
+    const live = n.liveCount || 0;
+    const recent = Math.max(n.recentCount || 0, live);
+    const historical = Math.max(n.historicalCount || 0, recent);
+    merged.set(n.id, {
+      ...n,
+      countryCode: cc || n.countryCode,
+      countryName: n.countryName || getCountryName(cc),
+      region: resolvedRegion,
+      liveCount: live,
+      recentCount: recent,
+      historicalCount: historical,
+    });
+  }
+
+  const cloudBuckets = new Map<
+    string,
+    {
+      count24h: number;
+      countTotal: number;
+      lastMs: number;
+      ep: string;
+      region?: string;
+    }
+  >();
+
+  for (const b of beacons) {
+    if (!b.countryCode || !b.city || typeof b.lat !== 'number' || typeof b.lng !== 'number') {
+      continue;
+    }
+    const createdMs = typeof b.createdAtMs === 'number' && Number.isFinite(b.createdAtMs) ? b.createdAtMs : nowMs;
+    if (rangeCutoffMs > 0 && createdMs < rangeCutoffMs) continue;
+
+    const cc = b.countryCode.trim().toUpperCase();
+    const lat = roundCoarseCoord(b.lat);
+    const lng = roundCoarseCoord(b.lng);
+    const id = makeRelayBucketId(cc, b.city, lat, lng);
+    const is24h = createdMs >= recentCutoffMs;
+    const resolvedRegion = resolveReadableRegion(b.region, cc, undefined, b.city);
+
+    const prev = cloudBuckets.get(id);
+    if (prev) {
+      prev.countTotal += 1;
+      if (is24h) prev.count24h += 1;
+      if (!prev.region && resolvedRegion) prev.region = resolvedRegion;
+      if (createdMs > prev.lastMs) {
+        prev.lastMs = createdMs;
+        prev.ep = b.episodeId || prev.ep;
+      }
+    } else {
+      cloudBuckets.set(id, {
+        count24h: is24h ? 1 : 0,
+        countTotal: 1,
+        lastMs: createdMs,
+        ep: b.episodeId || 's1e1',
+        region: resolvedRegion,
+      });
+    }
+
+    if (!merged.has(id)) {
+      merged.set(id, {
+        id,
+        countryCode: cc,
+        countryName: b.countryName || getCountryName(cc),
+        region: resolvedRegion,
+        city: b.city,
+        lat,
+        lng,
+        liveCount: 0,
+        recentCount: is24h ? 1 : 0,
+        historicalCount: 1,
+        topEpisode: b.episodeId || 's1e1',
+        lastSeenAt: new Date(createdMs).toISOString(),
+      });
+    }
+  }
+
+  for (const [id, info] of cloudBuckets.entries()) {
+    const existing = merged.get(id);
+    if (!existing) continue;
+    existing.recentCount = Math.max(existing.recentCount, info.count24h, existing.liveCount);
+    existing.historicalCount = Math.max(
+      existing.historicalCount,
+      info.countTotal,
+      existing.recentCount,
+      existing.liveCount,
+    );
+    if (!existing.region && info.region) {
+      existing.region = info.region;
+    }
+    const existingMs = Date.parse(existing.lastSeenAt) || 0;
+    if (info.lastMs > existingMs) {
+      existing.lastSeenAt = new Date(info.lastMs).toISOString();
+      existing.topEpisode = info.ep;
+    }
+  }
+
+  const filtered = Array.from(merged.values()).filter((n) => {
+    if (range === '24h') return n.liveCount > 0 || n.recentCount > 0;
+    return n.liveCount > 0 || n.recentCount > 0 || n.historicalCount > 0;
+  });
+
+  const nodes = filtered
+    .sort((a, b) => {
+      if (b.liveCount !== a.liveCount) return b.liveCount - a.liveCount;
+      if (b.recentCount !== a.recentCount) return b.recentCount - a.recentCount;
+      if (b.historicalCount !== a.historicalCount) return b.historicalCount - a.historicalCount;
+      return (Date.parse(b.lastSeenAt) || 0) - (Date.parse(a.lastSeenAt) || 0);
+    })
+    .slice(0, 220);
+
+  const countries = new Set(nodes.map((n) => n.countryCode));
+  const recentTotal = nodes.reduce((acc, n) => acc + n.recentCount, 0);
+  const historicalTotal = nodes.reduce((acc, n) => acc + n.historicalCount, 0);
+  const liveTotal = Math.max(expressLiveCount, nodes.reduce((acc, n) => acc + n.liveCount, 0));
+
+  return {
+    generatedAt: new Date(nowMs).toISOString(),
+    liveCount: liveTotal,
+    recentCount: recentTotal,
+    historicalCount: historicalTotal,
+    countriesCount: countries.size,
+    nodes,
+    source: expressOk && cloudOk ? 'hybrid' : expressOk ? 'express' : 'cloud',
+    range,
+  };
+}
+

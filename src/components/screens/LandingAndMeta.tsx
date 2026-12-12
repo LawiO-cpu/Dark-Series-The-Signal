@@ -119,7 +119,7 @@ export function LandingScreen({
 
   useEffect(() => {
     let active = true;
-    void fetchGlobalRelayMap()
+    void fetchGlobalRelayMap({ range: 'all', docLimit: 300 })
       .then((data) => {
         if (active) setRelaySummary(data);
       })
@@ -234,6 +234,8 @@ export function LandingScreen({
                   ? ` · ${relaySummary.liveCount} live`
                   : relaySummary && relaySummary.recentCount > 0
                   ? ` · ${relaySummary.recentCount} active`
+                  : relaySummary && relaySummary.countriesCount > 0
+                  ? ` · ${relaySummary.countriesCount} region${relaySummary.countriesCount === 1 ? '' : 's'}`
                   : ''}
               </span>
             </button>
@@ -486,7 +488,11 @@ export function LandingScreen({
               {hasSave
                 ? `Saved · ${state.lastSavedAt ?? 'Active'}`
                 : topRelayNode
-                ? `Latest relay: ${topRelayNode.city}, ${topRelayNode.countryCode}${topRelayEp ? ` · ${topRelayEp.code}` : ''}`
+                ? `Latest relay: ${topRelayNode.city}${
+                    topRelayNode.region && topRelayNode.region.toLowerCase() !== topRelayNode.city.toLowerCase()
+                      ? `, ${topRelayNode.region}`
+                      : ''
+                  }, ${topRelayNode.countryCode}${topRelayEp ? ` · ${topRelayEp.code}` : ''}`
                 : 'Offline local autosave'}
             </span>
           </div>

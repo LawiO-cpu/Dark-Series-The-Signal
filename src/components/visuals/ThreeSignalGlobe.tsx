@@ -161,17 +161,30 @@ export function ThreeSignalGlobe({
     const visibleSlice = nodes.slice(0, isSoftware ? 45 : 90);
     visibleSlice.forEach((node) => {
       const isLive = node.liveCount > 0;
+      const isRecent24h = !isLive && node.recentCount > 0;
       const isSelf = Boolean(
         clientGeo &&
           clientGeo.countryCode === node.countryCode &&
           clientGeo.city.toLowerCase() === node.city.toLowerCase(),
       );
       const pos = latLngToVec3(node.lat, node.lng, GLOBE_RADIUS * 1.02);
-      const scale = isLive ? 1.25 : 0.92;
+      const scale = isLive ? 1.25 : isRecent24h ? 0.96 : 0.8;
       const mat = new THREE.MeshStandardMaterial({
-        color: isSelf ? '#f8fafc' : isLive ? '#5ce1d4' : '#eab867',
-        emissive: isSelf ? '#eab867' : isLive ? '#5ce1d4' : '#d99b43',
-        emissiveIntensity: isLive ? 0.95 : 0.65,
+        color: isSelf
+          ? '#f8fafc'
+          : isLive
+          ? '#5ce1d4'
+          : isRecent24h
+          ? '#eab867'
+          : '#9ab0c7',
+        emissive: isSelf
+          ? '#eab867'
+          : isLive
+          ? '#5ce1d4'
+          : isRecent24h
+          ? '#d99b43'
+          : '#5c7896',
+        emissiveIntensity: isLive ? 0.95 : isRecent24h ? 0.68 : 0.45,
         roughness: 0.25,
         metalness: 0.35,
       });
@@ -199,10 +212,11 @@ export function ThreeSignalGlobe({
         const pts = curve.getPoints(24);
         const arcGeo = new THREE.BufferGeometry().setFromPoints(pts);
         const arcLive = anchor.liveCount > 0 && target.liveCount > 0;
+        const arcRecent = !arcLive && (anchor.recentCount > 0 || target.recentCount > 0);
         const arcMat = new THREE.LineBasicMaterial({
-          color: arcLive ? '#5ce1d4' : '#eab867',
+          color: arcLive ? '#5ce1d4' : arcRecent ? '#eab867' : '#738ca6',
           transparent: true,
-          opacity: arcLive ? 0.55 : 0.25,
+          opacity: arcLive ? 0.55 : arcRecent ? 0.26 : 0.18,
         });
         const line = new THREE.Line(arcGeo, arcMat);
         globeGroup.add(line);
