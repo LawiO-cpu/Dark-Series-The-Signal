@@ -816,10 +816,10 @@ summary:focus-visible,
   background: #3d4d64;
 }
 
-/* Height-aware desktop viewport lock: short viewports (<660px tall) scroll naturally instead of clipping */
-@media (min-width: 1024px) and (min-height: 660px) {
+/* Height-aware desktop viewport lock: only very short viewports (<480px tall) scroll instead of clipping */
+@media (min-width: 1024px) and (min-height: 480px) {
   .viewport-lock-lg {
-    height: calc(100dvh - 56px);
+    height: calc(100dvh - 57px);
     overflow: hidden;
   }
 

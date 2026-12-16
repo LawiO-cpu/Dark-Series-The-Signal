@@ -3290,7 +3290,7 @@ export default function App() {
         {/* ========================= ACTIVE GAME SCREEN ========================= */}
         {screen === 'game' && (
           <div
-            className={`mx-auto flex w-full min-w-0 max-w-[1600px] min-h-[calc(100dvh-56px)] pb-16 lg:pb-0 ${
+            className={`mx-auto flex w-full min-w-0 max-w-[1600px] min-h-[calc(100dvh-57px)] pb-16 lg:pb-0 ${
               panel === 'storyPanel' && (settings.layoutMode ?? 'stage') !== 'feed'
                 ? 'viewport-lock-lg'
                 : ''
@@ -3298,7 +3298,7 @@ export default function App() {
           >
             {/* Desktop Sidebar */}
             <aside
-              className={`relative hidden lg:flex min-h-0 flex-col justify-between border-r border-[#1f2937] bg-[#090d13] transition-all duration-200 shrink-0 ${
+              className={`relative hidden lg:flex lg:h-full min-h-0 flex-col justify-between border-r border-[#1f2937] bg-[#090d13] transition-all duration-200 shrink-0 ${
                 sidebarCollapsed ? 'w-[72px]' : 'w-[240px]'
               }`}
             >

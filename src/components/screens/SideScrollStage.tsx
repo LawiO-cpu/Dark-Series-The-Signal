@@ -25,7 +25,6 @@ import type {
   TemporalEchoDef,
 } from '../../data/psychologicalData';
 import type { HiddenInkDecal } from '../../data/immersiveSystems';
-import { PEOPLE } from '../../data/world';
 import { EPISODES } from '../../data/episodes';
 import { SceneArt } from '../visuals/SceneArt';
 import { SceneAtmosphere, type ScenePropStates } from '../visuals/SceneAtmosphere';
@@ -711,8 +710,8 @@ export function SideScrollStage({
 
   // Determine in-world NPC placement (only rendered inside their anchored room) & puzzle hardware node placement
   const showNpc = hasDialogue && currentRoomId === npcRoomId;
-  const npcX = 72;
-  const puzzleNodeX = nextRoom ? 83 : 88;
+  const npcX = 56;
+  const puzzleNodeX = nextRoom ? 78 : 82;
 
   const worldTargets = useMemo<WorldTarget[]>(() => {
     const items: WorldTarget[] = [];
@@ -769,7 +768,7 @@ export function SideScrollStage({
       items.push({
         kind: 'portal',
         id: `portal_prev_${prevRoom.id}`,
-        x: 6,
+        x: 5,
         y: 72,
         label: prevRoom.name,
         roomId: prevRoom.id,
@@ -779,7 +778,7 @@ export function SideScrollStage({
       items.push({
         kind: 'portal',
         id: `portal_next_${nextRoom.id}`,
-        x: 94,
+        x: 95,
         y: 72,
         label: nextRoom.name,
         roomId: nextRoom.id,
@@ -1041,7 +1040,7 @@ export function SideScrollStage({
   }, [modalBlocked, overlay, nearestTarget, executeWorldTarget]);
 
   // Panoramic world camera horizontal pan proportional to stageWidthPct
-  const scrollT = useMemo(() => Math.max(0, Math.min(1, (playerX - 8) / 84)), [playerX]);
+  const scrollT = useMemo(() => Math.max(0, Math.min(1, (playerX - 14) / 72)), [playerX]);
   const worldScale = stageWidthPct / 100;
   const maxPanPct = ((stageWidthPct - 100) / stageWidthPct) * 100;
   const worldPanPct = reducedMotion ? -maxPanPct * 0.5 : -scrollT * maxPanPct;
@@ -1114,14 +1113,14 @@ export function SideScrollStage({
   const legSwing = isWalking ? Math.sin(stridePhase) * 18 : 0;
   const bodyBob = isWalking ? Math.abs(Math.sin(stridePhase)) * -2.2 : 0;
 
-  const dialogueCameraLiftPct = overlay === 'dialogue' && !reducedMotion ? -13 : 0;
+  const dialogueCameraLiftPct = overlay === 'dialogue' && !reducedMotion ? -10.5 : 0;
 
   return (
     <div
       ref={stageOuterRef}
       onPointerMove={handleStagePointerMove}
       onClick={handleStageBackgroundClick}
-      className="relative h-[calc(100dvh-92px)] min-h-[360px] w-full overflow-hidden bg-[#05070b] select-none sm:min-h-[440px] lg:h-full lg:min-h-0"
+      className="relative h-[calc(100dvh-113px)] min-h-[320px] w-full overflow-hidden bg-[#05070b] select-none sm:min-h-[380px] lg:h-full lg:min-h-0"
     >
       {/* PANORAMIC 2D SIDE-SCROLLING WORLD STAGE */}
       <div
@@ -1273,15 +1272,15 @@ export function SideScrollStage({
         {showNpc && (() => {
           const isNpcEcho =
             speakerId === 'operator' || /ECHO|INTERCOM|PLAYBACK/i.test(dialogueContext ?? '');
-          const isNpcNear = Math.abs(playerX - npcX) <= 16.5;
-          const npcPersonSummary = PEOPLE.find((p) => p.id === speakerId)?.summary;
+          const isNpcNear = Math.abs(playerX - npcX) <= 15;
           const activeSpeechSnippet =
             overlay === 'dialogue'
               ? dialogueBubbleLine
-              : isNpcNear
-              ? activeDialogueText ?? npcPersonSummary ?? null
+              : !dialogueFinished && isNpcNear
+              ? activeDialogueText ?? null
               : null;
-          const showSpeechBubble = Boolean(activeSpeechSnippet) && overlay !== 'puzzle' && overlay !== 'decide' && overlay !== 'brief';
+          const showSpeechBubble =
+            Boolean(activeSpeechSnippet) && overlay !== 'puzzle' && overlay !== 'decide' && overlay !== 'brief';
 
           return (
             <button
@@ -1292,23 +1291,25 @@ export function SideScrollStage({
               }}
               style={{ left: `${npcX}%`, top: `${GROUND_Y_PCT}%` }}
               aria-label={`Speak with ${speakerName}`}
-              className="group absolute z-20 -translate-x-1/2 -translate-y-full pb-1 focus-visible:outline-none"
+              className={`group absolute -translate-x-1/2 -translate-y-full pb-1 focus-visible:outline-none ${
+                showSpeechBubble ? 'z-30' : 'z-20'
+              }`}
             >
               {/* Diegetic In-World Speech Bubble (Proximity Whisper or Live Conversation) */}
               {showSpeechBubble && (
                 <div
-                  className={`pointer-events-none mb-2 max-w-[235px] sm:max-w-[290px] border px-3 py-2 text-left shadow-[0_12px_28px_rgba(0,0,0,0.9)] backdrop-blur-md transition-all ${
+                  className={`pointer-events-none mx-auto mb-2 w-max max-w-[205px] sm:max-w-[250px] border px-3 py-2 text-left shadow-[0_12px_28px_rgba(0,0,0,0.92)] backdrop-blur-md transition-all ${
                     isNpcEcho
-                      ? 'border-[#70d6d1]/75 bg-[#07161b]/95 text-[#dffaf6]'
-                      : 'border-[#eab867]/80 bg-[#0d1016]/95 text-[#f7f2e7]'
+                      ? 'border-[#70d6d1]/80 bg-[#07161b]/96 text-[#dffaf6]'
+                      : 'border-[#eab867]/85 bg-[#0d1016]/96 text-[#f7f2e7]'
                   }`}
                 >
                   <div className="mb-0.5 flex items-center justify-between gap-2 font-mono text-[9px] tracking-wider uppercase">
-                    <span className={isNpcEcho ? 'text-[#70d6d1]' : 'text-[#eab867]'}>
-                      {overlay === 'dialogue' ? dialogueBubbleSpeaker ?? speakerName : dialogueContext ?? speakerRole ?? speakerName}
+                    <span className={`truncate ${isNpcEcho ? 'text-[#70d6d1]' : 'text-[#eab867]'}`}>
+                      {overlay === 'dialogue' ? dialogueBubbleSpeaker ?? speakerName : speakerName}
                     </span>
                     {overlay === 'none' && (
-                      <span className="border border-[#eab867]/60 bg-[#eab867]/15 px-1 text-[8px] font-bold text-[#f7dfad]">
+                      <span className="shrink-0 border border-[#eab867]/60 bg-[#eab867]/15 px-1 text-[8px] font-bold text-[#f7dfad]">
                         E · TALK
                       </span>
                     )}
@@ -1352,7 +1353,7 @@ export function SideScrollStage({
                   </span>
                 )}
                 <MessageSquare className={`h-3 w-3 shrink-0 ${isNpcEcho ? 'text-[#70d6d1]' : 'text-[#eab867]'}`} />
-                <span>
+                <span className="max-w-[155px] truncate">
                   {isNpcEcho
                     ? `${speakerName} · Signal`
                     : dialogueFinished
@@ -1381,7 +1382,9 @@ export function SideScrollStage({
           }}
           style={{ left: `${puzzleNodeX}%`, top: `${GROUND_Y_PCT}%` }}
           aria-label={decisionReady ? 'Broadcast episode decision' : `Open puzzle: ${episode.puzzle.title}`}
-          className="group absolute z-20 -translate-x-1/2 -translate-y-full pb-1 focus-visible:outline-none"
+          className={`group absolute -translate-x-1/2 -translate-y-full pb-1 focus-visible:outline-none ${
+            nearestTarget?.kind === 'puzzle' ? 'z-25' : 'z-20'
+          }`}
         >
           <div
             className={`mb-2 flex items-center gap-1.5 border px-2.5 py-1 font-mono text-[10px] whitespace-nowrap shadow-[0_8px_20px_rgba(0,0,0,0.85)] backdrop-blur-sm transition-all ${
@@ -1398,7 +1401,7 @@ export function SideScrollStage({
               </span>
             )}
             <Puzzle className="h-3 w-3 shrink-0" />
-            <span>
+            <span className="max-w-[175px] truncate">
               {chosenChoice
                 ? 'Decision Logged'
                 : decisionReady
@@ -1497,8 +1500,8 @@ export function SideScrollStage({
               style={{ left: `${clampedX}%`, top: `${clampedY}%` }}
               aria-label={fullLabel}
               className={`group absolute -translate-x-1/2 -translate-y-1/2 flex h-11 w-11 items-center justify-center rounded-full transition-all focus-visible:outline-none ${
-                isSpotlit || isNear ? 'z-25 scale-110' : 'z-20'
-              }`}
+                isSpotlit || isNear ? 'z-25 scale-110' : done ? 'z-10' : 'z-15'
+              } ${overlay === 'dialogue' && done && !isSpotlit ? 'opacity-35' : ''}`}
             >
               {/* Sonar / Spotlight Pulse Ring */}
               {(pulseActive && !done) || isSpotlit ? (
@@ -1579,70 +1582,6 @@ export function SideScrollStage({
           );
         })}
 
-        {/* ROOM EDGE DOORWAY PORTALS WITH CLUE & CONTACT INDICATORS */}
-        {prevRoom && (() => {
-          const meta = getRoomPortalMeta(prevRoom.id);
-          return (
-            <button
-              type="button"
-              onClick={() => {
-                const t = worldTargets.find((w) => w.kind === 'portal' && w.roomId === prevRoom.id);
-                if (t) triggerOrWalkToTarget(t);
-              }}
-              style={{ left: '5%', top: `${GROUND_Y_PCT - 12}%` }}
-              className="group absolute z-20 -translate-y-1/2 flex items-center gap-1.5 border border-[#2c3849] bg-[#080c12]/90 px-2.5 py-1.5 font-mono text-[10px] text-[#cbd5e1] shadow-lg backdrop-blur-sm transition-colors hover:border-[#eab867] hover:text-[#f7dfad]"
-            >
-              <ArrowLeft className="h-3.5 w-3.5 text-[#eab867] transition-transform group-hover:-translate-x-0.5" />
-              <span>{prevRoom.name}</span>
-              {meta.remainingClues > 0 ? (
-                <span className="text-[9px] text-[#eab867]">
-                  · {meta.remainingClues} {meta.remainingClues === 1 ? 'clue' : 'clues'}
-                </span>
-              ) : meta.totalClues > 0 ? (
-                <span className="text-[9px] text-[#77c294]" title="All clues inspected">
-                  · ✓
-                </span>
-              ) : null}
-              {meta.hasPendingContact && (
-                <span className="text-[9px] text-[#70d6d1]" title={`${speakerName} waiting in this room`}>
-                  · Talk
-                </span>
-              )}
-            </button>
-          );
-        })()}
-        {nextRoom && (() => {
-          const meta = getRoomPortalMeta(nextRoom.id);
-          return (
-            <button
-              type="button"
-              onClick={() => {
-                const t = worldTargets.find((w) => w.kind === 'portal' && w.roomId === nextRoom.id);
-                if (t) triggerOrWalkToTarget(t);
-              }}
-              style={{ left: '95%', top: `${GROUND_Y_PCT - 12}%` }}
-              className="group absolute z-20 -translate-x-full -translate-y-1/2 flex items-center gap-1.5 border border-[#2c3849] bg-[#080c12]/90 px-2.5 py-1.5 font-mono text-[10px] text-[#cbd5e1] shadow-lg backdrop-blur-sm transition-colors hover:border-[#eab867] hover:text-[#f7dfad]"
-            >
-              {meta.hasPendingContact && (
-                <span className="text-[9px] text-[#70d6d1]" title={`${speakerName} waiting in this room`}>
-                  Talk ·
-                </span>
-              )}
-              {meta.remainingClues > 0 ? (
-                <span className="text-[9px] text-[#eab867]">
-                  {meta.remainingClues} {meta.remainingClues === 1 ? 'clue' : 'clues'} ·
-                </span>
-              ) : meta.totalClues > 0 ? (
-                <span className="text-[9px] text-[#77c294]" title="All clues inspected">
-                  ✓ ·
-                </span>
-              ) : null}
-              <span>{nextRoom.name}</span>
-              <ArrowRight className="h-3.5 w-3.5 text-[#eab867] transition-transform group-hover:translate-x-0.5" />
-            </button>
-          );
-        })()}
-
         {/* WALKABLE 2D INVESTIGATOR CHARACTER */}
         <div
           aria-hidden="true"
@@ -1651,13 +1590,15 @@ export function SideScrollStage({
             top: `${GROUND_Y_PCT}%`,
             transform: `translate(-50%, -100%)`,
           }}
-          className="pointer-events-none absolute z-25 will-change-transform"
+          className={`pointer-events-none absolute will-change-transform ${
+            playerBubbleText ? 'z-30' : 'z-25'
+          }`}
         >
           {/* Two-Way Investigator Reply Speech Bubble */}
           {playerBubbleText && overlay !== 'puzzle' && overlay !== 'decide' && overlay !== 'brief' && (
-            <div className="mb-2 max-w-[215px] sm:max-w-[245px] border border-[#70d6d1]/80 bg-[#071419]/95 px-2.5 py-1.5 text-left shadow-[0_10px_24px_rgba(0,0,0,0.9)] backdrop-blur-md">
+            <div className="mx-auto mb-2 w-max max-w-[205px] sm:max-w-[240px] border border-[#70d6d1]/85 bg-[#071419]/96 px-2.5 py-1.5 text-left shadow-[0_10px_24px_rgba(0,0,0,0.92)] backdrop-blur-md">
               <span className="mb-0.5 block font-mono text-[8px] tracking-widest text-[#70d6d1]">
-                YOU · 1986
+                YOU · {episode.year}
               </span>
               <p className="line-clamp-3 text-[11px] leading-snug text-[#e2f7f5]">
                 “{playerBubbleText}”
@@ -1671,15 +1612,6 @@ export function SideScrollStage({
               >
                 <path d="M1 0 L6 5 L11 0 Z" fill="#071419" stroke="#70d6d1" strokeWidth="1" />
               </svg>
-            </div>
-          )}
-
-          {/* Floating contextual [E] hint directly above character when near an object */}
-          {nearestTarget && overlay === 'none' && !playerBubbleText && (
-            <div className="mb-1 flex justify-center">
-              <span className="border border-[#eab867]/75 bg-[#0a0d14]/92 px-2 py-0.5 font-mono text-[9px] tracking-wider text-[#f7dfad] shadow-lg backdrop-blur-sm">
-                [E] {nearestTarget.label}
-              </span>
             </div>
           )}
 
@@ -1788,7 +1720,7 @@ export function SideScrollStage({
       {/* MINIMAL TOP HUD OVERLAY */}
       <header
         data-stage-ui="true"
-        className="pointer-events-none absolute inset-x-0 top-0 z-30 flex flex-wrap items-start justify-between gap-2 p-2.5 sm:p-3.5"
+        className="pointer-events-none absolute inset-x-0 top-0 z-30 flex flex-wrap items-start justify-between gap-2 bg-gradient-to-b from-[#05070b]/82 via-[#05070b]/35 to-transparent p-2.5 sm:p-3.5"
       >
         {/* Left: Clean Unboxed Location & Progress Slate */}
         <div className="pointer-events-auto flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5 bg-[#070a0f]/78 px-3 py-1.5 backdrop-blur-sm">
@@ -1976,6 +1908,95 @@ export function SideScrollStage({
         </div>
       </header>
 
+      {/* VIEWPORT-ANCHORED ROOM EDGE DOORWAY PORTALS WITH CLUE & CONTACT INDICATORS */}
+      {overlay === 'none' && !activeDiscovery && !activePropNote && (
+        <>
+          {prevRoom && (() => {
+            const meta = getRoomPortalMeta(prevRoom.id);
+            const isNear = nearestTarget?.kind === 'portal' && nearestTarget.roomId === prevRoom.id;
+            return (
+              <button
+                type="button"
+                data-stage-ui="true"
+                onClick={() => {
+                  const t = worldTargets.find((w) => w.kind === 'portal' && w.roomId === prevRoom.id);
+                  if (t) triggerOrWalkToTarget(t);
+                }}
+                className={`group absolute left-3 bottom-12 sm:bottom-13 z-25 flex items-center gap-1.5 border px-2.5 py-1.5 font-mono text-[10px] shadow-lg backdrop-blur-sm transition-colors ${
+                  isNear
+                    ? 'border-[#eab867] bg-[#161108]/95 text-[#f7dfad]'
+                    : 'border-[#2c3849] bg-[#080c12]/88 text-[#cbd5e1] hover:border-[#eab867] hover:text-[#f7dfad]'
+                }`}
+              >
+                <ArrowLeft className="h-3.5 w-3.5 shrink-0 text-[#eab867] transition-transform group-hover:-translate-x-0.5" />
+                {isNear && (
+                  <span className="border border-[#eab867]/80 bg-[#eab867]/20 px-1 text-[9px] font-bold text-[#f7dfad]">
+                    E
+                  </span>
+                )}
+                <span className="max-w-[110px] truncate sm:max-w-none">{prevRoom.name}</span>
+                {meta.remainingClues > 0 ? (
+                  <span className="text-[9px] text-[#eab867]">
+                    · {meta.remainingClues} {meta.remainingClues === 1 ? 'clue' : 'clues'}
+                  </span>
+                ) : meta.totalClues > 0 ? (
+                  <span className="text-[9px] text-[#77c294]" title="All clues inspected">
+                    · ✓
+                  </span>
+                ) : null}
+                {meta.hasPendingContact && (
+                  <span className="text-[9px] text-[#70d6d1]" title={`${speakerName} waiting in this room`}>
+                    · Talk
+                  </span>
+                )}
+              </button>
+            );
+          })()}
+
+          {nextRoom && (() => {
+            const meta = getRoomPortalMeta(nextRoom.id);
+            const isNear = nearestTarget?.kind === 'portal' && nearestTarget.roomId === nextRoom.id;
+            return (
+              <button
+                type="button"
+                data-stage-ui="true"
+                onClick={() => {
+                  const t = worldTargets.find((w) => w.kind === 'portal' && w.roomId === nextRoom.id);
+                  if (t) triggerOrWalkToTarget(t);
+                }}
+                className={`group absolute right-3 bottom-12 sm:bottom-13 z-25 flex items-center gap-1.5 border px-2.5 py-1.5 font-mono text-[10px] shadow-lg backdrop-blur-sm transition-colors ${
+                  isNear
+                    ? 'border-[#eab867] bg-[#161108]/95 text-[#f7dfad]'
+                    : 'border-[#2c3849] bg-[#080c12]/88 text-[#cbd5e1] hover:border-[#eab867] hover:text-[#f7dfad]'
+                }`}
+              >
+                {meta.hasPendingContact && (
+                  <span className="text-[9px] text-[#70d6d1]" title={`${speakerName} waiting in this room`}>
+                    Talk ·
+                  </span>
+                )}
+                {meta.remainingClues > 0 ? (
+                  <span className="text-[9px] text-[#eab867]">
+                    {meta.remainingClues} {meta.remainingClues === 1 ? 'clue' : 'clues'} ·
+                  </span>
+                ) : meta.totalClues > 0 ? (
+                  <span className="text-[9px] text-[#77c294]" title="All clues inspected">
+                    ✓ ·
+                  </span>
+                ) : null}
+                <span className="max-w-[110px] truncate sm:max-w-none">{nextRoom.name}</span>
+                {isNear && (
+                  <span className="border border-[#eab867]/80 bg-[#eab867]/20 px-1 text-[9px] font-bold text-[#f7dfad]">
+                    E
+                  </span>
+                )}
+                <ArrowRight className="h-3.5 w-3.5 shrink-0 text-[#eab867] transition-transform group-hover:translate-x-0.5" />
+              </button>
+            );
+          })()}
+        </>
+      )}
+
       {/* SUBTLE WALK CONTROLS HINT (BOTTOM-LEFT WHEN NO RIBBON IS OPEN) */}
       {overlay === 'none' && !activeDiscovery && !activePropNote && (
         <div
@@ -2128,7 +2149,7 @@ export function SideScrollStage({
       {overlay === 'dialogue' && hasDialogue && (
         <div
           data-stage-ui="true"
-          className="absolute inset-x-2 bottom-2 z-40 mx-auto max-h-[44dvh] max-w-4xl overflow-y-auto cockpit-scroll border border-[#2c3849] bg-[#080c13]/94 p-3 shadow-[0_-12px_40px_rgba(0,0,0,0.88)] backdrop-blur-md sm:inset-x-4 sm:bottom-3 sm:max-h-[46dvh] sm:p-4"
+          className="absolute inset-x-2 bottom-2 z-40 mx-auto max-h-[40dvh] max-w-4xl overflow-y-auto cockpit-scroll border border-[#2c3849] bg-[#080c13]/94 p-3 shadow-[0_-12px_40px_rgba(0,0,0,0.88)] backdrop-blur-md sm:inset-x-4 sm:bottom-3 sm:max-h-[42dvh] sm:p-4"
         >
           <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2 border-b border-[#1b2431] pb-2">
             <div className="flex items-center gap-2.5">
