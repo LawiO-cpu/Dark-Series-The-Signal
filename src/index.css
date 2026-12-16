@@ -926,3 +926,54 @@ summary:focus-visible,
   }
 }
 
+@keyframes stageReticleSpin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes stageFogDrift {
+  0%,
+  100% {
+    transform: translate3d(-2.5%, 0, 0);
+    opacity: 0.36;
+  }
+  50% {
+    transform: translate3d(2.5%, 0, 0);
+    opacity: 0.56;
+  }
+}
+
+@keyframes stageBreath {
+  0%,
+  100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-1.5px);
+  }
+}
+
+.stage-reticle-spin {
+  animation: stageReticleSpin 14s linear infinite;
+}
+
+.stage-fog-drift {
+  animation: stageFogDrift 16s ease-in-out infinite;
+}
+
+.stage-breath {
+  animation: stageBreath 3.4s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .stage-reticle-spin,
+  .stage-fog-drift,
+  .stage-breath {
+    animation: none !important;
+  }
+}
+

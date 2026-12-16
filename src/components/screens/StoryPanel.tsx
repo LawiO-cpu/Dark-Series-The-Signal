@@ -125,6 +125,8 @@ import {
   X,
 } from 'lucide-react';
 
+import { SideScrollStage } from './SideScrollStage';
+
 const EpisodeShareModal = lazy(() => import('../modals/EpisodeShareModal'));
 
 type CockpitTab = 'scene' | 'talk' | 'puzzle' | 'decide';
@@ -311,7 +313,7 @@ export function StoryPanel({
   hintDetail,
   puzzleDifficulty,
   voiceBroadcasts,
-  layoutMode = 'cockpit',
+  layoutMode = 'stage',
   onChangeLayoutMode,
   onToggleVoiceBroadcasts,
   onChangeDifficulty,
@@ -374,7 +376,8 @@ export function StoryPanel({
   onOpenDreamSequence,
   onDwellChange,
 }: StoryPanelProps) {
-  const isCockpit = layoutMode !== 'feed';
+  const isStage = layoutMode === 'stage';
+  const isCockpit = layoutMode === 'cockpit';
 
   const [flashlightOn, setFlashlightOn] = useState(false);
   const beamRef = useRef<{ x: number; y: number }>({ x: 50, y: 50 });
@@ -1009,14 +1012,14 @@ export function StoryPanel({
     : 'Investigate';
 
   const handleToggleRadioDrawer = (open: boolean) => {
-    if (isCockpit && open && cassetteOpen) {
+    if ((isCockpit || isStage) && open && cassetteOpen) {
       onToggleCassette(false);
     }
     onToggleRadio?.(open);
   };
 
   const handleToggleCassetteDrawer = (open: boolean) => {
-    if (isCockpit && open && radioOpen) {
+    if ((isCockpit || isStage) && open && radioOpen) {
       onToggleRadio?.(false);
     }
     onToggleCassette(open);
@@ -3209,7 +3212,233 @@ export function StoryPanel({
     </section>
   );
 
-  // ---------------- COCKPIT MODE (DEFAULT, ZERO-SCROLL SPLIT-PANE) ----------------
+  // ---------------- 2D SIDE-SCROLLING FULL-BLEED STAGE (DEFAULT) ----------------
+
+  if (isStage) {
+    const fallbackNode = episode.dialogue?.[0] ?? null;
+    const stageSpeakerId = activeDialogueNode?.personId ?? fallbackNode?.personId ?? null;
+    const stageSpeakerPerson = PEOPLE.find((p) => p.id === stageSpeakerId);
+    const stageSpeakerName =
+      activeDialogueNode?.speaker ??
+      fallbackNode?.speaker ??
+      stageSpeakerPerson?.name ??
+      'Contact';
+    const stageSpeakerRole =
+      activeDialogueNode?.role ?? fallbackNode?.role ?? stageSpeakerPerson?.role ?? undefined;
+    const stageDialogueContext = activeDialogueNode?.context ?? fallbackNode?.context ?? undefined;
+    const activeDialogueText = activeDialogueNode?.text ?? null;
+    const rawNpcLine =
+      liveFeedback?.text ??
+      (lastReply && lastReply.startsWith(`${stageSpeakerName}: `)
+        ? lastReply.slice(stageSpeakerName.length + 2)
+        : lastReply) ??
+      activeDialogueNode?.text ??
+      null;
+    const dialogueBubbleLine = rawNpcLine;
+    const dialogueBubbleSpeaker = liveFeedback?.speaker ?? stageSpeakerName;
+    const lastPlayerSpeech =
+      transcript.length > 0 ? transcript[transcript.length - 1].choiceLabel : null;
+
+    return (
+      <div className="relative h-full w-full min-h-0 min-w-0">
+        <SideScrollStage
+          state={state}
+          episode={episode}
+          settings={settings}
+          currentRoomId={currentRoomId}
+          envProfile={envProfile}
+          eraTreatment={eraTreatment}
+          eraAccent={eraAccent}
+          roomHotspots={roomHotspots}
+          inspected={inspected}
+          totalHotspots={totalHotspots}
+          ambientProps={ambientProps}
+          propStates={propStates}
+          activePropNote={activePropNote}
+          onClosePropNote={() => setActivePropNote(null)}
+          hiddenInkDecals={hiddenInkDecals}
+          flashlightOn={flashlightOn}
+          onToggleFlashlight={() => setFlashlightOn((v) => !v)}
+          pulseActive={pulseActive}
+          onTriggerPulse={onTriggerPulse}
+          modalBlocked={modalBlocked}
+          tabHidden={tabHidden}
+          highlightedHotspotId={highlightedHotspotId}
+          showLocationSlate={showLocationSlate}
+          onDismissLocationSlate={() => setShowLocationSlate(false)}
+          activeDiscovery={activeDiscovery}
+          onCloseDiscovery={() => setActiveDiscovery(null)}
+          activeAnomaly={activeAnomaly}
+          activeEcho={activeEcho}
+          activeSilenceCaption={activeSilenceCaption}
+          memoryShift={memoryShift}
+          previewEventMode={previewEventMode}
+          silhouetteDismissed={silhouetteDismissed}
+          onDismissSilhouette={() => setSilhouetteDismissed(true)}
+          psychActionsTaken={
+            activeAnomaly
+              ? psychState.anomalyJournal[activeAnomaly.id]?.actionsTaken ?? []
+              : []
+          }
+          onAnomalyAction={(anom, act) => {
+            if (act === 'signalos') {
+              onAnomalyAction?.(anom, act, envProfile.archetype);
+              onOpenTerminal?.();
+              return;
+            }
+            const primaryPerson = episode.dialogue?.[0]?.personId ?? anom.relatedPeople[0];
+            onAnomalyAction?.(anom, act, envProfile.archetype, act === 'ask_char' ? primaryPerson : undefined);
+            if (act === 'ask_char' && primaryPerson) {
+              const rx = getCharacterReactionToAnomaly(primaryPerson, anom.id, episode.year);
+              const pName = PEOPLE.find((p) => p.id === primaryPerson)?.name ?? primaryPerson;
+              if (rx) {
+                setLiveFeedback({
+                  speaker: pName,
+                  badge: rx.skeptical ? 'SKEPTICAL REACTION' : 'ANOMALY REACTION',
+                  text: rx.quote,
+                  note: `Logged in Anomaly Journal under "${anom.title}".`,
+                  tone: rx.skeptical ? 'warn' : 'match',
+                });
+              }
+            }
+          }}
+          onDismissAnomaly={() => {
+            setActiveAnomaly(null);
+            setPreviewEventMode(false);
+          }}
+          onDismissEcho={() => {
+            setActiveEcho(null);
+            setPreviewEventMode(false);
+          }}
+          onDismissMemoryShift={() => onDismissMemoryShift?.()}
+          onThunderStrike={() => {
+            soundEngine.playThunder();
+            triggerMicroShake();
+          }}
+          onInspectHotspot={handleInspect}
+          onInteractProp={handleInteractProp}
+          onChangeRoom={onChangeRoom}
+          hasDialogue={hasDialogue}
+          dialogueFinished={dialogueFinished}
+          speakerId={stageSpeakerId}
+          speakerName={stageSpeakerName}
+          speakerRole={stageSpeakerRole}
+          dialogueContext={stageDialogueContext}
+          activeDialogueText={activeDialogueText}
+          dialogueBubbleLine={dialogueBubbleLine}
+          dialogueBubbleSpeaker={dialogueBubbleSpeaker}
+          lastPlayerSpeech={lastPlayerSpeech}
+          dialogueTranscriptCount={transcript.length}
+          puzzleProg={puzzleProg}
+          decisionReady={decisionReady}
+          pendingOutcome={pendingOutcome}
+          chosenChoice={chosenChoice}
+          radioOpen={radioOpen}
+          cassetteOpen={cassetteOpen}
+          availableTapesCount={availableTapes.length + personalTapes.length}
+          onToggleRadio={handleToggleRadioDrawer}
+          onToggleCassette={handleToggleCassetteDrawer}
+          onOpenCaseFile={onOpenCaseFile}
+          onOpenMapAt={onOpenMapAt}
+          onOpenAssist={onOpenAssist}
+          onOpenShareModal={() => setShareModalOpen(true)}
+          onChangeLayoutMode={onChangeLayoutMode}
+          onContinueNextEpisode={onContinueNextEpisode}
+          milestoneSequence={milestoneSequence}
+          onOpenDreamSequence={onOpenDreamSequence}
+          storyTabRequest={storyTabRequest}
+          scrollToPuzzleSignal={scrollToPuzzleSignal}
+          puzzleFocus={puzzleFocus}
+          renderDiscoveryCard={() => renderDiscoveryCard(false)}
+          renderDialogueContent={() => renderDialogueContent(true)}
+          renderPuzzleContent={() => renderPuzzleContent(true)}
+          renderDecisionContent={() => renderDecisionContent(true)}
+          renderOutcomeCard={() => renderOutcomeCard(true)}
+          renderNarrativeBlocks={() => renderNarrativeBlocks(true)}
+          renderFieldToolReactions={() => renderFieldToolReactions(true)}
+        />
+
+        {radioOpen && onLogRadioStation && (
+          <>
+            <div
+              aria-hidden="true"
+              onClick={() => handleToggleRadioDrawer(false)}
+              className="fixed inset-0 z-30 bg-[#04060a]/55 lg:pointer-events-none lg:bg-transparent"
+            />
+            <div
+              role="dialog"
+              aria-label="Pocket dead-band FM radio"
+              className="safe-bottom-sheet fixed inset-x-2 z-40 max-h-[76dvh] overflow-y-auto cockpit-scroll shadow-[0_24px_60px_rgba(0,0,0,0.88)] sm:inset-x-3 lg:inset-x-auto lg:right-5 lg:bottom-4 lg:w-[500px]"
+            >
+              <PocketRadioDrawer
+                year={episode.year}
+                paradox={state.stats.paradox}
+                tunedIds={state.tunedFrequencies ?? []}
+                onLogStation={onLogRadioStation}
+                onOpenTerminal={onOpenTerminal}
+                onClose={() => handleToggleRadioDrawer(false)}
+              />
+            </div>
+          </>
+        )}
+
+        {cassetteOpen && (
+          <>
+            <div
+              aria-hidden="true"
+              onClick={() => handleToggleCassetteDrawer(false)}
+              className="fixed inset-0 z-30 bg-[#04060a]/55 lg:pointer-events-none lg:bg-transparent"
+            />
+            <div
+              role="dialog"
+              aria-label="Portable cassette player"
+              className="safe-bottom-sheet fixed inset-x-2 z-40 max-h-[76dvh] overflow-y-auto cockpit-scroll shadow-[0_24px_60px_rgba(0,0,0,0.88)] sm:inset-x-3 lg:inset-x-auto lg:right-5 lg:bottom-4 lg:w-[540px]"
+            >
+              <CassettePlayerDeck
+                tape={episode.cassette}
+                availableTapes={availableTapes}
+                personalTapes={personalTapes}
+                playedIds={state.playedCassettes}
+                reversedIds={state.reversedTapes ?? []}
+                voiceEnabled={voiceBroadcasts}
+                onToggleVoice={onToggleVoiceBroadcasts}
+                onDiscoverReverseSecret={onDiscoverReverseSecret}
+                onPlaybackChange={onCassettePlaybackChange}
+                onOpenTerminal={onOpenTerminal}
+                onClose={() => handleToggleCassetteDrawer(false)}
+                onComplete={onCassetteComplete}
+              />
+            </div>
+          </>
+        )}
+
+        {shareModalOpen && (
+          <Suspense fallback={null}>
+            <EpisodeShareModal
+              episode={episode}
+              playerName={state.playerName}
+              route={computeRoute(state).id}
+              casePct={computeCaseResolution(state)}
+              achievementsUnlocked={state.unlockedAchievements.length}
+              totalAchievements={ACHIEVEMENTS.length}
+              cycleCount={state.cycleCount ?? 1}
+              currentRoomName={episode.rooms.find((r) => r.id === activeRoomKey)?.name}
+              onClose={() => setShareModalOpen(false)}
+              onRecordShare={({ aspect, method, spoilerShield }) => {
+                trackTelemetryEvent('episode_share', {
+                  episodeId: episode.id,
+                  detail: `${method}:${aspect}:${spoilerShield ? 'shielded' : 'open'}`,
+                  cycle: state.cycleCount ?? 1,
+                });
+              }}
+            />
+          </Suspense>
+        )}
+      </div>
+    );
+  }
+
+  // ---------------- COCKPIT MODE (READER SPLIT-PANE) ----------------
 
   if (isCockpit) {
     const phaseTabs: {
@@ -3426,18 +3655,31 @@ export function StoryPanel({
               </button>
 
               {onChangeLayoutMode && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    soundEngine.playClick();
-                    onChangeLayoutMode('feed');
-                  }}
-                  title="Switch to Classic vertical scrolling Feed layout"
-                  className="inline-flex items-center gap-1 border border-[#242e3d] bg-[#0d121a] px-2 py-1 font-mono text-[10px] text-[#9fb0c2] hover:border-[#5ba4a4] hover:text-[#e6eaef]"
-                >
-                  <ScrollText className="h-3 w-3" />
-                  <span className="hidden xl:inline">Feed</span>
-                </button>
+                <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      soundEngine.playClick();
+                      onChangeLayoutMode('stage');
+                    }}
+                    title="Switch to Full-Bleed 2D Side-Scrolling Stage"
+                    className="inline-flex items-center gap-1 border border-[#2b3c44] bg-[#0a1318] px-2 py-1 font-mono text-[10px] text-[#7cc2be] hover:border-[#5ba4a4] hover:text-[#e6eaef]"
+                  >
+                    <span>2D Stage</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      soundEngine.playClick();
+                      onChangeLayoutMode('feed');
+                    }}
+                    title="Switch to Classic vertical scrolling Feed layout"
+                    className="inline-flex items-center gap-1 border border-[#242e3d] bg-[#0d121a] px-2 py-1 font-mono text-[10px] text-[#9fb0c2] hover:border-[#5ba4a4] hover:text-[#e6eaef]"
+                  >
+                    <ScrollText className="h-3 w-3" />
+                    <span className="hidden xl:inline">Feed</span>
+                  </button>
+                </>
               )}
 
               <button
@@ -4197,18 +4439,31 @@ export function StoryPanel({
             Share Card
           </button>
           {onChangeLayoutMode && (
-            <button
-              type="button"
-              onClick={() => {
-                soundEngine.playClick();
-                onChangeLayoutMode('cockpit');
-              }}
-              title="Switch to Compact Cockpit split-pane layout"
-              className="inline-flex items-center gap-1.5 border border-[#2c3849] bg-[#0d121a] px-2.5 py-1 font-mono text-[10px] text-[#eab867] hover:border-[#d99b43]"
-            >
-              <Columns2 className="h-3.5 w-3.5" />
-              Cockpit View
-            </button>
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  soundEngine.playClick();
+                  onChangeLayoutMode('stage');
+                }}
+                title="Switch to Full-Bleed 2D Side-Scrolling Stage"
+                className="inline-flex items-center gap-1.5 border border-[#2b3c44] bg-[#0a1318] px-2.5 py-1 font-mono text-[10px] text-[#7cc2be] hover:border-[#5ba4a4] hover:text-[#e6eaef]"
+              >
+                2D Stage
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  soundEngine.playClick();
+                  onChangeLayoutMode('cockpit');
+                }}
+                title="Switch to Compact Cockpit split-pane layout"
+                className="inline-flex items-center gap-1.5 border border-[#2c3849] bg-[#0d121a] px-2.5 py-1 font-mono text-[10px] text-[#eab867] hover:border-[#d99b43]"
+              >
+                <Columns2 className="h-3.5 w-3.5" />
+                Cockpit View
+              </button>
+            </>
           )}
         </div>
       </header>

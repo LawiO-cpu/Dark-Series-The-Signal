@@ -39,7 +39,7 @@ export const DEFAULT_SETTINGS: AccessibilitySettings = {
   highVisibility: false,
   reducedMotion: false,
   textSize: 'standard',
-  layoutMode: 'cockpit',
+  layoutMode: 'stage',
   audioEnabled: false,
   audioCaptions: true,
   glitchEffects: true,

@@ -63,7 +63,7 @@ export type TextSize = 'compact' | 'standard' | 'large' | 'xlarge';
 
 export type PuzzleDifficulty = 'story' | 'standard' | 'archivist';
 
-export type LayoutMode = 'cockpit' | 'feed';
+export type LayoutMode = 'stage' | 'cockpit' | 'feed';
 
 export type GraphicsPreset = 'performance' | 'balanced' | 'cinematic';
 

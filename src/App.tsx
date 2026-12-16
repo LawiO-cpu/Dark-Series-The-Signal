@@ -977,7 +977,7 @@ export default function App() {
           soundEngine.playClick();
           const next = !radioOpen;
           setRadioOpen(next);
-          if (next && (settings.layoutMode ?? 'cockpit') !== 'feed') {
+          if (next && (settings.layoutMode ?? 'stage') !== 'feed') {
             setCassetteOpen(false);
           }
         } else if (e.key === 'n' || e.key === 'N') {
@@ -3291,7 +3291,7 @@ export default function App() {
         {screen === 'game' && (
           <div
             className={`mx-auto flex w-full min-w-0 max-w-[1600px] min-h-[calc(100dvh-56px)] pb-16 lg:pb-0 ${
-              panel === 'storyPanel' && (settings.layoutMode ?? 'cockpit') !== 'feed'
+              panel === 'storyPanel' && (settings.layoutMode ?? 'stage') !== 'feed'
                 ? 'viewport-lock-lg'
                 : ''
             }`}
@@ -3773,7 +3773,9 @@ export default function App() {
             {/* MAIN CONTENT COLUMN */}
             <section
               className={`relative w-full min-w-0 max-w-full flex-1 ${
-                panel === 'storyPanel' && (settings.layoutMode ?? 'cockpit') !== 'feed'
+                panel === 'storyPanel' && (settings.layoutMode ?? 'stage') === 'stage'
+                  ? 'p-0 lg:flex lg:min-h-0 lg:flex-col lg:overflow-hidden'
+                  : panel === 'storyPanel' && (settings.layoutMode ?? 'stage') === 'cockpit'
                   ? 'px-3 py-2.5 sm:px-4 lg:flex lg:min-h-0 lg:flex-col lg:overflow-hidden lg:px-5 lg:py-3'
                   : 'px-4 py-5 sm:px-6 lg:px-8 lg:py-6'
               }`}
@@ -3852,7 +3854,9 @@ export default function App() {
               {/* ACTIVE PANEL */}
               <div
                 className={`min-w-0 ${
-                  panel === 'storyPanel' && (settings.layoutMode ?? 'cockpit') !== 'feed'
+                  panel === 'storyPanel' && (settings.layoutMode ?? 'stage') === 'stage'
+                    ? 'w-full lg:flex lg:min-h-0 lg:flex-1 lg:flex-col'
+                    : panel === 'storyPanel' && (settings.layoutMode ?? 'stage') === 'cockpit'
                     ? 'mx-auto w-full max-w-[1440px] lg:flex lg:min-h-0 lg:flex-1 lg:flex-col'
                     : panel === 'caseFilePanel' || panel === 'mapPanel'
                     ? 'mx-auto w-full max-w-[1220px]'
@@ -3889,7 +3893,7 @@ export default function App() {
                     hintDetail={settings.hintDetail}
                     puzzleDifficulty={settings.puzzleDifficulty}
                     voiceBroadcasts={settings.voiceBroadcasts}
-                    layoutMode={settings.layoutMode ?? 'cockpit'}
+                    layoutMode={settings.layoutMode ?? 'stage'}
                     onChangeLayoutMode={(m) => updateSettings({ layoutMode: m })}
                     onToggleVoiceBroadcasts={(on) => updateSettings({ voiceBroadcasts: on })}
                     onChangeDifficulty={(d) => updateSettings({ puzzleDifficulty: d })}
@@ -4666,7 +4670,7 @@ export default function App() {
             onClick={() => {
               soundEngine.playClick();
               setPanel('storyPanel');
-              if ((settings.layoutMode ?? 'cockpit') !== 'feed') {
+              if ((settings.layoutMode ?? 'stage') !== 'feed') {
                 setRadioOpen(false);
               }
               setCassetteOpen(true);

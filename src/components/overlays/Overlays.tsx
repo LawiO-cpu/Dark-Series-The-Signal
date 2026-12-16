@@ -172,17 +172,18 @@ export function LandingSettingsModal({
             <div className="min-w-0 flex-1">
               <strong className="block text-sm font-medium text-[#f0f4f8]">Game Page Layout</strong>
               <small className="text-xs text-[#939fae]">
-                Compact Cockpit fits scene &amp; tabbed controls on one screen; Classic Feed scrolls linearly
+                2D Stage lets you walk scenes with a live flashlight; Cockpit &amp; Feed offer classic Reader modes
               </small>
             </div>
             <select
-              value={settings.layoutMode ?? 'cockpit'}
+              value={settings.layoutMode ?? 'stage'}
               onChange={(e) => onChange({ layoutMode: e.target.value as LayoutMode })}
               aria-label="Game page layout mode"
               className="w-full max-w-full shrink-0 border border-[#2c3849] bg-[#070a0f] px-3 py-2 text-sm text-[#f0f4f8] sm:w-auto sm:py-1.5 sm:text-xs"
             >
-              <option value="cockpit">Compact Cockpit</option>
-              <option value="feed">Classic Feed</option>
+              <option value="stage">2D Side-Scrolling Stage</option>
+              <option value="cockpit">Reader · Compact Cockpit</option>
+              <option value="feed">Reader · Classic Feed</option>
             </select>
           </div>
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#1a222d] py-2.5 sm:flex-nowrap sm:gap-4">
@@ -1063,17 +1064,18 @@ export function PauseOverlay({
               <div className="min-w-0 flex-1">
                 <strong className="block text-sm font-medium text-[#f0f4f8]">Game Page Layout</strong>
                 <small className="block text-xs leading-snug text-[#939fae]">
-                  Compact Cockpit keeps the scene pinned with tabbed phases (less scrolling)
+                  2D Stage puts a walkable investigator directly in the room; Reader modes use panels or linear text
                 </small>
               </div>
               <select
-                value={settings.layoutMode ?? 'cockpit'}
+                value={settings.layoutMode ?? 'stage'}
                 onChange={(e) => onUpdateSettings({ layoutMode: e.target.value as LayoutMode })}
                 aria-label="Game page layout mode"
                 className="w-full max-w-full shrink-0 border border-[#2c3849] bg-[#070a0f] px-3 py-2 text-sm text-[#f0f4f8] sm:w-auto sm:py-1.5 sm:text-xs"
               >
-                <option value="cockpit">Compact Cockpit</option>
-                <option value="feed">Classic Feed</option>
+                <option value="stage">2D Side-Scrolling Stage</option>
+                <option value="cockpit">Reader · Compact Cockpit</option>
+                <option value="feed">Reader · Classic Feed</option>
               </select>
             </div>
 
