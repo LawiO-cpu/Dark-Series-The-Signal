@@ -49,6 +49,7 @@ import type {
   TransitionKind,
   YearKey,
 } from './types/game';
+import type { ExplorationSavedPosition } from './types/exploration';
 import {
   resolveEpisodeArchetype,
 } from './data/environmentConfig';
@@ -945,6 +946,7 @@ export default function App() {
         return;
       }
       if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.defaultPrevented) return;
       if (e.key === '?' && (screen === 'game' || shortcutsOpen)) {
         e.preventDefault();
         setShortcutsOpen((o) => !o);
@@ -977,13 +979,13 @@ export default function App() {
           soundEngine.playClick();
           const next = !radioOpen;
           setRadioOpen(next);
-          if (next && (settings.layoutMode ?? 'stage') !== 'feed') {
+          if (next && (settings.layoutMode ?? 'cinematic') !== 'feed') {
             setCassetteOpen(false);
           }
         } else if (e.key === 'n' || e.key === 'N') {
           e.preventDefault();
           setScratchpadOpen(true);
-        } else if (e.key === 'c' || e.key === 'C') {
+        } else if (e.key === 'c' || e.key === 'C' || e.key === 'j' || e.key === 'J') {
           e.preventDefault();
           selectPanel(panel === 'caseFilePanel' ? 'storyPanel' : 'caseFilePanel');
         } else if (e.key === 'm' || e.key === 'M') {
@@ -1289,6 +1291,50 @@ export default function App() {
       if (tag === null) delete next[personId];
       else next[personId] = tag;
       return { ...prev, personTags: next };
+    });
+  }, []);
+
+  const handleSaveExplorationPosition = useCallback(
+    (episodeId: string, pos: ExplorationSavedPosition) => {
+      setState((prev) => {
+        const current = prev.exploration?.playerPositionByEpisode?.[episodeId];
+        if (
+          current &&
+          current.roomId === pos.roomId &&
+          Math.abs(current.x - pos.x) < 0.25 &&
+          Math.abs(current.depth - pos.depth) < 0.02 &&
+          current.facing === pos.facing
+        ) {
+          return prev;
+        }
+        return {
+          ...prev,
+          exploration: {
+            playerPositionByEpisode: {
+              ...(prev.exploration?.playerPositionByEpisode ?? {}),
+              [episodeId]: pos,
+            },
+            openingSeenByEpisode: prev.exploration?.openingSeenByEpisode ?? {},
+          },
+        };
+      });
+    },
+    []
+  );
+
+  const handleMarkExplorationOpeningSeen = useCallback((episodeId: string) => {
+    setState((prev) => {
+      if (prev.exploration?.openingSeenByEpisode?.[episodeId]) return prev;
+      return {
+        ...prev,
+        exploration: {
+          playerPositionByEpisode: prev.exploration?.playerPositionByEpisode ?? {},
+          openingSeenByEpisode: {
+            ...(prev.exploration?.openingSeenByEpisode ?? {}),
+            [episodeId]: true,
+          },
+        },
+      };
     });
   }, []);
 
@@ -3290,15 +3336,21 @@ export default function App() {
         {/* ========================= ACTIVE GAME SCREEN ========================= */}
         {screen === 'game' && (
           <div
-            className={`mx-auto flex w-full min-w-0 max-w-[1600px] min-h-[calc(100dvh-57px)] pb-16 lg:pb-0 ${
-              panel === 'storyPanel' && (settings.layoutMode ?? 'stage') !== 'feed'
-                ? 'viewport-lock-lg'
-                : ''
+            className={`mx-auto flex w-full min-w-0 min-h-[calc(100dvh-57px)] pb-16 lg:pb-0 ${
+              panel === 'storyPanel' && (settings.layoutMode ?? 'cinematic') === 'cinematic'
+                ? 'max-w-none viewport-lock-lg'
+                : panel === 'storyPanel' && (settings.layoutMode ?? 'cinematic') !== 'feed'
+                ? 'max-w-[1600px] viewport-lock-lg'
+                : 'max-w-[1600px]'
             }`}
           >
-            {/* Desktop Sidebar */}
+            {/* Desktop Sidebar (auto-hidden in full-bleed Cinematic Exploration so 85-95% of viewport belongs to the living world) */}
             <aside
-              className={`relative hidden lg:flex lg:h-full min-h-0 flex-col justify-between border-r border-[#1f2937] bg-[#090d13] transition-all duration-200 shrink-0 ${
+              className={`relative hidden ${
+                panel === 'storyPanel' && (settings.layoutMode ?? 'cinematic') === 'cinematic'
+                  ? 'lg:hidden'
+                  : 'lg:flex'
+              } lg:h-full min-h-0 flex-col justify-between border-r border-[#1f2937] bg-[#090d13] transition-all duration-200 shrink-0 ${
                 sidebarCollapsed ? 'w-[72px]' : 'w-[240px]'
               }`}
             >
@@ -3773,9 +3825,9 @@ export default function App() {
             {/* MAIN CONTENT COLUMN */}
             <section
               className={`relative w-full min-w-0 max-w-full flex-1 ${
-                panel === 'storyPanel' && (settings.layoutMode ?? 'stage') === 'stage'
+                panel === 'storyPanel' && (settings.layoutMode ?? 'cinematic') === 'cinematic'
                   ? 'p-0 lg:flex lg:min-h-0 lg:flex-col lg:overflow-hidden'
-                  : panel === 'storyPanel' && (settings.layoutMode ?? 'stage') === 'cockpit'
+                  : panel === 'storyPanel' && (settings.layoutMode ?? 'cinematic') === 'cockpit'
                   ? 'px-3 py-2.5 sm:px-4 lg:flex lg:min-h-0 lg:flex-col lg:overflow-hidden lg:px-5 lg:py-3'
                   : 'px-4 py-5 sm:px-6 lg:px-8 lg:py-6'
               }`}
@@ -3854,9 +3906,9 @@ export default function App() {
               {/* ACTIVE PANEL */}
               <div
                 className={`min-w-0 ${
-                  panel === 'storyPanel' && (settings.layoutMode ?? 'stage') === 'stage'
+                  panel === 'storyPanel' && (settings.layoutMode ?? 'cinematic') === 'cinematic'
                     ? 'w-full lg:flex lg:min-h-0 lg:flex-1 lg:flex-col'
-                    : panel === 'storyPanel' && (settings.layoutMode ?? 'stage') === 'cockpit'
+                    : panel === 'storyPanel' && (settings.layoutMode ?? 'cinematic') === 'cockpit'
                     ? 'mx-auto w-full max-w-[1440px] lg:flex lg:min-h-0 lg:flex-1 lg:flex-col'
                     : panel === 'caseFilePanel' || panel === 'mapPanel'
                     ? 'mx-auto w-full max-w-[1220px]'
@@ -3893,7 +3945,7 @@ export default function App() {
                     hintDetail={settings.hintDetail}
                     puzzleDifficulty={settings.puzzleDifficulty}
                     voiceBroadcasts={settings.voiceBroadcasts}
-                    layoutMode={settings.layoutMode ?? 'stage'}
+                    layoutMode={settings.layoutMode ?? 'cinematic'}
                     onChangeLayoutMode={(m) => updateSettings({ layoutMode: m })}
                     onToggleVoiceBroadcasts={(on) => updateSettings({ voiceBroadcasts: on })}
                     onChangeDifficulty={(d) => updateSettings({ puzzleDifficulty: d })}
@@ -3927,6 +3979,9 @@ export default function App() {
                     onOpenCaseTab={(tab) => selectPanel('caseFilePanel', tab)}
                     onOpenMapAt={handleOpenMapAt}
                     onOpenInventory={() => selectPanel('inventoryPanel')}
+                    onOpenArcade={openArcadeWithTransition}
+                    onSaveExplorationPosition={handleSaveExplorationPosition}
+                    onMarkOpeningSeen={handleMarkExplorationOpeningSeen}
                     onOpenTheories={() => selectPanel('caseFilePanel', 'theories')}
                     onOpenChapterSelect={() => {
                       setChapterReturnTo('game');
@@ -4670,7 +4725,7 @@ export default function App() {
             onClick={() => {
               soundEngine.playClick();
               setPanel('storyPanel');
-              if ((settings.layoutMode ?? 'stage') !== 'feed') {
+              if ((settings.layoutMode ?? 'cinematic') !== 'feed') {
                 setRadioOpen(false);
               }
               setCassetteOpen(true);

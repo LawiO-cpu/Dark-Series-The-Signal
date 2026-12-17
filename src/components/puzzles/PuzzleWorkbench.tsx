@@ -1204,30 +1204,59 @@ export function PuzzleWorkbench({
             </div>
           )}
 
-          <div className="flex items-baseline justify-between border border-[#1f2733] bg-[#070a0f] px-4 py-3">
-            <div className="flex items-center gap-3">
-              <Radio className={`h-5 w-5 ${radioLocked ? 'text-[#eab867]' : 'text-[#667282]'}`} />
-              <span className="font-mono text-2xl font-semibold tabular-nums text-[#f0f4f8]">
-                {(freqInt / 10).toFixed(1)} <small className="text-sm text-[#939fae]">FM</small>
+          <div className="border border-[#24313f] bg-gradient-to-b from-[#0b1117] to-[#06090e] px-4 py-3 space-y-3 shadow-inner">
+            <div className="flex items-baseline justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <Radio className={`h-5 w-5 ${radioLocked ? 'text-[#eab867]' : 'text-[#667282]'}`} />
+                <span className="font-mono text-2xl font-semibold tabular-nums text-[#f0f4f8]">
+                  {(freqInt / 10).toFixed(1)} <small className="text-sm text-[#939fae]">FM</small>
+                </span>
+              </div>
+              <span
+                className={`font-mono text-xs tracking-wider ${
+                  radioLocked ? 'text-[#eab867]' : radioProximity > 0.8 ? 'text-[#5ba4a4]' : 'text-[#667282]'
+                }`}
+              >
+                {radioLocked ? 'CARRIER LOCK READY' : radioProximity > 0.82 ? 'WEAK VOICE' : 'STATIC'}
               </span>
             </div>
-            <span
-              className={`font-mono text-xs tracking-wider ${
-                radioLocked ? 'text-[#eab867]' : radioProximity > 0.8 ? 'text-[#5ba4a4]' : 'text-[#667282]'
-              }`}
-            >
-              {radioLocked ? 'CARRIER LOCK READY' : radioProximity > 0.82 ? 'WEAK VOICE' : 'STATIC'}
-            </span>
-          </div>
 
-          <div className="h-2 w-full overflow-hidden bg-[#151c26]">
-            <div
-              className="h-full transition-all duration-100"
-              style={{
-                width: `${Math.round(radioProximity * 100)}%`,
-                backgroundColor: radioLocked ? '#eab867' : '#5ba4a4',
-              }}
-            />
+            {/* Etched Analog Scale Plate with Scratched Compass Notch below 87.0 FM */}
+            <div className="relative h-7 border border-[#1d2a36] bg-[#061114] px-2">
+              <div className="flex h-full items-center justify-between font-mono text-[9px] text-[#5e7884]">
+                <span>82</span>
+                <span>84</span>
+                <span>86</span>
+                <span>88</span>
+                <span>90</span>
+                <span>92</span>
+              </div>
+              {!isArchivist && stage === 1 && (
+                <div
+                  title="Compass scratch below 87.0"
+                  style={{ left: `${((866 - 820) / 100) * 100}%` }}
+                  className="pointer-events-none absolute top-0 bottom-0 -translate-x-1/2 border-l border-dashed border-[#eab867]/65"
+                >
+                  <span className="absolute -top-0.5 left-1 font-mono text-[8px] text-[#eab867]">
+                    *86.6
+                  </span>
+                </div>
+              )}
+              <div
+                style={{ left: `${((freqInt - 820) / 100) * 100}%` }}
+                className="pointer-events-none absolute top-0 bottom-0 w-0.5 -translate-x-1/2 bg-[#f7dfad] shadow-[0_0_8px_rgba(247,223,173,0.75)] transition-all duration-75"
+              />
+            </div>
+
+            <div className="h-2 w-full overflow-hidden bg-[#151c26]">
+              <div
+                className="h-full transition-all duration-100"
+                style={{
+                  width: `${Math.round(radioProximity * 100)}%`,
+                  backgroundColor: radioLocked ? '#eab867' : '#5ba4a4',
+                }}
+              />
+            </div>
           </div>
 
           <div className="space-y-1.5">

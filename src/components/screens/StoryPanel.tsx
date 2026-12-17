@@ -117,6 +117,7 @@ import {
   Pin,
   Radar,
   Radio,
+  RotateCcw,
   ScrollText,
   Share2,
   Sparkles,
@@ -125,7 +126,8 @@ import {
   X,
 } from 'lucide-react';
 
-import { SideScrollStage } from './SideScrollStage';
+import { ExplorationStage } from '../exploration/ExplorationStage';
+import type { ExplorationSavedPosition } from '../../types/exploration';
 
 const EpisodeShareModal = lazy(() => import('../modals/EpisodeShareModal'));
 
@@ -171,6 +173,9 @@ interface StoryPanelProps {
   onOpenCaseTab?: (tab: CaseFileTab) => void;
   onOpenMapAt?: (locationId: string, year: YearKey) => void;
   onOpenInventory?: () => void;
+  onOpenArcade?: () => void;
+  onSaveExplorationPosition?: (episodeId: string, pos: ExplorationSavedPosition) => void;
+  onMarkOpeningSeen?: (episodeId: string) => void;
   onOpenTheories: () => void;
   onOpenChapterSelect: () => void;
   onClearPinned: () => void;
@@ -313,7 +318,7 @@ export function StoryPanel({
   hintDetail,
   puzzleDifficulty,
   voiceBroadcasts,
-  layoutMode = 'stage',
+  layoutMode = 'cinematic',
   onChangeLayoutMode,
   onToggleVoiceBroadcasts,
   onChangeDifficulty,
@@ -345,6 +350,9 @@ export function StoryPanel({
   onOpenCaseTab,
   onOpenMapAt,
   onOpenInventory,
+  onOpenArcade,
+  onSaveExplorationPosition,
+  onMarkOpeningSeen,
   onOpenTheories,
   onOpenChapterSelect,
   onClearPinned,
@@ -376,10 +384,23 @@ export function StoryPanel({
   onOpenDreamSequence,
   onDwellChange,
 }: StoryPanelProps) {
-  const isStage = layoutMode === 'stage';
+  const isCinematic = layoutMode === 'cinematic';
   const isCockpit = layoutMode === 'cockpit';
+  const canReplayS1E1Opening =
+    episode.id === 's1e1' && Boolean(state.exploration?.openingSeenByEpisode?.s1e1);
+  const [replayOpeningSeq, setReplayOpeningSeq] = useState(0);
+
+  const handleReplayOpening = () => {
+    if (!canReplayS1E1Opening) return;
+    if (!isCinematic && onChangeLayoutMode) {
+      onChangeLayoutMode('cinematic');
+    }
+    setReplayOpeningSeq((n) => n + 1);
+  };
 
   const [flashlightOn, setFlashlightOn] = useState(false);
+  const [lastDialogueOptionId, setLastDialogueOptionId] = useState<string | null>(null);
+  const [radioFreqMhz, setRadioFreqMhz] = useState<number>(86.6);
   const beamRef = useRef<{ x: number; y: number }>({ x: 50, y: 50 });
   const parallaxRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
   const stageViewportRef = useRef<HTMLDivElement | null>(null);
@@ -464,6 +485,7 @@ export function StoryPanel({
     setActiveDiscovery(null);
     setShowRecent(false);
     setLastReply(null);
+    setLastDialogueOptionId(null);
     setLiveFeedback(null);
     setEvidenceDrawerOpen(false);
     setConversationPaused(false);
@@ -996,7 +1018,9 @@ export function StoryPanel({
   const nowTask = pendingOutcome
     ? 'Decision locked in — review impact and continue.'
     : flowStage === 'orient'
-    ? `Sweep ${episode.locationLabel} and tap glowing hotspots.`
+    ? episode.id === 's1e1'
+      ? 'Find out what happened to Daniel.'
+      : `Sweep ${episode.locationLabel} and tap glowing hotspots.`
     : flowStage === 'investigate'
     ? `Inspect ${episode.minInspectToDecide - inspected.length} more clue(s) in the scene.`
     : flowStage === 'resolve'
@@ -1012,14 +1036,14 @@ export function StoryPanel({
     : 'Investigate';
 
   const handleToggleRadioDrawer = (open: boolean) => {
-    if ((isCockpit || isStage) && open && cassetteOpen) {
+    if ((isCockpit || isCinematic) && open && cassetteOpen) {
       onToggleCassette(false);
     }
     onToggleRadio?.(open);
   };
 
   const handleToggleCassetteDrawer = (open: boolean) => {
-    if ((isCockpit || isStage) && open && radioOpen) {
+    if ((isCockpit || isCinematic) && open && radioOpen) {
       onToggleRadio?.(false);
     }
     onToggleCassette(open);
@@ -1064,6 +1088,7 @@ export function StoryPanel({
       ) {
         return;
       }
+      if (e.defaultPrevented) return;
       if (e.key === 'Escape' && hudPopover !== null) {
         e.preventDefault();
         setHudPopover(null);
@@ -1084,6 +1109,7 @@ export function StoryPanel({
         if (!status.unlocked) return;
         soundEngine.playClick();
         setLastReply(`${activeDialogueNode.speaker}: ${opt.reply}`);
+        setLastDialogueOptionId(opt.id);
         onDialogueOption(opt);
       }
     };
@@ -1215,7 +1241,7 @@ export function StoryPanel({
 
   // ---------------- SHARED MODULAR RENDER BLOCKS ----------------
 
-  const renderDiscoveryCard = (floating: boolean) => {
+  const renderDiscoveryInteractiveFooter = () => {
     if (!activeDiscovery) return null;
     const matchingIx = ITEM_HOTSPOT_INTERACTIONS.filter(
       (ix) =>
@@ -1223,6 +1249,101 @@ export function StoryPanel({
         ix.hotspotId === activeDiscovery.id &&
         state.inventory.includes(ix.itemId)
     );
+    const inspectedHs = episode.hotspots.find((h) => h.id === activeDiscovery.id);
+    const linkHook = getEvidenceLinkHook(state, inspectedHs?.evidenceId);
+    const readyTheory = guidance?.readyTheories[0];
+    const localAnom = guidance?.unscannedAnomalies.find((a) => a.locId === episode.locationId);
+    const mapTargetYear = localAnom?.year ?? episode.year;
+
+    return (
+      <div className="space-y-1.5 pt-0.5">
+        {matchingIx.length > 0 && (
+          <div className="flex flex-wrap gap-2">
+            {matchingIx.map((ix) => {
+              const used = state.itemInteractionsFound.includes(ix.id);
+              return (
+                <button
+                  key={ix.id}
+                  type="button"
+                  disabled={used}
+                  onClick={() => {
+                    onItemHotspotReaction(ix.id);
+                    setActiveDiscovery({
+                      id: ix.hotspotId,
+                      episodeCode: episode.code,
+                      category: 'SIGNAL',
+                      title: ix.title,
+                      text: ix.text,
+                      timestamp: new Date().toLocaleTimeString([], {
+                        hour: '2-digit',
+                        minute: '2-digit',
+                      }),
+                    });
+                  }}
+                  className={`inline-flex items-center gap-1.5 border px-2.5 py-1 font-mono text-[10px] transition-colors ${
+                    used
+                      ? 'border-[#2f4538] bg-[#0d1712] text-[#77c294] cursor-default'
+                      : 'border-[#5ba4a4] bg-[#0b1c20] text-[#9ee0d8] hover:bg-[#5ba4a4] hover:text-[#07090d]'
+                  }`}
+                >
+                  <Wrench className="h-3 w-3" />
+                  {used ? `✓ USED · ${ix.title}` : ix.actionLabel}
+                </button>
+              );
+            })}
+          </div>
+        )}
+        {linkHook && (
+          <button
+            type="button"
+            onClick={() => (onOpenCaseTab ? onOpenCaseTab('board') : onOpenCaseFile())}
+            className="flex w-full items-center justify-between gap-2 border border-[#d99b43]/65 bg-[#1b150a] px-2.5 py-1.5 text-left font-mono text-[10px] text-[#f7dfad] transition-colors hover:border-[#eab867] hover:bg-[#261d0e]"
+          >
+            <span className="inline-flex min-w-0 items-center gap-1.5 truncate">
+              <Link2 className="h-3 w-3 shrink-0 text-[#eab867]" />
+              <span className="truncate">Matches {linkHook.partner.title}</span>
+            </span>
+            <span className="shrink-0 text-[#eab867]">Link in Case →</span>
+          </button>
+        )}
+        {!linkHook && readyTheory && (
+          <button
+            type="button"
+            onClick={() => (onOpenCaseTab ? onOpenCaseTab('theories') : onOpenTheories())}
+            className="flex w-full items-center justify-between gap-2 border border-[#d99b43]/65 bg-[#1b150a] px-2.5 py-1.5 text-left font-mono text-[10px] text-[#f7dfad] transition-colors hover:border-[#eab867] hover:bg-[#261d0e]"
+          >
+            <span className="truncate">Theory ready: {readyTheory.title}</span>
+            <span className="shrink-0 text-[#eab867]">Confirm →</span>
+          </button>
+        )}
+        <div className="flex flex-wrap items-center justify-between gap-2 font-mono text-[10px] text-[#77c294]">
+          <span>CASE FILE UPDATED</span>
+          <div className="flex items-center gap-3">
+            {onOpenMapAt && (
+              <button
+                type="button"
+                onClick={() => onOpenMapAt(episode.locationId, mapTargetYear)}
+                className="inline-flex items-center gap-1 text-[#7cc2be] hover:underline"
+              >
+                <Compass className="h-3 w-3" />
+                {localAnom ? `Scan Map (${localAnom.year}) →` : 'Check on Map →'}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onOpenCaseFile}
+              className="text-[#eab867] hover:underline"
+            >
+              Case File →
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  };
+
+  const renderDiscoveryCard = (floating: boolean) => {
+    if (!activeDiscovery) return null;
     return (
       <div
         className={
@@ -1262,100 +1383,7 @@ export function StoryPanel({
         <p className={floating ? 'text-xs leading-relaxed text-[#d8dee6]' : 'reading-copy-sm text-[#d1d7de]'}>
           {activeDiscovery.text}
         </p>
-        {matchingIx.length > 0 && (
-          <div className="flex flex-wrap gap-2 pt-0.5">
-            {matchingIx.map((ix) => {
-              const used = state.itemInteractionsFound.includes(ix.id);
-              return (
-                <button
-                  key={ix.id}
-                  type="button"
-                  disabled={used}
-                  onClick={() => {
-                    onItemHotspotReaction(ix.id);
-                    setActiveDiscovery({
-                      id: ix.hotspotId,
-                      episodeCode: episode.code,
-                      category: 'SIGNAL',
-                      title: ix.title,
-                      text: ix.text,
-                      timestamp: new Date().toLocaleTimeString([], {
-                        hour: '2-digit',
-                        minute: '2-digit',
-                      }),
-                    });
-                  }}
-                  className={`inline-flex items-center gap-1.5 border px-2.5 py-1 font-mono text-[10px] transition-colors ${
-                    used
-                      ? 'border-[#2f4538] bg-[#0d1712] text-[#77c294] cursor-default'
-                      : 'border-[#5ba4a4] bg-[#0b1c20] text-[#9ee0d8] hover:bg-[#5ba4a4] hover:text-[#07090d]'
-                  }`}
-                >
-                  <Wrench className="h-3 w-3" />
-                  {used ? `✓ USED · ${ix.title}` : ix.actionLabel}
-                </button>
-              );
-            })}
-          </div>
-        )}
-        {(() => {
-          const inspectedHs = episode.hotspots.find((h) => h.id === activeDiscovery.id);
-          const linkHook = getEvidenceLinkHook(state, inspectedHs?.evidenceId);
-          const readyTheory = guidance?.readyTheories[0];
-          const localAnom = guidance?.unscannedAnomalies.find(
-            (a) => a.locId === episode.locationId
-          );
-          const mapTargetYear = localAnom?.year ?? episode.year;
-          return (
-            <div className="space-y-1.5 pt-0.5">
-              {linkHook && (
-                <button
-                  type="button"
-                  onClick={() => (onOpenCaseTab ? onOpenCaseTab('board') : onOpenCaseFile())}
-                  className="flex w-full items-center justify-between gap-2 border border-[#d99b43]/65 bg-[#1b150a] px-2.5 py-1.5 text-left font-mono text-[10px] text-[#f7dfad] transition-colors hover:border-[#eab867] hover:bg-[#261d0e]"
-                >
-                  <span className="inline-flex min-w-0 items-center gap-1.5 truncate">
-                    <Link2 className="h-3 w-3 shrink-0 text-[#eab867]" />
-                    <span className="truncate">Matches {linkHook.partner.title}</span>
-                  </span>
-                  <span className="shrink-0 text-[#eab867]">Link in Case →</span>
-                </button>
-              )}
-              {!linkHook && readyTheory && (
-                <button
-                  type="button"
-                  onClick={() => (onOpenCaseTab ? onOpenCaseTab('theories') : onOpenTheories())}
-                  className="flex w-full items-center justify-between gap-2 border border-[#d99b43]/65 bg-[#1b150a] px-2.5 py-1.5 text-left font-mono text-[10px] text-[#f7dfad] transition-colors hover:border-[#eab867] hover:bg-[#261d0e]"
-                >
-                  <span className="truncate">Theory ready: {readyTheory.title}</span>
-                  <span className="shrink-0 text-[#eab867]">Confirm →</span>
-                </button>
-              )}
-              <div className="flex flex-wrap items-center justify-between gap-2 font-mono text-[10px] text-[#77c294]">
-                <span>CASE FILE UPDATED</span>
-                <div className="flex items-center gap-3">
-                  {onOpenMapAt && (
-                    <button
-                      type="button"
-                      onClick={() => onOpenMapAt(episode.locationId, mapTargetYear)}
-                      className="inline-flex items-center gap-1 text-[#7cc2be] hover:underline"
-                    >
-                      <Compass className="h-3 w-3" />
-                      {localAnom ? `Scan Map (${localAnom.year}) →` : 'Check on Map →'}
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={onOpenCaseFile}
-                    className="text-[#eab867] hover:underline"
-                  >
-                    Case File →
-                  </button>
-                </div>
-              </div>
-            </div>
-          );
-        })()}
+        {renderDiscoveryInteractiveFooter()}
 
         {floating && showRecent && state.discoveries.length > 0 && (
           <div className="mt-2 border-t border-[#2a2318] pt-2 space-y-1">
@@ -2598,6 +2626,7 @@ export function StoryPanel({
                             soundEngine.playClick();
                             setLiveFeedback(null);
                             setLastReply(`${activeDialogueNode.speaker}: ${opt.reply}`);
+                            setLastDialogueOptionId(opt.id);
                             onDialogueOption(opt);
                           }}
                           className={`flex w-full items-start justify-between gap-3 border px-3.5 py-2.5 text-left text-xs sm:text-sm transition-colors ${
@@ -3212,9 +3241,9 @@ export function StoryPanel({
     </section>
   );
 
-  // ---------------- 2D SIDE-SCROLLING FULL-BLEED STAGE (DEFAULT) ----------------
+  // ---------------- CINEMATIC 2.5D EXPLORATION STAGE (RECOMMENDED) ----------------
 
-  if (isStage) {
+  if (isCinematic) {
     const fallbackNode = episode.dialogue?.[0] ?? null;
     const stageSpeakerId = activeDialogueNode?.personId ?? fallbackNode?.personId ?? null;
     const stageSpeakerPerson = PEOPLE.find((p) => p.id === stageSpeakerId);
@@ -3241,7 +3270,7 @@ export function StoryPanel({
 
     return (
       <div className="relative h-full w-full min-h-0 min-w-0">
-        <SideScrollStage
+        <ExplorationStage
           state={state}
           episode={episode}
           settings={settings}
@@ -3249,6 +3278,7 @@ export function StoryPanel({
           envProfile={envProfile}
           eraTreatment={eraTreatment}
           eraAccent={eraAccent}
+          nowTask={nowTask}
           roomHotspots={roomHotspots}
           inspected={inspected}
           totalHotspots={totalHotspots}
@@ -3334,12 +3364,16 @@ export function StoryPanel({
           pendingOutcome={pendingOutcome}
           chosenChoice={chosenChoice}
           radioOpen={radioOpen}
+          radioNear866={radioOpen && Math.abs(radioFreqMhz - 86.6) <= 0.2}
           cassetteOpen={cassetteOpen}
           availableTapesCount={availableTapes.length + personalTapes.length}
           onToggleRadio={handleToggleRadioDrawer}
           onToggleCassette={handleToggleCassetteDrawer}
           onOpenCaseFile={onOpenCaseFile}
           onOpenMapAt={onOpenMapAt}
+          onOpenInventory={onOpenInventory}
+          onOpenTerminal={onOpenTerminal}
+          onOpenArcade={onOpenArcade}
           onOpenAssist={onOpenAssist}
           onOpenShareModal={() => setShareModalOpen(true)}
           onChangeLayoutMode={onChangeLayoutMode}
@@ -3349,7 +3383,19 @@ export function StoryPanel({
           storyTabRequest={storyTabRequest}
           scrollToPuzzleSignal={scrollToPuzzleSignal}
           puzzleFocus={puzzleFocus}
+          savedPosition={state.exploration?.playerPositionByEpisode?.[episode.id] ?? null}
+          onSavePosition={onSaveExplorationPosition}
+          onMarkOpeningSeen={onMarkOpeningSeen}
+          canReplayOpening={canReplayS1E1Opening}
+          replayOpeningSeq={replayOpeningSeq}
+          lastDialogueOptionId={lastDialogueOptionId}
           renderDiscoveryCard={() => renderDiscoveryCard(false)}
+          renderDiscoveryActions={() => (
+            <>
+              {renderDiscoveryInteractiveFooter()}
+              {renderFieldToolReactions(true)}
+            </>
+          )}
           renderDialogueContent={() => renderDialogueContent(true)}
           renderPuzzleContent={() => renderPuzzleContent(true)}
           renderDecisionContent={() => renderDecisionContent(true)}
@@ -3375,6 +3421,7 @@ export function StoryPanel({
                 paradox={state.stats.paradox}
                 tunedIds={state.tunedFrequencies ?? []}
                 onLogStation={onLogRadioStation}
+                onFrequencyProbe={setRadioFreqMhz}
                 onOpenTerminal={onOpenTerminal}
                 onClose={() => handleToggleRadioDrawer(false)}
               />
@@ -3569,6 +3616,20 @@ export function StoryPanel({
 
             {/* Compact Popover Chips + Primary CTA (never overflows narrow phones) */}
             <div className="flex w-full min-w-0 max-w-full flex-wrap items-center gap-1.5 sm:w-auto sm:justify-end">
+              {canReplayS1E1Opening && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundEngine.playClick();
+                    handleReplayOpening();
+                  }}
+                  title="Replay S1 E1 Opening Cinematic"
+                  className="inline-flex items-center gap-1 whitespace-nowrap shrink-0 border border-[#2c3849] bg-[#0d121a] px-2 py-1 font-mono text-[10px] text-[#cbd5e1] hover:border-[#eab867] hover:text-[#f7dfad]"
+                >
+                  <RotateCcw className="h-3 w-3 text-[#eab867]" />
+                  <span className="hidden md:inline">Replay Intro</span>
+                </button>
+              )}
               {showOnboarding && (
                 <button
                   type="button"
@@ -3660,12 +3721,12 @@ export function StoryPanel({
                     type="button"
                     onClick={() => {
                       soundEngine.playClick();
-                      onChangeLayoutMode('stage');
+                      onChangeLayoutMode('cinematic');
                     }}
-                    title="Switch to Full-Bleed 2D Side-Scrolling Stage"
+                    title="Switch to Cinematic 2.5D Exploration Mode"
                     className="inline-flex items-center gap-1 border border-[#2b3c44] bg-[#0a1318] px-2 py-1 font-mono text-[10px] text-[#7cc2be] hover:border-[#5ba4a4] hover:text-[#e6eaef]"
                   >
-                    <span>2D Stage</span>
+                    <span>Cinematic</span>
                   </button>
                   <button
                     type="button"
@@ -4426,6 +4487,20 @@ export function StoryPanel({
           <span className="font-mono text-xs text-[#9fb0c2] tabular-nums">
             {episode.frequencyCode} · {completedObj}/{objectives.length} goals
           </span>
+          {canReplayS1E1Opening && (
+            <button
+              type="button"
+              onClick={() => {
+                soundEngine.playClick();
+                handleReplayOpening();
+              }}
+              title="Replay S1 E1 Opening Cinematic"
+              className="inline-flex min-h-[36px] items-center gap-1.5 whitespace-nowrap shrink-0 border border-[#2c3849] bg-[#0d121a] px-2.5 py-1 font-mono text-[10px] text-[#cbd5e1] hover:border-[#eab867] hover:text-[#f7dfad]"
+            >
+              <RotateCcw className="h-3.5 w-3.5 text-[#eab867]" />
+              Replay Opening
+            </button>
+          )}
           <button
             type="button"
             onClick={() => {
@@ -4433,7 +4508,7 @@ export function StoryPanel({
               setShareModalOpen(true);
             }}
             title="Capture & share episode snapshot card"
-            className="inline-flex min-h-[36px] items-center gap-1.5 border border-[#2c3849] bg-[#0d121a] px-2.5 py-1 font-mono text-[10px] text-[#cbd5e1] hover:border-[#d99b43] hover:text-[#eab867]"
+            className="inline-flex min-h-[36px] items-center gap-1.5 whitespace-nowrap shrink-0 border border-[#2c3849] bg-[#0d121a] px-2.5 py-1 font-mono text-[10px] text-[#cbd5e1] hover:border-[#d99b43] hover:text-[#eab867]"
           >
             <Share2 className="h-3.5 w-3.5" />
             Share Card
@@ -4444,12 +4519,12 @@ export function StoryPanel({
                 type="button"
                 onClick={() => {
                   soundEngine.playClick();
-                  onChangeLayoutMode('stage');
+                  onChangeLayoutMode('cinematic');
                 }}
-                title="Switch to Full-Bleed 2D Side-Scrolling Stage"
+                title="Switch to Cinematic 2.5D Exploration Mode"
                 className="inline-flex items-center gap-1.5 border border-[#2b3c44] bg-[#0a1318] px-2.5 py-1 font-mono text-[10px] text-[#7cc2be] hover:border-[#5ba4a4] hover:text-[#e6eaef]"
               >
-                2D Stage
+                Cinematic
               </button>
               <button
                 type="button"

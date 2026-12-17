@@ -1,3 +1,5 @@
+import type { ExplorationSavedState } from './exploration';
+
 export type ScreenId =
   | 'landing'
   | 'setup'
@@ -63,7 +65,7 @@ export type TextSize = 'compact' | 'standard' | 'large' | 'xlarge';
 
 export type PuzzleDifficulty = 'story' | 'standard' | 'archivist';
 
-export type LayoutMode = 'stage' | 'cockpit' | 'feed';
+export type LayoutMode = 'cinematic' | 'cockpit' | 'feed';
 
 export type GraphicsPreset = 'performance' | 'balanced' | 'cinematic';
 
@@ -803,6 +805,7 @@ export interface GameState {
   psychological?: PsychologicalState;
   checkpoints: Record<number, GameCheckpoint>;
   arcade: ArcadeStats;
+  exploration?: ExplorationSavedState;
 }
 
 /* ========================= PSYCHOLOGICAL IMMERSION (v1.33.0) ========================= */

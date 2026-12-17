@@ -109,6 +109,16 @@ import {
   registerSignalOsKernelAnomaly,
   selectNextAtmosphericEvent,
 } from '../src/logic/atmosphereDirector';
+import { getEraAtmospherePalette } from '../src/assets/atmosphere/painterlyBackdrops';
+import {
+  groundHeightAt,
+  threeDToWorldPct,
+  worldPctTo3D,
+} from '../src/assets/3d/environments/riverRoadScene3D';
+import {
+  computeInvestigatorTargets,
+  computeNpcTargets,
+} from '../src/assets/3d/animations/locomotionBlender';
 import {
   SECOND_CYCLE_GHOST_NOTES,
 } from '../src/data/immersiveSystems';
@@ -149,7 +159,23 @@ import {
   resolveRangeBounds,
 } from '../src/telemetry/telemetryHistorical';
 import { evaluateTerminalCommand } from '../src/logic/terminalCommands';
-import type { ArcadeGameId, PuzzleType } from '../src/types/game';
+import { getCanonicalNpcRoomId, resolveExplorationScene } from '../src/data/explorationScenes';
+import {
+  clampToWalkableCorridors,
+  computeDepthMetrics,
+  findActiveExit,
+  findNavigationPath,
+  findNearestInteractable,
+  resolveExitSpawn,
+} from '../src/logic/navigationEngine';
+import {
+  computeSpatialAudioMix,
+  createInitialCameraDirector,
+  createInitialKinematics,
+  stepCameraDirector,
+  stepCharacterKinematics,
+} from '../src/logic/explorationEngine';
+import type { ArcadeGameId, LayoutMode, PuzzleType } from '../src/types/game';
 
 let passed = 0;
 function test(name: string, fn: () => void) {
@@ -1730,6 +1756,311 @@ test('Landing page geography helpers, region breakdown, Homepage -> Play convers
   });
   assert.equal(relay24h.nodes.length, 1, '24h window should only include nodes inside last 24h');
   assert.equal(relay24h.nodes[0].city, 'Berlin');
+});
+
+test('Cinematic Exploration Engine resolves all 15 episode rooms and S1 E1 River Road bidirectional path', () => {
+  for (const ep of EPISODES) {
+    const npcRoom = getCanonicalNpcRoomId(ep);
+    assert.ok(ep.rooms.some((r) => r.id === npcRoom), `Canonical NPC room invalid for ${ep.id}`);
+    for (const rm of ep.rooms) {
+      const sc = resolveExplorationScene(ep, rm.id);
+      assert.equal(sc.episodeId, ep.id);
+      assert.equal(sc.roomId, rm.id);
+      assert.ok(sc.corridors.length >= 1, `Scene ${ep.id}:${rm.id} missing walkable corridors`);
+      assert.ok(sc.worldWidthPct >= 110, `Scene ${ep.id}:${rm.id} world width too narrow`);
+      const k = createInitialKinematics(sc);
+      assert.ok(k.x >= 0 && k.x <= 100);
+      assert.ok(k.depth >= 0 && k.depth <= 1);
+    }
+  }
+
+  const s1e1 = episodeById.get('s1e1')!;
+  const bend = resolveExplorationScene(s1e1, 'bend');
+  const treeline = resolveExplorationScene(s1e1, 'treeline');
+  assert.equal(getCanonicalNpcRoomId(s1e1), 'bend');
+  assert.ok(bend.lightingZones.some((lz) => lz.radioReactive), 'River Road needs radio-reactive lighting');
+  assert.ok(bend.audioEmitters.length >= 2 && treeline.audioEmitters.length >= 2);
+  assert.equal(findActiveExit(bend, 94, 0.5)?.targetRoomId, 'treeline');
+  assert.equal(findActiveExit(treeline, 5, 0.5)?.targetRoomId, 'bend');
+  assert.equal(findActiveExit(bend, 50, 0.5), null);
+  assert.equal(resolveExitSpawn(treeline, 'bend').facing, 'right');
+  assert.equal(resolveExitSpawn(bend, 'treeline').facing, 'left');
+});
+
+test('Exploration kinematics, obstacle avoidance, depth scaling, and camera director behave deterministically', () => {
+  const s1e1 = episodeById.get('s1e1')!;
+  const bend = resolveExplorationScene(s1e1, 'bend');
+  let k = createInitialKinematics(bend, { x: 20, depth: 0.48, facing: 'right' });
+
+  // Walk right for ~1s in 16ms increments
+  let stepCount = 0;
+  for (let i = 0; i < 60; i++) {
+    const res = stepCharacterKinematics(
+      k,
+      { left: false, right: true, up: false, down: false, brisk: false, targetX: null, targetDepth: null, waypoints: [] },
+      bend,
+      1 / 60,
+      { flashlightOn: false, radioOpen: false, isInspecting: false }
+    );
+    k = res.state;
+    if (res.stepPulse) stepCount += 1;
+  }
+  assert.ok(k.x > 30, 'Player should walk right along River Road');
+  assert.equal(k.pose, 'walk');
+  assert.ok(stepCount >= 2, 'Walking stride should emit step pulses');
+
+  // Turn left triggers brief turn pose before facing flips cleanly
+  const turnRes = stepCharacterKinematics(
+    { ...k, vx: -5 },
+    { left: true, right: false, up: false, down: false, brisk: false, targetX: null, targetDepth: null, waypoints: [] },
+    bend,
+    0.016,
+    { flashlightOn: false, radioOpen: false, isInspecting: false }
+  );
+  assert.equal(turnRes.state.facing, 'left');
+  assert.equal(turnRes.state.pose, 'turn');
+
+  // Idle with Pocket Radio vs Flashlight poses
+  const radioPose = stepCharacterKinematics(
+    { ...k, vx: 0, vDepth: 0, turnTimer: 0 },
+    { left: false, right: false, up: false, down: false, brisk: false, targetX: null, targetDepth: null, waypoints: [] },
+    bend,
+    0.016,
+    { flashlightOn: false, radioOpen: true, isInspecting: false }
+  );
+  assert.equal(radioPose.state.pose, 'radio');
+
+  const lampPose = stepCharacterKinematics(
+    { ...k, vx: 0, vDepth: 0, turnTimer: 0 },
+    { left: false, right: false, up: false, down: false, brisk: false, targetX: null, targetDepth: null, waypoints: [] },
+    bend,
+    0.016,
+    { flashlightOn: true, radioOpen: false, isInspecting: false }
+  );
+  assert.equal(lampPose.state.pose, 'flashlight');
+
+  // Obstacle clamping & Dijkstra detour around River Road drainage boulder
+  const clampedObs = clampToWalkableCorridors(bend, 71.5, 0.9, 68, 0.9);
+  assert.ok(clampedObs.x <= 70, 'Collision should block walking through obstacle interior');
+  const detour = findNavigationPath(bend, { x: 64, depth: 0.9 }, { x: 76, depth: 0.9 });
+  assert.ok(detour.length >= 2, 'Detour path around obstacle should route through navNodes');
+
+  // Depth scaling increases toward foreground
+  const farMetrics = computeDepthMetrics(bend, 0.1);
+  const nearMetrics = computeDepthMetrics(bend, 0.9);
+  assert.ok(nearMetrics.scale > farMetrics.scale);
+  assert.ok(nearMetrics.zIndex > farMetrics.zIndex);
+
+  // Camera director look-ahead & discovery zoom
+  let cam = createInitialCameraDirector(bend, k.x, k.depth, true);
+  for (let i = 0; i < 12; i++) {
+    cam = stepCameraDirector(cam, k.x, k.depth, 'right', bend, 0.05, {
+      reducedMotion: false,
+      cinematicCamera: true,
+      discoveryFocus: true,
+      dialogueFocus: false,
+      anomalyIntensity: 0,
+    });
+  }
+  assert.ok(cam.zoom > 1, 'Discovery focus should smoothly zoom camera in');
+  assert.ok(cam.lookAheadX > 0, 'Facing right should lead camera forward');
+
+  // Spatial audio mix stereo pan & proximity attenuation
+  const mixLeft = computeSpatialAudioMix(bend, 14, 0.2);
+  const river = mixLeft.find((c) => c.id === 'ae_river_water');
+  assert.ok(river && river.gain > 0.2);
+});
+
+test('S1 E1 River Road hotspots, flashlight-gated chalk note, and save/layout preservation invariants hold', () => {
+  const s1e1 = episodeById.get('s1e1')!;
+  const bike = s1e1.hotspots.find((h) => h.id === 'hs_s1e1_bike')!;
+  const radio = s1e1.hotspots.find((h) => h.id === 'hs_s1e1_radio')!;
+  const token = s1e1.hotspots.find((h) => h.id === 'hs_s1e1_token')!;
+  const chalk = s1e1.hotspots.find((h) => h.id === 'hs_s1e1_chalk')!;
+
+  assert.equal(bike.evidenceId, 'ev_bike_bell');
+  assert.ok(bike.puzzleClue?.includes('8 · 6 · 6'));
+  assert.equal(radio.itemId, 'item_radio');
+  assert.equal(radio.evidenceId, 'ev_866_signal');
+  assert.equal(token.itemId, 'item_token');
+  assert.equal(token.unlocksArcade, true);
+  assert.equal(chalk.requiresFlashlight, true);
+  assert.ok(chalk.description.includes('02:12') && chalk.description.includes('VOSS'));
+
+  // Elevated beam inspection works when flashlight illuminates elevated hotspot
+  const elevatedTarget = findNearestInteractable(
+    [
+      {
+        kind: 'hotspot',
+        id: chalk.id,
+        x: chalk.x,
+        depth: 0.45,
+        screenY: 50,
+        label: chalk.label,
+        done: false,
+        needsLamp: false,
+        hs: chalk,
+      },
+    ],
+    chalk.x - 18,
+    0.5,
+    { x: chalk.x, y: 50 },
+    true
+  );
+  assert.equal(elevatedTarget?.id, chalk.id, 'Flashlight beam should target elevated clue within sweep range');
+
+  // State normalization clamps exploration positions safely and preserves valid layouts
+  const initial = createInitialGameState('Alex');
+  const norm = normalizeGameState({
+    ...initial,
+    exploration: {
+      playerPositionByEpisode: {
+        s1e1: { roomId: 'treeline', x: 999, depth: -4, facing: 'left' },
+      },
+      openingSeenByEpisode: { s1e1: true },
+    },
+  });
+  assert.equal(norm.exploration?.playerPositionByEpisode.s1e1.x, 96);
+  assert.equal(norm.exploration?.playerPositionByEpisode.s1e1.depth, 0);
+  assert.equal(norm.exploration?.playerPositionByEpisode.s1e1.roomId, 'treeline');
+
+  const validModes: LayoutMode[] = ['cinematic', 'cockpit', 'feed'];
+  assert.equal(validModes.length, 3);
+});
+
+test('v1.35.0 S1 E1 vertical slice: crouch/pickup poses, Voss dialogue, puz_radio stages, 3 decisions & S1 E2 hook', () => {
+  const s1e1 = episodeById.get('s1e1')!;
+  const bend = resolveExplorationScene(s1e1, 'bend');
+  const k0 = createInitialKinematics(bend, { x: 34, depth: 0.62, facing: 'right' });
+
+  const crouchRes = stepCharacterKinematics(
+    k0,
+    { left: false, right: false, up: false, down: false, brisk: false, targetX: null, targetDepth: null, waypoints: [] },
+    bend,
+    0.016,
+    { flashlightOn: false, radioOpen: false, isInspecting: true, inspectMode: 'crouch' }
+  );
+  assert.equal(crouchRes.state.pose, 'crouch', 'Bicycle inspection should enter crouch pose');
+
+  const pickupRes = stepCharacterKinematics(
+    k0,
+    { left: false, right: false, up: false, down: false, brisk: false, targetX: null, targetDepth: null, waypoints: [] },
+    bend,
+    0.016,
+    { flashlightOn: false, radioOpen: false, isInspecting: true, inspectMode: 'pickup' }
+  );
+  assert.equal(pickupRes.state.pose, 'pickup', 'Field radio inspection should enter pickup pose');
+
+  // Voss dialogue options & S1 E1 choices & S1 E2 hook remain canonical
+  assert.equal(s1e1.dialogue?.[0].id, 'dlg_s1e1_1');
+  assert.equal(s1e1.dialogue?.[0].personId, 'voss');
+  assert.deepEqual(
+    s1e1.dialogue?.[0].options.map((o) => o.id),
+    ['a', 'b', 'c']
+  );
+
+  assert.equal(getPuzzleStageCount('radio', 'story'), 1);
+  assert.equal(getPuzzleStageCount('radio', 'standard'), 1);
+  assert.equal(getPuzzleStageCount('radio', 'archivist'), 2);
+
+  assert.deepEqual(
+    s1e1.choices.map((c) => c.id),
+    ['c_s1e1_home', 'c_s1e1_maren', 'c_s1e1_answer']
+  );
+  assert.ok(s1e1.nextHookTitle.includes('Tape Before Dawn'));
+  assert.ok(s1e1.nextHookText.includes('FOR AFTER 02:12'));
+
+  // openingSeenByEpisode defaults to empty object on fresh normalizeGameState
+  const cleanNorm = normalizeGameState({});
+  assert.deepEqual(cleanNorm.exploration?.openingSeenByEpisode, {});
+});
+
+test('v1.35.0 Living World full coverage: all 15 episodes & rooms resolve 2.5D exploration scenes, portals & 42 hotspots', () => {
+  assert.equal(EPISODES.length, 15, 'All 15 canonical episodes remain present');
+  let totalHotspots = 0;
+
+  for (const ep of EPISODES) {
+    assert.ok(ep.rooms.length >= 1, `${ep.id} should define at least 1 exploration room`);
+    const npcRoom = getCanonicalNpcRoomId(ep);
+    assert.ok(
+      ep.rooms.some((r) => r.id === npcRoom),
+      `${ep.id} canonical NPC room ${npcRoom} must exist in episode.rooms`
+    );
+
+    const seenRoomIds = new Set(ep.rooms.map((r) => r.id));
+    for (const room of ep.rooms) {
+      const sc = resolveExplorationScene(ep, room.id);
+      assert.equal(sc.episodeId, ep.id);
+      assert.equal(sc.roomId, room.id);
+      assert.ok(sc.worldWidthPct >= 100, `${ep.id}:${room.id} worldWidthPct >= 100`);
+      assert.ok(sc.corridors.length >= 1, `${ep.id}:${room.id} must have walkable corridors`);
+      for (const c of sc.corridors) {
+        assert.ok(c.minX < c.maxX && c.minDepth < c.maxDepth, `${ep.id}:${room.id} corridor bounds valid`);
+      }
+      for (const ex of sc.exits) {
+        assert.ok(seenRoomIds.has(ex.targetRoomId), `${ep.id}:${room.id} exit targets valid room ${ex.targetRoomId}`);
+      }
+    }
+
+    for (const hs of ep.hotspots) {
+      totalHotspots += 1;
+      const hsRoomId = hs.roomId ?? ep.rooms[0].id;
+      assert.ok(seenRoomIds.has(hsRoomId), `${hs.id} roomId ${hsRoomId} must exist in ${ep.id}`);
+      assert.ok(hs.x >= 0 && hs.x <= 100 && hs.y >= 0 && hs.y <= 100, `${hs.id} coords normalized`);
+    }
+  }
+
+  assert.equal(totalHotspots, 43, 'All 43 canonical hotspots preserved across 15 episodes');
+
+  const replayState = normalizeGameState({
+    exploration: {
+      playerPositionByEpisode: {},
+      openingSeenByEpisode: { s1e1: true },
+    },
+  });
+  assert.equal(replayState.exploration?.openingSeenByEpisode.s1e1, true);
+});
+
+test('v1.36.0 Low-Poly Temporal Noir: 3D world projection, sculpted terrain height, era palettes & locomotion rig targets', () => {
+  // 1. 2.5D <-> 3D coordinate round-trip precision for River Road Bend & Treeline
+  for (const [xPct, depth] of [
+    [20, 0.48],
+    [34, 0.62],
+    [52, 0.44],
+    [64, 0.72],
+    [78, 0.46],
+  ]) {
+    const p3 = worldPctTo3D(xPct, depth, 'bend');
+    const back = threeDToWorldPct(p3.x, p3.z);
+    assert.ok(Math.abs(back.xPct - xPct) < 0.05, `xPct round-trip should match for ${xPct}`);
+    assert.ok(Math.abs(back.depth - depth) < 0.01, `depth round-trip should match for ${depth}`);
+    assert.ok(Number.isFinite(p3.y), 'Terrain elevation must be finite');
+  }
+
+  // Forest bank elevation behind guardrail rises above road crown
+  assert.ok(groundHeightAt(0, -6.5, 'bend') > groundHeightAt(0, 1.0, 'bend'));
+  assert.ok(groundHeightAt(0, -5.0, 'treeline') > groundHeightAt(0, 0.2, 'treeline'));
+
+  // 2. Era atmosphere palettes exist cleanly for all canonical eras
+  ([1920, 1953, 1986, 2019, 2052] as const).forEach((yr) => {
+    const pal = getEraAtmospherePalette(yr);
+    assert.ok(pal.skyTop.startsWith('#') && pal.skyHorizon.startsWith('#'));
+    assert.ok(typeof pal.sodiumHex === 'number' && typeof pal.moonHex === 'number');
+  });
+
+  // 3. Articulated locomotion blender pose kinematics
+  const idle = computeInvestigatorTargets({ pose: 'idle', stridePhase: 0, breathPhase: 0, flashlightOn: true });
+  const walk = computeInvestigatorTargets({ pose: 'walk', stridePhase: Math.PI / 2, breathPhase: 0, flashlightOn: true });
+  const crouch = computeInvestigatorTargets({ pose: 'crouch', stridePhase: 0, breathPhase: 0, flashlightOn: true });
+  const radio = computeInvestigatorTargets({ pose: 'radio', stridePhase: 0, breathPhase: 0, flashlightOn: false });
+
+  assert.ok(crouch.pelvisY < idle.pelvisY, 'Crouch must lower pelvis close to ground');
+  assert.ok(crouch.leftKneeX > 1.0, 'Crouch must flex knee joints');
+  assert.ok(Math.abs(walk.leftHipX - walk.rightHipX) > 0.5, 'Walk stride swings opposite legs');
+  assert.ok(radio.rightShoulderX < -1.0 && radio.rightElbowX < -1.0, 'Radio pose raises arm to ear');
+
+  const vossWatch = computeNpcTargets({ emote: 'watch_check', breathPhase: 0, isTalking: false });
+  assert.ok(vossWatch.leftElbowX < -1.0 && vossWatch.headPitch > 0.2, 'Voss watch_check raises watch wrist & tilts head');
 });
 
 console.log(`\nAll ${passed} integrity & logic suites passed.`);

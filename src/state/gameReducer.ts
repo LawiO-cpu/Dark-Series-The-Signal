@@ -10,11 +10,13 @@ import type {
   GameCheckpoint,
   GameState,
   GraphicsPreset,
+  LayoutMode,
   RouteId,
   SaveSlot,
   SecondCycleCarryoverOptions,
   TransitionIntensity,
 } from '../types/game';
+import type { ExplorationSavedPosition, ExplorationSavedState } from '../types/exploration';
 import { DEFAULT_SECOND_CYCLE_PERKS } from '../data/secondCycleData';
 import { mirrorSlotsToVault, mirrorStateToVault } from './durableStorage';
 import {
@@ -39,7 +41,7 @@ export const DEFAULT_SETTINGS: AccessibilitySettings = {
   highVisibility: false,
   reducedMotion: false,
   textSize: 'standard',
-  layoutMode: 'stage',
+  layoutMode: 'cinematic',
   audioEnabled: false,
   audioCaptions: true,
   glitchEffects: true,
@@ -231,6 +233,10 @@ export function createInitialGameState(playerName = ''): GameState {
       cabinet09Unlocked: false,
       cabinet09Symbols: [],
       cabinet09FlickerCaptured: false,
+    },
+    exploration: {
+      playerPositionByEpisode: {},
+      openingSeenByEpisode: {},
     },
   };
 }
@@ -438,7 +444,52 @@ export function normalizeGameState(candidate: Partial<GameState>, forceStarted =
         : [],
       cabinet09FlickerCaptured: Boolean(candidate.arcade?.cabinet09FlickerCaptured),
     },
+    exploration: normalizeExplorationState(candidate.exploration),
   };
+}
+
+function normalizeExplorationState(raw: unknown): ExplorationSavedState {
+  const result: ExplorationSavedState = {
+    playerPositionByEpisode: {},
+    openingSeenByEpisode: {},
+  };
+  if (!raw || typeof raw !== 'object') return result;
+  const obj = raw as {
+    playerPositionByEpisode?: Record<string, Partial<ExplorationSavedPosition>>;
+    openingSeenByEpisode?: Record<string, unknown>;
+  };
+
+  if (obj.playerPositionByEpisode && typeof obj.playerPositionByEpisode === 'object') {
+    for (const [epId, pos] of Object.entries(obj.playerPositionByEpisode)) {
+      const ep = EPISODES.find((e) => e.id === epId);
+      if (!ep || !pos || typeof pos !== 'object') continue;
+      const validRoom =
+        typeof pos.roomId === 'string' && ep.rooms.some((r) => r.id === pos.roomId)
+          ? pos.roomId
+          : ep.rooms[0]?.id ?? '';
+      if (!validRoom) continue;
+      const x =
+        typeof pos.x === 'number' && Number.isFinite(pos.x)
+          ? Math.max(4, Math.min(96, pos.x))
+          : 22;
+      const depth =
+        typeof pos.depth === 'number' && Number.isFinite(pos.depth)
+          ? Math.max(0, Math.min(1, pos.depth))
+          : 0.45;
+      const facing = pos.facing === 'left' || pos.facing === 'right' ? pos.facing : 'right';
+      result.playerPositionByEpisode[epId] = { x, depth, roomId: validRoom, facing };
+    }
+  }
+
+  if (obj.openingSeenByEpisode && typeof obj.openingSeenByEpisode === 'object') {
+    for (const [epId, seen] of Object.entries(obj.openingSeenByEpisode)) {
+      if (typeof seen === 'boolean' && seen) {
+        result.openingSeenByEpisode[epId] = true;
+      }
+    }
+  }
+
+  return result;
 }
 
 export function loadSavedState(): GameState | null {
@@ -495,9 +546,15 @@ export function loadSettings(): AccessibilitySettings {
       typeof parsed.cinematicVolume === 'number' && Number.isFinite(parsed.cinematicVolume)
         ? Math.max(0, Math.min(100, Math.round(parsed.cinematicVolume)))
         : DEFAULT_SETTINGS.cinematicVolume;
+    const rawLayout = (parsed as { layoutMode?: string }).layoutMode;
+    const validLayout: LayoutMode =
+      rawLayout === 'cockpit' || rawLayout === 'feed'
+        ? rawLayout
+        : 'cinematic';
     return {
       ...DEFAULT_SETTINGS,
       ...parsed,
+      layoutMode: validLayout,
       puzzleDifficulty: validDiff,
       graphicsPreset: validPreset,
       transitionIntensity: validTrans,

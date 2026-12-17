@@ -9,12 +9,14 @@ import {
 import type { YearKey } from '../../types/game';
 import { soundEngine } from '../../audio/soundEngine';
 import { OscilloscopeCanvas } from '../visuals/SignalVisualizers';
+import { EvidenceThreeViewer } from '../exploration/EvidenceThreeViewer';
 
 export interface PocketRadioDrawerProps {
   year: YearKey;
   paradox: number;
   tunedIds: string[];
   onLogStation: (station: RadioStationDef) => void;
+  onFrequencyProbe?: (mhz: number) => void;
   onOpenTerminal?: () => void;
   onClose: () => void;
 }
@@ -32,6 +34,7 @@ export function PocketRadioDrawer({
   paradox,
   tunedIds,
   onLogStation,
+  onFrequencyProbe,
   onOpenTerminal,
   onClose,
 }: PocketRadioDrawerProps) {
@@ -40,6 +43,10 @@ export function PocketRadioDrawer({
   const [isMidnightSeam, setIsMidnightSeam] = useState<boolean>(() => isLateNightSignalWindow());
   const lastAutoLoggedRef = useRef<string | null>(null);
   const lastMorsePlayedRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    onFrequencyProbe?.(freq);
+  }, [freq, onFrequencyProbe]);
 
   useEffect(() => {
     const id = window.setInterval(() => setIsMidnightSeam(isLateNightSignalWindow()), 30000);
@@ -195,39 +202,52 @@ export function PocketRadioDrawer({
         </div>
       )}
 
-      {/* Live readout + oscilloscope */}
-      <div className="grid gap-3 border border-[#1f2937] bg-[#06090e] p-3 sm:grid-cols-[148px_1fr] sm:items-center">
-        <div className="font-mono tabular-nums">
-          <span className="block text-[10px] tracking-widest text-[#667282]">
-            {lockedStation
-              ? isBleedLocked
-                ? 'PARADOX BLEED LOCK'
-                : 'CARRIER LOCKED'
-              : proximity > 0.55
-              ? 'WEAK CARRIER...'
-              : 'STATIC FLOOR'}
-          </span>
-          <strong
-            className={`text-3xl font-semibold tracking-tight ${
-              lockedStation
-                ? isBleedLocked
-                  ? 'text-[#e07b6b]'
-                  : 'text-[#eab867]'
-                : proximity > 0.55
-                ? 'text-[#9ee0d8]'
-                : 'text-[#cbd5e1]'
-            }`}
-          >
-            {freq.toFixed(1)}
-            <span className="ml-1 text-xs font-normal text-[#7c8a9b]">FM</span>
-          </strong>
-          <div className="mt-1.5 h-1 w-full bg-[#151c26]">
-            <div
-              className={`h-full transition-all duration-150 ${
-                isBleedLocked ? 'bg-[#c75a4a]' : lockedStation ? 'bg-[#77c294]' : 'bg-[#d99b43]'
-              }`}
-              style={{ width: `${Math.round(proximity * 100)}%` }}
+      {/* Live interactive 3D receiver chassis + frequency readout + oscilloscope */}
+      <div className="grid gap-3 border border-[#1f2937] bg-[#06090e] p-3 sm:grid-cols-[164px_1fr] sm:items-center">
+        <div className="space-y-2">
+          <div className="h-28 w-full overflow-hidden border border-[#1b2430] bg-[#05080d]">
+            <EvidenceThreeViewer
+              kind="radio"
+              year={year}
+              freq={freq}
+              proximity={proximity}
+              locked={Boolean(lockedStation)}
+              bleed={isBleedLocked}
+              onFreqDragDelta={(d) => stepFreq(d)}
             />
+          </div>
+          <div className="font-mono tabular-nums">
+            <span className="block text-[10px] tracking-widest text-[#667282]">
+              {lockedStation
+                ? isBleedLocked
+                  ? 'PARADOX BLEED LOCK'
+                  : 'CARRIER LOCKED'
+                : proximity > 0.55
+                ? 'WEAK CARRIER...'
+                : 'STATIC FLOOR'}
+            </span>
+            <strong
+              className={`text-2xl font-semibold tracking-tight ${
+                lockedStation
+                  ? isBleedLocked
+                    ? 'text-[#e07b6b]'
+                    : 'text-[#eab867]'
+                  : proximity > 0.55
+                  ? 'text-[#9ee0d8]'
+                  : 'text-[#cbd5e1]'
+              }`}
+            >
+              {freq.toFixed(1)}
+              <span className="ml-1 text-xs font-normal text-[#7c8a9b]">FM</span>
+            </strong>
+            <div className="mt-1 h-1 w-full bg-[#151c26]">
+              <div
+                className={`h-full transition-all duration-150 ${
+                  isBleedLocked ? 'bg-[#c75a4a]' : lockedStation ? 'bg-[#77c294]' : 'bg-[#d99b43]'
+                }`}
+                style={{ width: `${Math.round(proximity * 100)}%` }}
+              />
+            </div>
           </div>
         </div>
 

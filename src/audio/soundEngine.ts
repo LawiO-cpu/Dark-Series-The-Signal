@@ -9,6 +9,7 @@ import type {
   TransitionKind,
   YearKey,
 } from '../types/game';
+import type { SurfaceMaterial } from '../types/exploration';
 
 type CaptionListener = (text: string) => void;
 
@@ -1629,6 +1630,264 @@ class SignalSoundEngine {
         if (this.radioActive) this.setRadioMonitor(true, 0.92, 866);
       }, 280);
     }, 180);
+  }
+
+  public playSurfaceFootstep(surface: SurfaceMaterial, pan = 0, brisk = false) {
+    if (!this.settings?.audioEnabled || this.pausedDuck) return;
+    if (typeof document !== 'undefined' && document.hidden) return;
+    const ctx = this.ensureContext();
+    if (!ctx || !this.noiseBuffer) return;
+    const v = this.vol('sfx');
+    if (v <= 0.01) return;
+
+    const now = ctx.currentTime;
+    const pitchJitter = 0.92 + Math.random() * 0.16;
+    const profile: Record<SurfaceMaterial, { hz: number; q: number; dur: number; amp: number; thumpHz: number }> = {
+      gravel: { hz: 2350, q: 1.35, dur: 0.068, amp: 0.044, thumpHz: 112 },
+      asphalt: { hz: 920, q: 2.1, dur: 0.042, amp: 0.036, thumpHz: 148 },
+      earth: { hz: 490, q: 1.85, dur: 0.072, amp: 0.036, thumpHz: 84 },
+      wood: { hz: 490, q: 3.1, dur: 0.05, amp: 0.038, thumpHz: 165 },
+      concrete: { hz: 1120, q: 2.8, dur: 0.038, amp: 0.036, thumpHz: 130 },
+      tile: { hz: 1480, q: 3.4, dur: 0.034, amp: 0.034, thumpHz: 180 },
+    };
+    const cfg = profile[surface] ?? profile.earth;
+    const boost = brisk ? 1.2 : 1;
+
+    try {
+      const src = ctx.createBufferSource();
+      src.buffer = this.noiseBuffer;
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'bandpass';
+      filter.frequency.setValueAtTime(cfg.hz * pitchJitter, now);
+      if (surface === 'earth') {
+        // Subtle damp mud suction bend on muddy forest path
+        filter.frequency.exponentialRampToValueAtTime(Math.max(240, cfg.hz * 0.68), now + cfg.dur);
+      }
+      filter.Q.setValueAtTime(cfg.q, now);
+
+      const gain = ctx.createGain();
+      gain.gain.setValueAtTime(0.0001, now);
+      gain.gain.linearRampToValueAtTime(Math.min(0.06, cfg.amp * v * boost), now + 0.006);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + cfg.dur);
+
+      src.connect(filter);
+      filter.connect(gain);
+      this.connectWithPan(gain, pan);
+      src.start(now);
+      src.stop(now + cfg.dur + 0.03);
+      src.onended = () => {
+        src.disconnect();
+        filter.disconnect();
+        gain.disconnect();
+      };
+
+      // Subtle low heel thump for physical weight
+      const osc = ctx.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(cfg.thumpHz * pitchJitter, now);
+      osc.frequency.exponentialRampToValueAtTime(48, now + 0.045);
+      const tGain = ctx.createGain();
+      tGain.gain.setValueAtTime(0.0001, now);
+      tGain.gain.linearRampToValueAtTime(Math.min(0.04, 0.024 * v * boost), now + 0.004);
+      tGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.045);
+      osc.connect(tGain);
+      this.connectWithPan(tGain, pan);
+      osc.start(now);
+      osc.stop(now + 0.055);
+      osc.onended = () => {
+        osc.disconnect();
+        tGain.disconnect();
+      };
+    } catch {
+      // ignore transient audio errors
+    }
+  }
+
+  public playSpatialEmitterBuzz(hz: number, gain01: number, pan = 0) {
+    if (!this.settings?.audioEnabled || this.pausedDuck) return;
+    if (typeof document !== 'undefined' && document.hidden) return;
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const v = this.vol('ambience');
+    const level = Math.min(0.028, gain01 * 0.025 * v);
+    if (level <= 0.001) return;
+
+    const now = ctx.currentTime;
+    try {
+      const osc = ctx.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(hz, now);
+      const gain = ctx.createGain();
+      gain.gain.setValueAtTime(0.0001, now);
+      gain.gain.linearRampToValueAtTime(level, now + 0.28);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.9);
+      osc.connect(gain);
+      this.connectWithPan(gain, pan);
+      osc.start(now);
+      osc.stop(now + 0.95);
+      osc.onended = () => {
+        osc.disconnect();
+        gain.disconnect();
+      };
+    } catch {
+      // ignore
+    }
+  }
+
+  /** Three quiet metallic clicks from Daniel's cooling bicycle dynamo */
+  public playBicycleDynamoClicks(count = 3, caption = 'Three quiet metallic clicks — cooling bicycle dynamo') {
+    if (caption) this.emitCaption(caption);
+    if (!this.settings?.audioEnabled || this.ctx?.state === 'suspended') return;
+    const v = this.vol('sfx');
+    if (v <= 0.01) return;
+    for (let i = 0; i < count; i++) {
+      window.setTimeout(() => {
+        this.playTone(1960 - i * 140, 0.024, 'triangle', 'sfx', 0.055);
+        window.setTimeout(() => this.playTone(980, 0.016, 'sine', 'sfx', 0.03), 10);
+      }, i * 310);
+    }
+  }
+
+  /** Opening atmospheric drizzle, pine wind swell, and distant 60 Hz hum (no prohibited autoplay) */
+  public playOpeningAmbienceBed() {
+    this.emitCaption('Cold November drizzle, distant power-line hum, wind through pine trees');
+    if (!this.settings?.audioEnabled) return;
+    if (!this.ctx || this.ctx.state !== 'running') return;
+    const v = Math.max(this.vol('ambience'), this.vol('cinematic') * 0.75);
+    if (v <= 0.01 || !this.noiseBuffer) return;
+
+    const now = this.ctx.currentTime;
+    try {
+      const src = this.ctx.createBufferSource();
+      src.buffer = this.noiseBuffer;
+      src.loop = true;
+      const bp = this.ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(420, now);
+      bp.frequency.linearRampToValueAtTime(840, now + 1.8);
+      bp.frequency.linearRampToValueAtTime(360, now + 4.2);
+      bp.Q.value = 0.85;
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(0.0001, now);
+      g.gain.linearRampToValueAtTime(Math.min(0.045, 0.038 * v), now + 1.1);
+      g.gain.exponentialRampToValueAtTime(0.0001, now + 4.4);
+      src.connect(bp);
+      bp.connect(g);
+      g.connect(this.getOutputNode(this.ctx));
+      src.start(now);
+      src.stop(now + 4.5);
+    } catch {
+      // ignore transient audio errors
+    }
+  }
+
+  /** Clear brass bicycle bell chime followed by haunting delayed forest echo on 86.6 FM lock */
+  public playBicycleBellEcho(caption = 'Bicycle bell chimes faintly inside the 86.6 FM carrier') {
+    this.emitCaption(caption);
+    if (!this.settings?.audioEnabled) return;
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+
+    const strikes = [
+      { delayMs: 0, gain: 0.095, pitchMul: 1 },
+      { delayMs: 520, gain: 0.048, pitchMul: 0.996 },
+      { delayMs: 1120, gain: 0.022, pitchMul: 0.99 },
+    ];
+    for (const s of strikes) {
+      window.setTimeout(() => {
+        this.playTone(1760 * s.pitchMul, 0.45, 'sine', 'signal', s.gain);
+        this.playTone(2637 * s.pitchMul, 0.34, 'triangle', 'signal', s.gain * 0.42);
+      }, s.delayMs);
+    }
+  }
+
+  /** Positional roadside ditch static rising as the player approaches the field radio */
+  public playPositionalRadioStatic(proximity01: number, pan = 0) {
+    if (!this.settings?.audioEnabled || this.pausedDuck) return;
+    if (typeof document !== 'undefined' && document.hidden) return;
+    if (!this.ctx || this.ctx.state !== 'running' || !this.noiseBuffer) return;
+
+    const level = Math.min(0.042, Math.max(0.002, proximity01 * 0.04 * this.vol('signal')));
+    const now = this.ctx.currentTime;
+    try {
+      const src = this.ctx.createBufferSource();
+      src.buffer = this.noiseBuffer;
+      const bp = this.ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(1650 + proximity01 * 550, now);
+      bp.Q.value = 1.65;
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(0.0001, now);
+      g.gain.linearRampToValueAtTime(level, now + 0.08);
+      g.gain.exponentialRampToValueAtTime(0.0001, now + 0.34);
+      src.connect(bp);
+      bp.connect(g);
+      this.connectWithPan(g, pan);
+      src.start(now);
+      src.stop(now + 0.36);
+      src.onended = () => {
+        src.disconnect();
+        bp.disconnect();
+        g.disconnect();
+      };
+    } catch {
+      // ignore
+    }
+  }
+
+  /** Patrol cruiser approaching through pine fog: wet gravel tires, low idle, wiper sweep */
+  public playCruiserApproach(caption = 'County patrol cruiser rolls onto wet gravel — wipers stop') {
+    this.emitCaption(caption);
+    if (!this.settings?.audioEnabled) return;
+    const ctx = this.ensureContext();
+    if (!ctx || !this.noiseBuffer) return;
+    const v = Math.max(this.vol('sfx'), this.vol('cinematic') * 0.75);
+    if (v <= 0.01) return;
+
+    const now = ctx.currentTime;
+    try {
+      // Low cruiser engine decelerating into idle
+      const eng = ctx.createOscillator();
+      eng.type = 'triangle';
+      eng.frequency.setValueAtTime(84, now);
+      eng.frequency.exponentialRampToValueAtTime(52, now + 1.9);
+      const engLp = ctx.createBiquadFilter();
+      engLp.type = 'lowpass';
+      engLp.frequency.value = 160;
+      const engGain = ctx.createGain();
+      engGain.gain.setValueAtTime(0.0001, now);
+      engGain.gain.linearRampToValueAtTime(0.065 * v, now + 0.45);
+      engGain.gain.exponentialRampToValueAtTime(0.0001, now + 2.4);
+      eng.connect(engLp);
+      engLp.connect(engGain);
+      this.connectWithPan(engGain, -0.35);
+      eng.start(now);
+      eng.stop(now + 2.45);
+
+      // Wet gravel tire crunch slowing down
+      const gravel = ctx.createBufferSource();
+      gravel.buffer = this.noiseBuffer;
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(1450, now);
+      bp.frequency.exponentialRampToValueAtTime(640, now + 1.6);
+      bp.Q.value = 1.2;
+      const gGain = ctx.createGain();
+      gGain.gain.setValueAtTime(0.0001, now);
+      gGain.gain.linearRampToValueAtTime(0.042 * v, now + 0.35);
+      gGain.gain.exponentialRampToValueAtTime(0.0001, now + 1.85);
+      gravel.connect(bp);
+      bp.connect(gGain);
+      this.connectWithPan(gGain, -0.35);
+      gravel.start(now);
+      gravel.stop(now + 1.9);
+
+      // Heavy car door latch + wiper park click
+      window.setTimeout(() => this.playTone(142, 0.08, 'triangle', 'sfx', 0.08), 1650);
+      window.setTimeout(() => this.playTone(98, 0.09, 'sine', 'sfx', 0.075), 1780);
+    } catch {
+      // ignore
+    }
   }
 }
 
