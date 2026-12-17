@@ -145,6 +145,8 @@ export function HotspotMarker({
 
       <span
         className={`pointer-events-none absolute bottom-full mb-1.5 flex items-center gap-1.5 whitespace-nowrap border px-2.5 py-1 font-sans text-[11px] font-medium shadow-[0_8px_22px_rgba(0,0,0,0.88)] backdrop-blur-none transition-all duration-150 ${
+          x >= 76 ? 'right-0 translate-x-1' : x <= 20 ? 'left-0 -translate-x-1' : ''
+        } ${
           showLabel
             ? 'opacity-100 translate-y-0'
             : 'opacity-0 translate-y-1 group-hover:opacity-100 group-hover:translate-y-0 group-focus-visible:opacity-100 group-focus-visible:translate-y-0'
@@ -214,6 +216,8 @@ export function AmbientPropBeacon({
       />
       <span
         className={`pointer-events-none absolute bottom-full mb-1 flex items-center gap-1.5 whitespace-nowrap border px-2 py-0.5 font-sans text-[11px] shadow-lg backdrop-blur-none transition-all duration-150 ${
+          x >= 76 ? 'right-0' : x <= 20 ? 'left-0' : ''
+        } ${
           isNear
             ? 'opacity-100 translate-y-0 border-[#70c7c4] bg-[#0a1d20]/95 text-[#d2faf5]'
             : 'opacity-0 translate-y-1 border-[#2c3849]/90 bg-[#070a0f]/92 text-[#cbd5e1] group-hover:opacity-100 group-hover:translate-y-0 group-focus-visible:opacity-100'

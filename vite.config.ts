@@ -96,10 +96,10 @@ export default defineConfig(() => {
             return;
           }
           const distDir = path.resolve(import.meta.dirname, 'dist');
-          const srcAssets = path.resolve(import.meta.dirname, 'src/assets');
-          const distAssets = path.resolve(distDir, 'src/assets');
-          if (fs.existsSync(distDir) && fs.existsSync(srcAssets)) {
-            fs.cpSync(srcAssets, distAssets, {recursive: true, force: true});
+          const srcImages = path.resolve(import.meta.dirname, 'src/assets/images');
+          const distImages = path.resolve(distDir, 'src/assets/images');
+          if (fs.existsSync(distDir) && fs.existsSync(srcImages)) {
+            fs.cpSync(srcImages, distImages, {recursive: true, force: true});
           }
           // Omit uploaded reference archive from production dist without altering public/
           const distRefDir = path.resolve(distDir, 'assets/aistudio');
@@ -117,6 +117,9 @@ export default defineConfig(() => {
             const norm = id.replace(/\\/g, '/');
             if (norm.includes('node_modules/react-dom/') || norm.includes('node_modules/react/') || norm.includes('node_modules/scheduler/')) {
               return 'vendor-react';
+            }
+            if (norm.includes('node_modules/three/')) {
+              return 'vendor-three';
             }
             if (norm.includes('node_modules/lucide-react/')) {
               return 'vendor-icons';

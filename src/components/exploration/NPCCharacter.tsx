@@ -231,6 +231,7 @@ interface PuzzleDeviceProps {
   decisionReady: boolean;
   chosen: boolean;
   isNear: boolean;
+  alignRight?: boolean;
   hideSprite?: boolean;
   onClick: () => void;
 }
@@ -242,6 +243,7 @@ export function PuzzleDeviceNode({
   decisionReady,
   chosen,
   isNear,
+  alignRight = false,
   hideSprite = false,
   onClick,
 }: PuzzleDeviceProps) {
@@ -257,6 +259,8 @@ export function PuzzleDeviceNode({
     >
       <div
         className={`mb-2 flex items-center gap-1.5 border px-2.5 py-1 font-mono text-[10px] whitespace-nowrap shadow-[0_8px_20px_rgba(0,0,0,0.85)] transition-all ${
+          alignRight ? '-translate-x-8 sm:-translate-x-12' : ''
+        } ${
           isNear
             ? 'border-[#70d6d1] bg-[#091c20]/96 text-[#d2faf5] scale-105 opacity-100'
             : decisionReady

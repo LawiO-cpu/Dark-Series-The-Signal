@@ -10,6 +10,10 @@ export interface NoirMaterialLibrary {
   paintedSteelCruiser: THREE.MeshStandardMaterial;
   paintedSteelBike: THREE.MeshStandardMaterial;
   oldTimber: THREE.MeshStandardMaterial;
+  warmTimber: THREE.MeshStandardMaterial;
+  brick: THREE.MeshStandardMaterial;
+  paper: THREE.MeshStandardMaterial;
+  ceramicTile: THREE.MeshStandardMaterial;
   pineBark: THREE.MeshStandardMaterial;
   pineFoliageDark: THREE.MeshStandardMaterial;
   pineFoliageMid: THREE.MeshStandardMaterial;
@@ -22,12 +26,15 @@ export interface NoirMaterialLibrary {
   leather: THREE.MeshStandardMaterial;
   analogueElectronics: THREE.MeshStandardMaterial;
   brass: THREE.MeshStandardMaterial;
+  copperWire: THREE.MeshStandardMaterial;
   puddleWater: THREE.MeshPhysicalMaterial;
   skinNoir: THREE.MeshStandardMaterial;
   sodiumBulb: THREE.MeshBasicMaterial;
   headlightGlow: THREE.MeshBasicMaterial;
   radioCyanGlow: THREE.MeshBasicMaterial;
+  crtGlow: THREE.MeshBasicMaterial;
   anomalyShard: THREE.MeshStandardMaterial;
+  temporalCorruption: THREE.MeshStandardMaterial;
   eraAccent: THREE.MeshStandardMaterial;
   dispose: () => void;
 }
@@ -139,9 +146,124 @@ function generateSpeckledMaps(
   };
 }
 
+function generateBrickMaps(
+  seed: number,
+  era: YearKey,
+  anisotropy: number
+): { map: THREE.CanvasTexture; roughnessMap: THREE.CanvasTexture; bumpMap: THREE.CanvasTexture } {
+  const rand = createSeededRng(seed);
+  const [cCol, ctxCol] = makeCanvas(256, 256);
+  const [cRgh, ctxRgh] = makeCanvas(256, 256);
+  const [cBmp, ctxBmp] = makeCanvas(256, 256);
+
+  // Mortar base
+  const mortarCol = era === 1920 ? '#2b221a' : era === 2019 ? '#222831' : '#2a2a2d';
+  ctxCol.fillStyle = mortarCol;
+  ctxCol.fillRect(0, 0, 256, 256);
+  ctxRgh.fillStyle = 'rgb(230,230,230)';
+  ctxRgh.fillRect(0, 0, 256, 256);
+  ctxBmp.fillStyle = 'rgb(75,75,75)';
+  ctxBmp.fillRect(0, 0, 256, 256);
+
+  const rows = 8;
+  const cols = 4;
+  const bh = 256 / rows;
+  const bw = 256 / cols;
+
+  for (let r = 0; r < rows; r++) {
+    const offset = r % 2 === 1 ? bw * 0.5 : 0;
+    for (let c = -1; c <= cols; c++) {
+      const x = c * bw + offset + 3;
+      const y = r * bh + 3;
+      const w = bw - 6;
+      const h = bh - 6;
+      const shade = rand();
+      let rgb: [number, number, number];
+      if (era === 1920) {
+        rgb = shade > 0.6 ? [98, 56, 40] : shade > 0.25 ? [82, 46, 33] : [64, 36, 26];
+      } else if (era === 1953) {
+        rgb = shade > 0.6 ? [74, 72, 68] : shade > 0.25 ? [60, 62, 60] : [48, 50, 50];
+      } else if (era === 2019) {
+        rgb = shade > 0.6 ? [68, 76, 88] : shade > 0.25 ? [52, 60, 72] : [40, 48, 58];
+      } else {
+        rgb = shade > 0.6 ? [88, 50, 42] : shade > 0.25 ? [70, 40, 36] : [54, 33, 31];
+      }
+      ctxCol.fillStyle = `rgb(${rgb[0]},${rgb[1]},${rgb[2]})`;
+      ctxCol.fillRect(x, y, w, h);
+
+      const rg = Math.round((0.72 + rand() * 0.2) * 255);
+      ctxRgh.fillStyle = `rgb(${rg},${rg},${rg})`;
+      ctxRgh.fillRect(x, y, w, h);
+
+      ctxBmp.fillStyle = `rgb(${165 + Math.round(rand() * 40)},${165 + Math.round(rand() * 40)},${165 + Math.round(rand() * 40)})`;
+      ctxBmp.fillRect(x, y, w, h);
+    }
+  }
+
+  return {
+    map: toTex(cCol, { srgb: true, repeatX: 3, repeatY: 2, anisotropy }),
+    roughnessMap: toTex(cRgh, { srgb: false, repeatX: 3, repeatY: 2, anisotropy }),
+    bumpMap: toTex(cBmp, { srgb: false, repeatX: 3, repeatY: 2, anisotropy }),
+  };
+}
+
+function generateTileMaps(
+  seed: number,
+  era: YearKey,
+  anisotropy: number
+): { map: THREE.CanvasTexture; roughnessMap: THREE.CanvasTexture; bumpMap: THREE.CanvasTexture } {
+  const rand = createSeededRng(seed);
+  const [cCol, ctxCol] = makeCanvas(256, 256);
+  const [cRgh, ctxRgh] = makeCanvas(256, 256);
+  const [cBmp, ctxBmp] = makeCanvas(256, 256);
+
+  ctxCol.fillStyle = '#0e131a';
+  ctxCol.fillRect(0, 0, 256, 256);
+  ctxRgh.fillStyle = 'rgb(190,190,190)';
+  ctxRgh.fillRect(0, 0, 256, 256);
+  ctxBmp.fillStyle = 'rgb(88,88,88)';
+  ctxBmp.fillRect(0, 0, 256, 256);
+
+  const cells = 4;
+  const size = 256 / cells;
+  for (let r = 0; r < cells; r++) {
+    for (let c = 0; c < cells; c++) {
+      const dark = (r + c) % 2 === 0;
+      const tone =
+        era === 1986
+          ? dark
+            ? [18, 25, 34]
+            : [34, 46, 56]
+          : era === 1953
+          ? dark
+            ? [22, 34, 36]
+            : [42, 58, 59]
+          : dark
+          ? [22, 27, 36]
+          : [44, 52, 66];
+      const jitter = Math.round((rand() - 0.5) * 8);
+      ctxCol.fillStyle = `rgb(${tone[0] + jitter},${tone[1] + jitter},${tone[2] + jitter})`;
+      ctxCol.fillRect(c * size + 2, r * size + 2, size - 4, size - 4);
+
+      const rg = dark ? 72 : 108;
+      ctxRgh.fillStyle = `rgb(${rg},${rg},${rg})`;
+      ctxRgh.fillRect(c * size + 2, r * size + 2, size - 4, size - 4);
+
+      ctxBmp.fillStyle = 'rgb(168,168,168)';
+      ctxBmp.fillRect(c * size + 2, r * size + 2, size - 4, size - 4);
+    }
+  }
+
+  return {
+    map: toTex(cCol, { srgb: true, repeatX: 5, repeatY: 2, anisotropy }),
+    roughnessMap: toTex(cRgh, { srgb: false, repeatX: 5, repeatY: 2, anisotropy }),
+    bumpMap: toTex(cBmp, { srgb: false, repeatX: 5, repeatY: 2, anisotropy }),
+  };
+}
+
 /**
  * Generates shared procedural PBR materials for Low-Poly Temporal Noir with
- * controlled specular/roughness variation and clean resource disposal.
+ * era-calibrated colors, specular/roughness variation, and clean resource disposal.
  */
 export function createNoirMaterialLibrary(
   era: YearKey = 1986,
@@ -175,8 +297,16 @@ export function createNoirMaterialLibrary(
     })
   );
 
+  // Era-calibrated concrete base
+  const concBase: [number, number, number] =
+    era === 1920 ? [62, 54, 46] : era === 1953 ? [52, 66, 68] : era === 2019 ? [54, 62, 74] : [58, 66, 74];
+  const concDark: [number, number, number] =
+    era === 1920 ? [34, 28, 22] : era === 1953 ? [28, 38, 40] : [32, 37, 44];
+  const concLight: [number, number, number] =
+    era === 1920 ? [92, 82, 68] : era === 1953 ? [84, 102, 102] : [92, 102, 112];
+
   const concreteMaps = trackMaps(
-    generateSpeckledMaps(202, [58, 66, 74], [32, 37, 42], [92, 102, 110], 540, 0.84, 0.14, false, maxAnisotropy, [2, 2])
+    generateSpeckledMaps(202 + era, concBase, concDark, concLight, 540, 0.84, 0.14, false, maxAnisotropy, [2, 2])
   );
   const weatheredConcrete = trackMat(
     new THREE.MeshStandardMaterial({
@@ -184,8 +314,8 @@ export function createNoirMaterialLibrary(
       roughnessMap: concreteMaps.roughnessMap,
       bumpMap: concreteMaps.bumpMap,
       bumpScale: 0.032,
-      roughness: 0.86,
-      metalness: 0.05,
+      roughness: era === 2019 ? 0.78 : 0.86,
+      metalness: era === 2019 ? 0.08 : 0.05,
       flatShading: true,
     })
   );
@@ -205,8 +335,10 @@ export function createNoirMaterialLibrary(
     })
   );
 
+  const steelTint: [number, number, number] =
+    era === 1920 ? [46, 44, 42] : era === 1953 ? [44, 58, 62] : era === 2019 ? [54, 66, 82] : [48, 58, 70];
   const darkSteelMaps = trackMaps(
-    generateSpeckledMaps(404, [48, 58, 70], [26, 33, 42], [86, 98, 112], 320, 0.42, 0.18, true, maxAnisotropy, [2, 1])
+    generateSpeckledMaps(404 + era, steelTint, [24, 30, 38], [86, 98, 112], 320, 0.42, 0.18, true, maxAnisotropy, [2, 1])
   );
   const paintedSteelDark = trackMat(
     new THREE.MeshStandardMaterial({
@@ -251,6 +383,60 @@ export function createNoirMaterialLibrary(
     })
   );
 
+  const warmTimberMaps = trackMaps(
+    generateSpeckledMaps(555 + era, [82, 56, 38], [46, 30, 18], [118, 82, 54], 320, 0.68, 0.14, true, maxAnisotropy, [2, 2])
+  );
+  const warmTimber = trackMat(
+    new THREE.MeshStandardMaterial({
+      map: warmTimberMaps.map,
+      roughnessMap: warmTimberMaps.roughnessMap,
+      bumpMap: warmTimberMaps.bumpMap,
+      bumpScale: 0.025,
+      roughness: era === 2019 ? 0.62 : 0.72,
+      metalness: 0.06,
+      flatShading: true,
+    })
+  );
+
+  const brickMaps = trackMaps(generateBrickMaps(615 + era, era, maxAnisotropy));
+  const brick = trackMat(
+    new THREE.MeshStandardMaterial({
+      map: brickMaps.map,
+      roughnessMap: brickMaps.roughnessMap,
+      bumpMap: brickMaps.bumpMap,
+      bumpScale: 0.042,
+      roughness: 0.86,
+      metalness: 0.04,
+      flatShading: true,
+    })
+  );
+
+  const paperMaps = trackMaps(
+    generateSpeckledMaps(675 + era, [216, 202, 174], [182, 166, 138], [238, 228, 205], 240, 0.92, 0.06, false, maxAnisotropy, [1, 1])
+  );
+  const paper = trackMat(
+    new THREE.MeshStandardMaterial({
+      map: paperMaps.map,
+      roughnessMap: paperMaps.roughnessMap,
+      roughness: 0.92,
+      metalness: 0.01,
+      flatShading: true,
+    })
+  );
+
+  const tileMaps = trackMaps(generateTileMaps(735 + era, era, maxAnisotropy));
+  const ceramicTile = trackMat(
+    new THREE.MeshStandardMaterial({
+      map: tileMaps.map,
+      roughnessMap: tileMaps.roughnessMap,
+      bumpMap: tileMaps.bumpMap,
+      bumpScale: 0.016,
+      roughness: 0.36,
+      metalness: 0.14,
+      flatShading: true,
+    })
+  );
+
   const barkMaps = trackMaps(
     generateSpeckledMaps(606, [35, 28, 24], [15, 11, 9], [58, 46, 38], 520, 0.92, 0.08, true, maxAnisotropy, [1, 3])
   );
@@ -267,7 +453,7 @@ export function createNoirMaterialLibrary(
 
   const pineFoliageDark = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0x122624,
+      color: era === 1920 ? 0x1a261e : 0x122624,
       roughness: 0.82,
       metalness: 0.04,
       flatShading: true,
@@ -276,7 +462,7 @@ export function createNoirMaterialLibrary(
 
   const pineFoliageMid = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0x19332e,
+      color: era === 1920 ? 0x243326 : 0x19332e,
       roughness: 0.78,
       metalness: 0.04,
       flatShading: true,
@@ -328,7 +514,7 @@ export function createNoirMaterialLibrary(
 
   const glass = trackMat(
     new THREE.MeshPhysicalMaterial({
-      color: 0x7cb0c4,
+      color: era === 1920 ? 0xa4b8b0 : era === 2019 ? 0x9ac4e2 : 0x7cb0c4,
       roughness: 0.12,
       metalness: 0.1,
       transmission: 0.35,
@@ -341,7 +527,7 @@ export function createNoirMaterialLibrary(
 
   const fabricCoat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0x1b2938,
+      color: era === 1920 ? 0x261f18 : era === 1953 ? 0x1a282c : era === 2019 ? 0x1b2432 : 0x1b2938,
       roughness: 0.88,
       metalness: 0.04,
       flatShading: true,
@@ -359,7 +545,7 @@ export function createNoirMaterialLibrary(
 
   const leather = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0x1f1916,
+      color: era === 1920 ? 0x2a1c14 : 0x1f1916,
       roughness: 0.52,
       metalness: 0.12,
       flatShading: true,
@@ -368,7 +554,7 @@ export function createNoirMaterialLibrary(
 
   const analogueElectronics = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0x1c242e,
+      color: era === 1953 ? 0x222d2e : era === 2019 ? 0x1b222c : 0x1c242e,
       roughness: 0.44,
       metalness: 0.54,
       flatShading: true,
@@ -377,16 +563,25 @@ export function createNoirMaterialLibrary(
 
   const brass = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0xd99b43,
-      roughness: 0.32,
+      color: era === 1920 ? 0xe0a44a : 0xd99b43,
+      roughness: 0.3,
       metalness: 0.88,
+      flatShading: true,
+    })
+  );
+
+  const copperWire = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0xb86b3a,
+      roughness: 0.28,
+      metalness: 0.86,
       flatShading: true,
     })
   );
 
   const puddleWater = trackMat(
     new THREE.MeshPhysicalMaterial({
-      color: 0x142633,
+      color: era === 1920 ? 0x1a1612 : 0x142633,
       roughness: 0.08,
       metalness: 0.25,
       clearcoat: 1.0,
@@ -407,7 +602,7 @@ export function createNoirMaterialLibrary(
 
   const sodiumBulb = trackMat(
     new THREE.MeshBasicMaterial({
-      color: 0xffe4a3,
+      color: era === 2019 ? 0xcce4ff : 0xffe4a3,
     })
   );
 
@@ -420,6 +615,12 @@ export function createNoirMaterialLibrary(
   const radioCyanGlow = trackMat(
     new THREE.MeshBasicMaterial({
       color: 0x70d6d1,
+    })
+  );
+
+  const crtGlow = trackMat(
+    new THREE.MeshBasicMaterial({
+      color: era === 2019 ? 0x8ab4f8 : 0x70d6d1,
     })
   );
 
@@ -437,9 +638,23 @@ export function createNoirMaterialLibrary(
     })
   );
 
+  // Restrained violet temporal interference material for Null Room / Fractures / Bulkhead seams
+  const temporalCorruption = trackMat(
+    new THREE.MeshStandardMaterial({
+      color: 0x7f66b8,
+      emissive: 0x9b7ee0,
+      emissiveIntensity: 0.72,
+      roughness: 0.18,
+      metalness: 0.78,
+      flatShading: true,
+      transparent: true,
+      opacity: 0.84,
+    })
+  );
+
   const eraAccent = trackMat(
     new THREE.MeshStandardMaterial({
-      color: era === 1953 ? 0x70c7c4 : 0xeab867,
+      color: era === 1953 ? 0x70c7c4 : era === 2019 ? 0x7cb5d9 : 0xeab867,
       roughness: 0.42,
       metalness: 0.48,
       flatShading: true,
@@ -454,6 +669,10 @@ export function createNoirMaterialLibrary(
     paintedSteelCruiser,
     paintedSteelBike,
     oldTimber,
+    warmTimber,
+    brick,
+    paper,
+    ceramicTile,
     pineBark,
     pineFoliageDark,
     pineFoliageMid,
@@ -466,12 +685,15 @@ export function createNoirMaterialLibrary(
     leather,
     analogueElectronics,
     brass,
+    copperWire,
     puddleWater,
     skinNoir,
     sodiumBulb,
     headlightGlow,
     radioCyanGlow,
+    crtGlow,
     anomalyShard,
+    temporalCorruption,
     eraAccent,
     dispose: () => {
       textures.forEach((t) => t.dispose());

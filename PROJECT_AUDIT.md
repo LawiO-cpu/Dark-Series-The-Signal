@@ -1,0 +1,64 @@
+# PROJECT BLACKWOOD AUDIT (`PROJECT_AUDIT.md`)
+
+**Project:** DARK SERIES: SIGNAL 1986  
+**Audit Phase:** Phase 0 — Baseline Codebase & Commercial Readiness Audit  
+**Codebase Scale:** ~110,746 lines across `src/`, `public/`, and `scripts/`  
+
+---
+
+## 1. Verification Legend
+
+| Status | Meaning |
+| :--- | :--- |
+| **Implemented & Verified** | Complete in codebase AND directly exercised by automated tests (`scripts/verify-game.ts`) and TypeScript/Vite builds. |
+| **Implemented (Unverified)** | Feature exists in production React/WebGL/DOM code, compiles cleanly, but lacks automated headless browser or runtime UI verification. |
+| **Partially Implemented** | Implemented for a vertical slice (primarily `s1e1`) or partial set of rooms/modes; remaining episodes use fallback systems. |
+| **Missing** | Required for commercial release or full pipeline coverage, not currently present in the repository. |
+| **Requires Refactoring** | Working feature burdened by monolithic files, duplicated rendering paths, high state/chunk overhead, or asset-copy hazards. |
+
+---
+
+## 2. Core Feature Inventory
+
+| Feature / Subsystem | Classification | Verified Implementation Evidence | Audit Notes & Blockers |
+| :--- | :--- | :--- | :--- |
+| **15 Episodes & 6 Canonical Endings** | **Implemented & Verified** | `src/data/episodes.ts` (2,505 lines), `src/data/world.ts`, verified by `npm test` (all 15 episodes indexed `0..14`, 24 rooms, 43 hotspots, 15 unique multi-stage puzzles, 6 endings reachable from `s3e5`). | Narrative, lore, evidence IDs, timeline links, and branching choices are complete and consistent. |
+| **Cinematic Exploration (3rd Layout Mode)** | **Partially Implemented** *(Requires Refactoring)* | `src/components/exploration/ExplorationStage.tsx` (2,047 lines), `src/data/explorationScenes.ts` (344 lines), `src/logic/navigationEngine.ts`, `src/logic/explorationEngine.ts`. Coexists with `cockpit` and `feed` layouts (`LayoutMode`). | Navigation, walk corridors, depth scaling, portals, and proximity prompts work across all 15 episodes; however, **`s1e1` has a bespoke Hybrid 3D + opening curtain + 3D macro inspection slice**, while **`s1e2`–`s3e5` run in 2.5D layered SVG worlds**. `ExplorationStage.tsx` is a 2,047-line monolith. |
+| **Low-Poly 3D Rendering** | **Partially Implemented** *(Requires Refactoring)* | `src/components/exploration/RiverRoad3DViewport.tsx` (545 lines), `src/components/exploration/EvidenceThreeViewer.tsx` (279 lines), `src/assets/3d/environments/riverRoadScene3D.ts` (791 lines). Separate standalone Three.js stages in `AnomalyThreeStage.tsx` & `ThreeSignalGlobe.tsx`. | Real Three.js PBR rendering exists **only for `s1e1` (`bend` and `treeline`)** plus the 4 `s1e1` macro items (`radio`, `bike`, `token`, `chalk`). Episodes `s1e2`–`s3e5` have **zero Three.js environment scenes**. Four separate `THREE.WebGLRenderer` components instantiate independent contexts. |
+| **Shared Materials & Character Rigs** | **Partially Implemented** | `src/assets/3d/materials/noirMaterials.ts` (481 lines), `src/assets/3d/characters/characterRig.ts` (453 lines), `src/assets/3d/vegetation/facetedForest.ts` (148 lines). Legacy 2D SVG rigs in `PlayerCharacter.tsx` (228 lines) & `NPCCharacter.tsx` (328 lines). | 3D procedural PBR material library and articulated humanoid rig (`investigator`, `voss`, generic archetype) are built cleanly, but only instantiated inside `RiverRoad3DViewport.tsx` (`s1e1`). `s1e2`–`s3e5` still render 2D vector sprites (`PlayerCharacter` / `NPCCharacter`). |
+| **Animation Systems** | **Partially Implemented** | 3D continuous locomotion blender in `src/assets/3d/animations/locomotionBlender.ts` (269 lines: `idle`, `walk`, `brisk`, `crouch`, `pickup`, `radio`, `flashlight`, NPC `watch_check`/`tense`/`guarded`/`shaken`). 2D kinematics & camera director in `src/logic/explorationEngine.ts`. | 3D skeletal/joint blending is verified by unit tests (`locomotionBlender`) and used in `s1e1`. Remaining 14 episodes use 2D CSS/SVG bobbing and facing flips. |
+| **Environmental Atmosphere** | **Implemented (Unverified)** *(Two Split Pipelines)* | `src/assets/atmosphere/painterlyBackdrops.ts` (302 lines, procedural 3D sky/ridge/mist/contact shadows with 5 era palettes) + `src/components/visuals/SceneAtmosphere.tsx` (2D Canvas rain/dust/sparks/vignette) + `EnvironmentLayers.tsx` (flashlight beam + silhouettes). | Visual particles, lightning, and era treatments work, but atmospheric rendering is duplicated across Three.js (`s1e1`) and 2D HTML5 Canvas + CSS layers (`s1e2`–`s3e5`, `cockpit`, `feed`). |
+| **Character Intelligence** | **Implemented & Verified** | `src/data/characterIntelligence.ts`, `src/logic/characterEngine.ts`. Multi-axis relationship tracking (trust, suspicion, warmth, guardedness), witness statement challenges, contradiction discovery, evidence presentation reactions, propagation rules, optional convos. | Logic and state transitions verified thoroughly in `scripts/verify-game.ts`. |
+| **Psychological Immersion** | **Implemented & Verified** | `src/data/psychologicalData.ts` (2,039 lines), `src/logic/atmosphereDirector.ts`, `PerceptionOverlay.tsx`, `TemporalDreamOverlay.tsx`, `AtmosphereDebugPanel.tsx`. Includes anomalies, echoes, Observer Effect progression, motif tracking, intensity bounds, safety gating. | Deterministic PRNG, safety gate, cooldowns, SignalOS sync, and intensity caps verified by `npm test`. UI overlays compile cleanly (`Implemented (Unverified)` visually across all tiers). |
+| **SignalOS 2.0** | **Implemented & Verified** | `src/data/signalOsData.ts` (2,637 lines), `src/logic/signalOsEngine.ts`, `src/logic/terminalCommands.ts`, `src/components/signalos/SignalOsDesktop.tsx` (1,933 lines). Includes VFS, Terminal 2.0, Audio Lab solver, Photo Lab, Surveillance Feeds, Classified Archive, Clearance Codes. | Engine logic & solver invariants verified in `scripts/verify-game.ts`; full desktop UI (`SignalOsDesktop.tsx`, 1,933 lines) is modularized per file but unverified via headless browser clicks. |
+| **Orbit Arcade (9 Cabinets)** | **Implemented & Verified** *(Monolith Debt)* | `src/components/arcade/arcadeEngines.ts` (5,992 lines), `src/components/arcade/ArcadeScreen.tsx` (2,137 lines), `ArcadeCabinetCard.tsx`, `Cabinet09Modal.tsx`. 9 playable cabinets (`maze`, `runner`, `breakout`, `pong`, `snake`, `fisher`, `defender`, `nullascii`, `drive`) + Cabinet 09 unlock mystery & secrets. | Secret thresholds & score unlocks verified in `scripts/verify-game.ts`. `arcadeEngines.ts` (5,992 lines) is the largest file in the repository and mixes 9 distinct canvas game loops. |
+| **Second Cycle (NG+)** | **Implemented & Verified** | `src/data/secondCycleData.ts`, `buildNewCycleState` in `src/state/gameReducer.ts`, `SECOND_CYCLE_GHOST_NOTES` in `src/data/immersiveSystems.ts`. Selective SignalOS & Anomaly carryover, `cycleCount`, `cycleHistory`, Master Archive Coda. | Fully covered by `scripts/verify-game.ts` round-trip & carryover tests. |
+| **Evidence, Deduction & Puzzles** | **Implemented & Verified** *(Monolith Debt)* | `src/data/world.ts`, `src/data/puzzleLore.ts`, `src/components/puzzles/PuzzleWorkbench.tsx` (4,557 lines), `CassettePlayerDeck.tsx`, `PocketRadioDrawer.tsx`, `CaseFilePanel.tsx`. Difficulty tiers (`story`, `standard`, `archivist`) + assist/skip logic. | All 15 puzzles, evidence nodes/links/theories, contradictions, and cassette/radio mechanics pass logic tests. `PuzzleWorkbench.tsx` (4,557 lines) is heavily monolithic. |
+| **Local Saves & Import/Export** | **Implemented & Verified** | `src/state/gameReducer.ts` (`localStorage` + Base64/JSON export & `parseImportedSave` + `normalizeGameState`) + `src/state/durableStorage.ts` (IndexedDB `signal1986_vault_v1` mirror, 3 manual slots, 5 rolling `RecoverySnapshot` entries, `navigator.storage.persist()`). | `localStorage` & migration normalization verified in `scripts/verify-game.ts`; IndexedDB browser persistence paths are unverified in headless browser tests. |
+| **Cloud Saves & Telemetry** | **Implemented & Verified** *(Needs Hygiene)* | `src/state/cloudSave.ts` (Firestore `user_saves/${uid}`, verified email required, 290 KB compact ceiling), `firestore.rules` (332 lines, validated by `@firebase/eslint-plugin-security-rules`), `server.ts` (1,350 lines Express/Admin + geoip). | Cloud payload compaction verified under `290_000` bytes. **Issue:** `src/firebase.ts` runs `testConnection()` automatically on import (`getDocFromServer(doc(db, 'test', 'connection'))`), issuing an unrequested Firestore read on boot against a path blocked by default deny rules. |
+| **Episode Checkpoints** | **Implemented & Verified** | `makeCheckpoint()` in `src/state/gameReducer.ts` (324), automatic creation on episode entry in `src/App.tsx`, restoration UI in `BranchingFlowchart.tsx` (254 lines) and `LandingAndMeta.tsx`. | Omits recursive `checkpoints`, persistent `arcade`, `unlockedEndings`, `unlockedAchievements`; stripped from cloud save payload (`checkpoints: {}`) to protect Firestore size limit. |
+| **Shareable PNG Generation** | **Implemented (Unverified)** | `src/utils/episodeShareCard.ts` (719 lines), `src/components/modals/EpisodeShareModal.tsx` (495 lines). Supports `16:9`, `1:1`, `9:16` Canvas renders, spoiler shield, field notes, `ART_PRESETS` for all 15 `artTheme` keys. | All 15 episode `artTheme` keys & image files validated by Phase 0 tests, but live Canvas rendering (`toBlob`, font metrics, tainted canvas fallback) is not covered by browser tests. |
+| **Accessibility** | **Implemented (Unverified)** | `DEFAULT_SETTINGS` in `src/state/gameReducer.ts`, `applySettingsToDocument()`, `src/index.css` (`highVisibility`, `reducedMotion`, 4 `textSize` tiers, `dyslexiaFont` using Atkinson Hyperlegible, `audioCaptions`, `puzzleContrast`, `glitchEffects`, `letterboxing`, volume sliders). | Settings normalization & bounds verified in `scripts/verify-game.ts`. Live DOM contrast/screen-reader audit and keyboard focus-trap verification in dialogs remain unexecuted. |
+| **Mobile Controls** | **Implemented (Unverified)** | `src/components/exploration/TouchControls.tsx` (74 lines), click/tap-to-walk in `ExplorationStage.tsx`, responsive CSS. | Provides touch buttons (`Left`, `Right`, `Brisk`, `Lamp`, `Pulse`, `Interact`), but lacks real mobile viewport automated testing (touch drag camera, soft keyboard occlusion, safe-area inset checks). |
+| **Offline Gameplay (PWA)** | **Implemented (Unverified)** *(With Caveat)* | `vite.config.ts` (`VitePWA`, Workbox `generateSW`, 52 precached entries / `7057.45 KiB`), `src/components/pwa/PWAControls.tsx` (256 lines: install prompt, offline banner, update toast). All 6 PWA icons present in `public/`. | **Caveat:** `index.html` loads Google Fonts externally (`fonts.googleapis.com`). True first-load offline or air-gapped desktop builds lack locally bundled `.woff2` font files. Also `favicon.ico` is **909 KB**. |
+| **Automated Testing** | **Partially Implemented** *(Node Logic Only)* | `scripts/verify-game.ts` (2,180+ lines, **38 suites** after Phase 0 baseline additions), `npm run lint` (`tsc --noEmit`), `npx eslint firestore.rules`. | **Zero headless browser / E2E UI tests.** Playwright/Chromium is not installed. React component rendering, WebGL context recovery, Canvas PNG export, and DOM layout collisions have no automated suite. |
+
+---
+
+## 3. Baseline Command Execution Record (Phase 0)
+
+All commands executed directly inside `/app/applet`:
+
+1. **`npm test` (`tsx scripts/verify-game.ts`):**  
+   - **Pre-audit baseline:** `36/36` suites passed (`exit 0`).  
+   - **Post Phase 0 additions:** `38/38` integrity & baseline suites passed (`exit 0`, adding static artwork/PWA asset verification, multi-room portal symmetry, checkpoint exclusion invariants, cloud payload ceiling, and preset bounds).
+2. **`npm run lint` (`tsc --noEmit`):**  
+   - **Result:** Passed with `0` TypeScript diagnostics (`exit 0`).  
+   - **Note:** `npm run lint` does **not** run ESLint; it only runs TypeScript type-checking.
+3. **`npx eslint firestore.rules`:**  
+   - **Result:** Passed (`exit 0`, clean security rules validation via `@firebase/eslint-plugin-security-rules`). Note `eslint.config.mjs` currently configures **only** Firebase rules linting and zero `.ts`/`.tsx` React/hooks rules.
+4. **`npm run build` (`vite build`):**  
+   - **Result:** Built 1,796 modules in **`1.75s`** (`exit 0`).  
+   - **Chunk Warning Triggered:** `dist/assets/feature-visuals-CjAYQBdJ.js` = **`809.28 kB`** (`200.33 kB` gzip), exceeding the `650 kB` threshold.  
+   - **PWA Output:** `dist/sw.js` generated; **52 precached entries (`7,057.45 KiB` / ~7.2 MB total `dist/`)**.  
+   - **Artifact Leak Confirmed:** `dist/src/assets/` contains `3d/`, `atmosphere/`, and `images/` — raw `.ts` TypeScript modules are copied into the production bundle output!

@@ -40,31 +40,71 @@ export interface CharacterRig3D {
 function getCoatHex(id: CharacterArchetypeId, year: YearKey): number {
   switch (id) {
     case 'voss':
-      return 0x16212e;
+      return year === 1953 ? 0x222c34 : 0x16212e;
     case 'maren':
-      return 0x1d2e36;
+      return year === 2019 ? 0x25303d : year === 1953 ? 0x26383b : 0x1d2e36;
     case 'emil':
-      return 0x261d15;
+      return 0x2d2117;
     case 'hannah':
-      return 0x2a232e;
+      return 0x352536;
     case 'lukas':
       return 0x1b2733;
     case 'jonas':
       return 0x1e252c;
     case 'daniel':
-      return 0x29322c;
+      return 0x2b3b32;
     case 'operator':
       return 0x132b31;
     case 'investigator':
     default:
-      return year === 1920 ? 0x272017 : year === 1953 ? 0x1a282c : 0x1a2838;
+      return year === 1920 ? 0x272017 : year === 1953 ? 0x1a282c : year === 2019 ? 0x18212e : 0x1a2838;
+  }
+}
+
+function getHairHex(id: CharacterArchetypeId, year: YearKey): number {
+  switch (id) {
+    case 'voss':
+      return year === 1953 ? 0x2a2d34 : 0x4c5460;
+    case 'maren':
+      return year === 2019 ? 0x727882 : 0x3a2a24;
+    case 'emil':
+      return 0x3e322a;
+    case 'hannah':
+      return 0x291a20;
+    case 'daniel':
+      return 0x2e231c;
+    case 'operator':
+      return 0x17242b;
+    default:
+      return 0x1b1a1e;
+  }
+}
+
+function getHeightScale(id: CharacterArchetypeId): number {
+  switch (id) {
+    case 'voss':
+      return 1.05;
+    case 'emil':
+      return 1.01;
+    case 'operator':
+      return 1.02;
+    case 'maren':
+      return 0.96;
+    case 'hannah':
+      return 0.95;
+    case 'daniel':
+      return 0.87;
+    case 'investigator':
+    default:
+      return 1.0;
   }
 }
 
 /**
  * Builds an articulated, multi-part faceted low-poly 3D character rig with
- * distinct coat, collar lapels, scarf/badge, head & hair/cap silhouette,
- * articulated knees & elbows, props, and grounded contact shadow.
+ * canonical era/character proportions, distinctive outerwear (aprons, coats,
+ * jackets, badges, scarves), sculpted headwear/hair/glasses, articulated limbs,
+ * held props, and grounded contact shadow.
  */
 export function buildCharacterRig3D(
   archetype: CharacterArchetypeId,
@@ -73,7 +113,7 @@ export function buildCharacterRig3D(
   contactShadowTex: THREE.Texture,
   options: { isEcho?: boolean; castShadow?: boolean } = {}
 ): CharacterRig3D {
-  const isEcho = options.isEcho ?? false;
+  const isEcho = options.isEcho ?? archetype === 'operator';
   const castShadow = options.castShadow ?? true;
   const materialsToDispose: THREE.Material[] = [];
   const geometriesToDispose: THREE.BufferGeometry[] = [];
@@ -102,7 +142,7 @@ export function buildCharacterRig3D(
 
   const trousersMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: archetype === 'voss' ? 0x101822 : 0x121923,
+      color: archetype === 'voss' ? 0x101822 : archetype === 'emil' ? 0x1a1511 : 0x121923,
       roughness: 0.84,
       metalness: 0.05,
       flatShading: true,
@@ -113,7 +153,7 @@ export function buildCharacterRig3D(
 
   const sleeveMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: getCoatHex(archetype, year),
+      color: archetype === 'emil' ? 0x8d8374 : getCoatHex(archetype, year),
       roughness: 0.82,
       metalness: 0.08,
       flatShading: true,
@@ -124,14 +164,16 @@ export function buildCharacterRig3D(
 
   const hairMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: archetype === 'voss' ? 0x3b424c : archetype === 'maren' ? 0x3a2a24 : 0x1b1a1e,
+      color: getHairHex(archetype, year),
       roughness: 0.88,
       metalness: 0.02,
       flatShading: true,
+      transparent: isEcho,
+      opacity: isEcho ? 0.82 : 1,
     })
   );
 
-  const heightMult = archetype === 'voss' ? 1.05 : archetype === 'emil' ? 1.01 : 1.0;
+  const heightMult = getHeightScale(archetype);
 
   const root = new THREE.Group();
   root.scale.setScalar(heightMult);
@@ -141,7 +183,7 @@ export function buildCharacterRig3D(
     new THREE.MeshBasicMaterial({
       map: contactShadowTex,
       transparent: true,
-      opacity: 0.75,
+      opacity: isEcho ? 0.45 : 0.75,
       depthWrite: false,
     })
   );
@@ -160,7 +202,7 @@ export function buildCharacterRig3D(
   pelvisMesh.receiveShadow = true;
   pelvis.add(pelvisMesh);
 
-  // Legs: Hip (y=0 in pelvis) -> Thigh (0.34m) -> Knee -> Shin (0.32m) -> Boot (0.06m high)
+  // Legs: Hip -> Thigh -> Knee -> Shin -> Boot
   const makeLeg = (xOffset: number) => {
     const hip = new THREE.Group();
     hip.position.set(xOffset, -0.02, 0);
@@ -196,19 +238,23 @@ export function buildCharacterRig3D(
   torso.position.y = 0.06;
   pelvis.add(torso);
 
-  // Angular trench coat chest & flared lower skirt
+  const chestWidthScale = archetype === 'daniel' || archetype === 'hannah' ? 0.94 : 1.08;
   const chestGeo = trackGeo(new THREE.CylinderGeometry(0.185, 0.145, 0.42, 6));
   const chestMesh = new THREE.Mesh(chestGeo, coatMat);
-  chestMesh.scale.set(1.08, 1, 0.72);
+  chestMesh.scale.set(chestWidthScale, 1, 0.72);
   chestMesh.position.y = 0.22;
   chestMesh.castShadow = castShadow;
   chestMesh.receiveShadow = true;
   torso.add(chestMesh);
 
-  const coatSkirtGeo = trackGeo(new THREE.CylinderGeometry(0.155, 0.225, 0.34, 6, 1, true));
+  // Longer trench coat for Investigator, Voss, Maren, Operator; shorter jacket for Daniel/Hannah
+  const isShortJacket = archetype === 'daniel' || archetype === 'hannah';
+  const coatSkirtGeo = trackGeo(
+    new THREE.CylinderGeometry(0.155, isShortJacket ? 0.185 : 0.225, isShortJacket ? 0.18 : 0.34, 6, 1, true)
+  );
   const coatSkirt = new THREE.Mesh(coatSkirtGeo, coatMat);
-  coatSkirt.scale.set(1.06, 1, 0.74);
-  coatSkirt.position.y = -0.05;
+  coatSkirt.scale.set(chestWidthScale, 1, 0.74);
+  coatSkirt.position.y = isShortJacket ? 0.01 : -0.05;
   coatSkirt.castShadow = castShadow;
   torso.add(coatSkirt);
 
@@ -226,7 +272,6 @@ export function buildCharacterRig3D(
 
   // Archetype torso storytelling details
   if (archetype === 'investigator') {
-    // Belt + crossbody leather cassette satchel
     const belt = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.156, 0.156, 0.04, 6)), mats.leather);
     belt.scale.set(1.08, 1, 0.74);
     belt.position.y = 0.04;
@@ -246,7 +291,6 @@ export function buildCharacterRig3D(
     packLight.position.set(-0.19, 0.04, 0.02);
     torso.add(packLight);
   } else if (archetype === 'voss') {
-    // Brass patrol badge + Sam Browne belt
     const badge = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.026, 0.022, 0.014, 5)), mats.brass);
     badge.rotation.x = Math.PI / 2;
     badge.position.set(0.082, 0.31, 0.12);
@@ -256,9 +300,49 @@ export function buildCharacterRig3D(
     belt.scale.set(1.08, 1, 0.74);
     belt.position.y = 0.04;
     torso.add(belt);
+  } else if (archetype === 'emil') {
+    // 1920 Workshop Leather Apron & Pocket Watch Chain
+    const apron = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.24, 0.56, 0.03)), mats.leather);
+    apron.position.set(0, 0.07, 0.12);
+    apron.castShadow = castShadow;
+    torso.add(apron);
+
+    const chain = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.065, 0.006, 4, 8, Math.PI)), mats.brass);
+    chain.rotation.z = Math.PI;
+    chain.position.set(0.02, 0.16, 0.14);
+    torso.add(chain);
+  } else if (archetype === 'maren') {
+    // Brass diamond locket & archival coat scarf
+    const locket = new THREE.Mesh(trackGeo(new THREE.OctahedronGeometry(0.024, 0)), mats.brass);
+    locket.position.set(0, 0.33, 0.128);
+    torso.add(locket);
+
+    const satchel = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.12, 0.15, 0.055)), mats.leather);
+    satchel.position.set(0.17, 0.03, -0.02);
+    torso.add(satchel);
+  } else if (archetype === 'hannah') {
+    // Arcade token pouch & brass lanyard pin
+    const badge = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.042, 0.028, 0.014)), mats.eraAccent);
+    badge.position.set(-0.075, 0.31, 0.12);
+    torso.add(badge);
+
+    const pouch = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.09, 0.11, 0.05)), mats.leather);
+    pouch.position.set(-0.16, 0.05, 0.02);
+    torso.add(pouch);
+  } else if (archetype === 'daniel') {
+    // Small shoulder backpack
+    const pack = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.2, 0.28, 0.11)), mats.paintedSteelDark);
+    pack.position.set(0, 0.22, -0.14);
+    pack.castShadow = castShadow;
+    torso.add(pack);
+  } else if (archetype === 'operator') {
+    // Translucent temporal carrier arc + chest telemetry node
+    const chestNode = new THREE.Mesh(trackGeo(new THREE.OctahedronGeometry(0.032, 0)), mats.temporalCorruption);
+    chestNode.position.set(0, 0.28, 0.126);
+    torso.add(chestNode);
   }
 
-  // Flowing two-segment scarf (Investigator / Daniel / Hannah)
+  // Flowing two-segment scarf
   const scarfSeg1 = new THREE.Group();
   scarfSeg1.position.set(0, 0.43, -0.04);
   torso.add(scarfSeg1);
@@ -267,26 +351,24 @@ export function buildCharacterRig3D(
   scarfSeg2.position.set(0, -0.06, -0.15);
   scarfSeg1.add(scarfSeg2);
 
-  if (archetype === 'investigator' || archetype === 'daniel' || archetype === 'hannah') {
-    const scarfCollar = new THREE.Mesh(
-      trackGeo(new THREE.CylinderGeometry(0.115, 0.135, 0.07, 6)),
-      mats.fabricScarf
-    );
+  if (archetype === 'investigator' || archetype === 'daniel' || archetype === 'hannah' || archetype === 'maren') {
+    const scarfMat = archetype === 'maren' ? mats.eraAccent : mats.fabricScarf;
+    const scarfCollar = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.115, 0.135, 0.07, 6)), scarfMat);
     scarfCollar.position.set(0, 0.435, 0);
     torso.add(scarfCollar);
 
-    const tail1 = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.085, 0.045, 0.18)), mats.fabricScarf);
+    const tail1 = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.085, 0.045, 0.18)), scarfMat);
     tail1.position.set(0, -0.025, -0.09);
     tail1.rotation.x = 0.28;
     scarfSeg1.add(tail1);
 
-    const tail2 = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.072, 0.035, 0.16)), mats.fabricScarf);
+    const tail2 = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.072, 0.035, 0.16)), scarfMat);
     tail2.position.set(0, -0.02, -0.08);
     tail2.rotation.x = 0.35;
     scarfSeg2.add(tail2);
   }
 
-  // Head group with neck, faceted chin/cranium, nose bridge, and headwear
+  // Head group with neck, faceted cranium, nose bridge, hair & distinct accessories
   const headGroup = new THREE.Group();
   headGroup.position.set(0, 0.47, 0);
   torso.add(headGroup);
@@ -295,7 +377,6 @@ export function buildCharacterRig3D(
   neck.position.y = 0.03;
   headGroup.add(neck);
 
-  // Stylized low-poly head (slight elongated diamond cranium + jaw)
   const skull = new THREE.Mesh(trackGeo(new THREE.DodecahedronGeometry(0.118, 0)), mats.skinNoir);
   skull.scale.set(0.88, 1.08, 0.94);
   skull.position.y = 0.14;
@@ -308,36 +389,78 @@ export function buildCharacterRig3D(
   headGroup.add(nose);
 
   const hairCap = new THREE.Mesh(trackGeo(new THREE.DodecahedronGeometry(0.122, 0)), hairMat);
-  hairCap.scale.set(0.92, 0.78, 0.98);
+  hairCap.scale.set(archetype === 'maren' || archetype === 'hannah' ? 1.02 : 0.92, 0.78, 0.98);
   hairCap.position.set(0, 0.19, -0.015);
   hairCap.castShadow = castShadow;
   headGroup.add(hairCap);
 
+  if (archetype === 'maren' || archetype === 'hannah') {
+    // Low-poly side hair drape
+    const backHair = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.19, 0.16, 0.11)), hairMat);
+    backHair.position.set(0, 0.11, -0.065);
+    headGroup.add(backHair);
+  }
+
+  if (archetype === 'emil') {
+    // 1920 Spectacles + faceted beard
+    const beard = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(0.075, 0.12, 5)), hairMat);
+    beard.rotation.x = Math.PI;
+    beard.position.set(0, 0.07, 0.055);
+    headGroup.add(beard);
+
+    const specGeo = trackGeo(new THREE.TorusGeometry(0.025, 0.004, 4, 8));
+    const lSpec = new THREE.Mesh(specGeo, mats.brass);
+    lSpec.position.set(-0.036, 0.155, 0.105);
+    headGroup.add(lSpec);
+    const rSpec = new THREE.Mesh(specGeo, mats.brass);
+    rSpec.position.set(0.036, 0.155, 0.105);
+    headGroup.add(rSpec);
+  } else if (archetype === 'maren') {
+    // Thin glasses bridge
+    const specGeo = trackGeo(new THREE.TorusGeometry(0.024, 0.0035, 4, 8));
+    const lSpec = new THREE.Mesh(specGeo, mats.brass);
+    lSpec.position.set(-0.036, 0.155, 0.104);
+    headGroup.add(lSpec);
+    const rSpec = new THREE.Mesh(specGeo, mats.brass);
+    rSpec.position.set(0.036, 0.155, 0.104);
+    headGroup.add(rSpec);
+  }
+
   if (archetype === 'investigator' || archetype === 'operator' || archetype === 'daniel') {
-    // 1986 Walkman-style amber/steel headphones
-    const band = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.118, 0.013, 5, 10, Math.PI)), mats.brass);
+    const bandMat = archetype === 'operator' ? mats.radioCyanGlow : mats.brass;
+    const band = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.118, 0.013, 5, 10, Math.PI)), bandMat);
     band.rotation.y = Math.PI / 2;
     band.position.y = 0.16;
     headGroup.add(band);
 
     const earCupGeo = trackGeo(new THREE.CylinderGeometry(0.036, 0.036, 0.025, 6));
-    const leftEar = new THREE.Mesh(earCupGeo, mats.brass);
+    const leftEar = new THREE.Mesh(earCupGeo, bandMat);
     leftEar.rotation.z = Math.PI / 2;
     leftEar.position.set(-0.115, 0.14, 0);
     headGroup.add(leftEar);
 
-    const rightEar = new THREE.Mesh(earCupGeo, mats.brass);
+    const rightEar = new THREE.Mesh(earCupGeo, bandMat);
     rightEar.rotation.z = Math.PI / 2;
     rightEar.position.set(0.115, 0.14, 0);
     headGroup.add(rightEar);
-  } else if (archetype === 'voss') {
-    // County police peaked cap
+
+    if (archetype === 'operator') {
+      // Glowing cyan/amber frequency visor strip
+      const visor = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.16, 0.036, 0.04)), mats.radioCyanGlow);
+      visor.position.set(0, 0.155, 0.1);
+      headGroup.add(visor);
+    }
+  } else if (archetype === 'voss' && year !== 1953) {
+    // 1986 County police peaked cap
     const crown = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.13, 0.11, 0.075, 7)), mats.paintedSteelCruiser);
     crown.position.set(0, 0.245, 0);
     crown.castShadow = castShadow;
     headGroup.add(crown);
 
-    const visor = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.125, 0.125, 0.015, 7, 1, false, -0.8, 1.6)), mats.leather);
+    const visor = new THREE.Mesh(
+      trackGeo(new THREE.CylinderGeometry(0.125, 0.125, 0.015, 7, 1, false, -0.8, 1.6)),
+      mats.leather
+    );
     visor.position.set(0, 0.21, 0.035);
     visor.rotation.x = 0.16;
     headGroup.add(visor);
@@ -345,13 +468,21 @@ export function buildCharacterRig3D(
     const capBadge = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.025, 0.032, 0.014)), mats.brass);
     capBadge.position.set(0, 0.25, 0.118);
     headGroup.add(capBadge);
+  } else if (archetype === 'voss' && year === 1953) {
+    // 1953 Clinical Investigator brimmed fedora
+    const brim = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.18, 0.18, 0.015, 8)), mats.leather);
+    brim.position.set(0, 0.225, 0.01);
+    headGroup.add(brim);
+    const hatCrown = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.1, 0.115, 0.08, 7)), coatMat);
+    hatCrown.position.set(0, 0.265, 0);
+    headGroup.add(hatCrown);
   }
 
   const headAnchorWorld = new THREE.Object3D();
   headAnchorWorld.position.set(0, 0.38, 0);
   headGroup.add(headAnchorWorld);
 
-  // Arms: Shoulder -> UpperArm (0.24m) -> Elbow -> Forearm (0.22m) -> Hand
+  // Arms: Shoulder -> UpperArm -> Elbow -> Forearm -> Hand
   const makeArm = (xOffset: number, isVossWatchArm = false) => {
     const shoulder = new THREE.Group();
     shoulder.position.set(xOffset, 0.39, 0);
@@ -410,7 +541,7 @@ export function buildCharacterRig3D(
   flashlightBeamOrigin.position.set(0, 0.15, 0);
   flashlightProp.add(flashlightBeamOrigin);
 
-  // Right-hand handheld Pocket Radio prop (shown when pose === 'radio' or 'pickup')
+  // Right-hand handheld Pocket Radio prop
   const radioProp = new THREE.Group();
   radioProp.position.set(0, -0.22, 0.03);
   radioProp.visible = false;

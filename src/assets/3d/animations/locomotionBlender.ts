@@ -43,7 +43,7 @@ const DEFAULT_TARGETS: CharacterMotionTargets = {
 };
 
 /**
- * Pure deterministic target solver for Investigator locomotion, aiming, crouch, pickup & radio.
+ * Pure deterministic target solver for Investigator locomotion, aiming, turn, crouch, pickup & radio.
  * Exposed cleanly for unit verification as well as 60fps Three.js damping.
  */
 export function computeInvestigatorTargets(params: {
@@ -99,6 +99,21 @@ export function computeInvestigatorTargets(params: {
 
     t.scarf1X = (isBrisk ? 0.62 : 0.38) + Math.abs(c) * 0.16;
     t.scarf2X = (isBrisk ? 0.55 : 0.32) + Math.sin(stridePhase * 1.4) * 0.18;
+    return t;
+  }
+
+  if (pose === 'turn') {
+    t.pelvisY = 0.7;
+    t.torsoPitch = 0.06;
+    t.torsoRoll = 0.08;
+    t.headYaw = 0.2;
+    t.leftHipX = -0.14;
+    t.leftKneeX = 0.22;
+    t.rightHipX = 0.14;
+    t.rightKneeX = 0.14;
+    t.rightShoulderX = flashlightOn ? -0.95 : -0.18;
+    t.scarf1X = 0.28;
+    t.scarf2X = 0.32;
     return t;
   }
 
@@ -185,9 +200,10 @@ export function computeNpcTargets(params: {
   emote: NpcEmoteState;
   breathPhase: number;
   isTalking: boolean;
+  isEcho?: boolean;
   reducedMotion?: boolean;
 }): CharacterMotionTargets {
-  const { emote, breathPhase, isTalking, reducedMotion = false } = params;
+  const { emote, breathPhase, isTalking, isEcho = false, reducedMotion = false } = params;
   const t: CharacterMotionTargets = { ...DEFAULT_TARGETS };
   const breath = reducedMotion ? 0 : Math.sin(breathPhase);
 
@@ -220,9 +236,17 @@ export function computeNpcTargets(params: {
     t.rightElbowX = -0.45;
   } else if (isTalking && !reducedMotion) {
     const g = Math.sin(breathPhase * 2.1);
-    t.headYaw = g * 0.08;
-    t.rightShoulderX = -0.52 + g * 0.14;
-    t.rightElbowX = -0.78 + g * 0.18;
+    t.headYaw = g * 0.1;
+    t.headPitch = 0.04 + Math.cos(breathPhase * 1.7) * 0.04;
+    t.rightShoulderX = -0.52 + g * 0.16;
+    t.rightElbowX = -0.78 + g * 0.2;
+    t.leftShoulderX = -0.18 - g * 0.08;
+    t.leftElbowX = -0.38;
+  } else if (isEcho && !reducedMotion) {
+    // Subtle eerie stillness with slow head tilt
+    t.headYaw = Math.sin(breathPhase * 0.6) * 0.09;
+    t.headPitch = 0.06;
+    t.pelvisY = 0.72 + Math.sin(breathPhase * 0.9) * 0.014;
   }
 
   return t;

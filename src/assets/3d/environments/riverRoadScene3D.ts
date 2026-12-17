@@ -23,53 +23,25 @@ import {
   type ProceduralAsset3D,
 } from '../equipment/investigationEquipment3D';
 
-export const WORLD_X_MIN_PCT = 0;
-export const WORLD_X_MAX_PCT = 100;
-export const WORLD_X_SCALE = 0.28; // xPct 0..100 -> -14m..+14m
-export const WORLD_Z_DEPTH = 4.4; // depth 0..1 -> -2.2m..+2.2m
+import {
+  WORLD_X_MAX_PCT,
+  WORLD_X_MIN_PCT,
+  WORLD_X_SCALE,
+  WORLD_Z_DEPTH,
+  groundHeightAt,
+  threeDToWorldPct,
+  worldPctTo3D,
+} from './worldCoords3D';
 
-export function worldPctTo3D(xPct: number, depth: number, roomId: string): { x: number; y: number; z: number } {
-  const x = (xPct - 50) * WORLD_X_SCALE;
-  const z = (depth - 0.5) * WORLD_Z_DEPTH;
-  const y = groundHeightAt(x, z, roomId);
-  return { x, y, z };
-}
-
-export function threeDToWorldPct(x3d: number, z3d: number): { xPct: number; depth: number } {
-  const xPct = Math.max(2, Math.min(98, x3d / WORLD_X_SCALE + 50));
-  const depth = Math.max(0.08, Math.min(0.95, z3d / WORLD_Z_DEPTH + 0.5));
-  return { xPct, depth };
-}
-
-/**
- * Deterministic terrain elevation matching road crown, gravel shoulder, shallow
- * roadside drainage ditch, and forest slope behind guardrail.
- */
-export function groundHeightAt(x: number, z: number, roomId: string): number {
-  const isBend = roomId !== 'treeline';
-  if (isBend) {
-    // Gentle terrain camber + elevated forest bank north of guardrail (z < -2.35)
-    if (z < -2.35) {
-      const bank = Math.min(2.2, (-2.35 - z) * 0.24);
-      return bank + Math.sin(x * 0.28) * 0.08;
-    }
-    // Gravel shoulder slightly raised above asphalt drain edge
-    if (z < -0.22) {
-      return 0.045 + Math.sin(x * 0.4) * 0.008;
-    }
-    // Wet asphalt slight center crown + foreground ditch dip past z > 2.3
-    if (z > 2.35) {
-      return -0.22 + Math.cos(x * 0.35) * 0.05;
-    }
-    return Math.max(0, 0.03 - Math.abs(z - 0.85) * 0.018);
-  }
-
-  // Treeline clearing: soft muddy footpath with slightly rising conifer embankment
-  if (z < -2.1) {
-    return Math.min(2.4, (-2.1 - z) * 0.28) + Math.sin(x * 0.33) * 0.09;
-  }
-  return Math.sin(x * 0.25 + z * 0.5) * 0.025;
-}
+export {
+  WORLD_X_MAX_PCT,
+  WORLD_X_MIN_PCT,
+  WORLD_X_SCALE,
+  WORLD_Z_DEPTH,
+  groundHeightAt,
+  threeDToWorldPct,
+  worldPctTo3D,
+};
 
 export interface RiverRoadScene3DHandle {
   root: THREE.Group;

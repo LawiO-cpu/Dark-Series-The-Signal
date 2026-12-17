@@ -134,12 +134,17 @@ import {
   getForesightChoiceStatus,
   toRomanCycle,
 } from '../src/data/secondCycleData';
+import fs from 'node:fs';
+import path from 'node:path';
 import {
+  DEFAULT_SETTINGS,
   buildNewCycleState,
   computeCaseResolution,
   computeRoute,
   createInitialGameState,
   exportSaveCode,
+  getGraphicsPresetPatch,
+  makeCheckpoint,
   normalizeGameState,
   parseImportedSave,
 } from '../src/state/gameReducer';
@@ -2061,6 +2066,220 @@ test('v1.36.0 Low-Poly Temporal Noir: 3D world projection, sculpted terrain heig
 
   const vossWatch = computeNpcTargets({ emote: 'watch_check', breathPhase: 0, isTalking: false });
   assert.ok(vossWatch.leftElbowX < -1.0 && vossWatch.headPitch > 0.2, 'Voss watch_check raises watch wrist & tilts head');
+});
+
+test('Phase 0 Baseline: Static artwork, portraits, PWA icons & episode artTheme coverage exist on disk', () => {
+  const root = path.resolve(import.meta.dirname, '..');
+  const requiredImages = [
+    'src/assets/images/cover_signal_lowpoly_1796638468982.jpg',
+    'src/assets/images/scene_river_road_1796638473851.jpg',
+    'src/assets/images/scene_daniels_room_1796638475298.jpg',
+    'src/assets/images/scene_forest_tower_1796638481147.jpg',
+    'src/assets/images/scene_orbit_arcade_1796638484470.jpg',
+    'src/assets/images/scene_temporal_chamber_1796638485969.jpg',
+    'src/assets/images/portrait_daniel_lind_1796639688434.jpg',
+    'src/assets/images/portrait_maren_keller_1796639691590.jpg',
+    'src/assets/images/portrait_inspector_voss_1796639695584.jpg',
+    'src/assets/images/portrait_hannah_mercer_1796639696663.jpg',
+    'src/assets/images/portrait_emil_vance_1796639700023.jpg',
+    'src/assets/images/portrait_the_operator_1796639700615.jpg',
+  ];
+  for (const rel of requiredImages) {
+    const abs = path.join(root, rel);
+    assert.ok(fs.existsSync(abs), `Missing required game image: ${rel}`);
+    assert.ok(fs.statSync(abs).size > 1000, `Empty or corrupt image file: ${rel}`);
+  }
+
+  const requiredPwa = [
+    'public/icon.svg',
+    'public/apple-touch-icon.png',
+    'public/pwa-192x192.png',
+    'public/pwa-512x512.png',
+    'public/pwa-maskable-512x512.png',
+    'public/og-card.png',
+  ];
+  for (const rel of requiredPwa) {
+    const abs = path.join(root, rel);
+    assert.ok(fs.existsSync(abs), `Missing required PWA/SEO asset: ${rel}`);
+    assert.ok(fs.statSync(abs).size > 500, `Empty PWA asset: ${rel}`);
+  }
+
+  const validArtThemes = new Set([
+    'river_road',
+    'daniels_room',
+    'forest_shed',
+    'substation',
+    'mill_1920',
+    'tower_1920',
+    'arcade',
+    'keller_study',
+    'tunnel',
+    'temporal_door',
+    'archive',
+    'null_room',
+    'vault_1953',
+    'bunker_2019',
+    'origin_chamber',
+  ]);
+  for (const ep of EPISODES) {
+    assert.ok(validArtThemes.has(ep.artTheme), `Episode ${ep.id} artTheme "${ep.artTheme}" lacks share/scene preset`);
+  }
+});
+
+test('Phase 0 Baseline: Multi-room exploration portal symmetry, checkpoints, cloud save ceiling & graphics presets', () => {
+  // 1. Every multi-room exit A -> B has a symmetric return exit B -> A
+  for (const ep of EPISODES) {
+    if (ep.rooms.length < 2) continue;
+    for (const room of ep.rooms) {
+      const sc = resolveExplorationScene(ep, room.id);
+      assert.ok(sc.exits.length >= 1, `Multi-room episode ${ep.id} room ${room.id} should expose an exit`);
+      for (const ex of sc.exits) {
+        const targetScene = resolveExplorationScene(ep, ex.targetRoomId);
+        const returnExit = targetScene.exits.find((r) => r.targetRoomId === room.id);
+        assert.ok(
+          returnExit,
+          `${ep.id}: exit ${room.id} -> ${ex.targetRoomId} is missing symmetric return portal`
+        );
+      }
+    }
+  }
+
+  // 2. Checkpoints omit transient/global buckets and preserve episode snapshot cleanly
+  const heavyState = createInitialGameState('Investigator');
+  heavyState.currentEpisodeIndex = 7;
+  heavyState.discoveredEvidence = EVIDENCE_NODES.map((e) => e.id);
+  heavyState.discoveredLinks = EVIDENCE_LINKS.map((l) => l.id);
+  heavyState.confirmedTheories = THEORIES.map((t) => t.id);
+  heavyState.completedEpisodes = EPISODES.slice(0, 14).map((e) => e.id);
+  heavyState.terminalHistory = Array.from({ length: 120 }, (_, i) => `LOG LINE ${i}: SIGNAL_OS TELEMETRY TRACE`);
+  for (const ep of EPISODES) {
+    heavyState.dialogueTranscripts[ep.id] = Array.from({ length: 30 }, (_, i) => ({
+      speaker: 'Voss',
+      text: `Transcript line ${i} for ${ep.id} with temporal verification details.`,
+      choiceLabel: `Option ${i + 1}`,
+      reply: `Logged field response ${i + 1} for ${ep.id}.`,
+    }));
+  }
+
+  const cp = makeCheckpoint(heavyState, 7);
+  assert.equal(cp.episodeIndex, 7);
+  assert.equal('checkpoints' in cp.snapshot, false, 'Checkpoint snapshot must omit nested checkpoints');
+  assert.equal('arcade' in cp.snapshot, false, 'Checkpoint snapshot must omit persistent arcade scores');
+  assert.equal(cp.snapshot.discoveredEvidence.length, EVIDENCE_NODES.length);
+
+  // 3. Compact cloud payload stays strictly within Firestore rules limit (<= 290,000 bytes)
+  const cloudJson = buildCompactCloudPayloadJson(heavyState);
+  assert.ok(cloudJson.length > 10 && cloudJson.length <= 290_000, `Cloud payload exceeded ceiling: ${cloudJson.length}`);
+  const parsedCloud = JSON.parse(cloudJson) as { state?: { checkpoints?: Record<string, unknown> } };
+  assert.deepEqual(parsedCloud.state?.checkpoints, {}, 'Cloud payload strips heavy checkpoints map');
+
+  // 4. Graphics presets & accessibility defaults stay strictly within valid bounds
+  const perf = getGraphicsPresetPatch('performance');
+  const cine = getGraphicsPresetPatch('cinematic');
+  const bal = getGraphicsPresetPatch('balanced');
+  assert.equal(perf.filmGrain, false);
+  assert.equal(perf.environmentalParticles, false);
+  assert.equal(cine.transitionIntensity, 'cinematic');
+  assert.equal(bal.transitionIntensity, 'normal');
+  assert.ok(DEFAULT_SETTINGS.masterVolume >= 0 && DEFAULT_SETTINGS.masterVolume <= 100);
+});
+
+test('v1.37.0 Worlds of Blackwood: Unified 3D coordinates, 23 rooms, 43 hotspot anchors, characters & era palettes', () => {
+  const root = path.resolve(import.meta.dirname, '..');
+
+  // 1. All unified 3D pipeline modules exist on disk
+  const requiredModules = [
+    'src/assets/3d/materials/noirMaterials.ts',
+    'src/assets/3d/characters/characterRig.ts',
+    'src/assets/3d/animations/locomotionBlender.ts',
+    'src/assets/3d/atmosphere/atmosphereSystem3D.ts',
+    'src/assets/3d/environments/worldCoords3D.ts',
+    'src/assets/3d/environments/roomProps3D.ts',
+    'src/assets/3d/environments/episodeScenes3D.ts',
+    'src/assets/3d/environments/riverRoadScene3D.ts',
+    'src/assets/3d/environments/waveAScenes3D.ts',
+    'src/assets/3d/environments/waveBScenes3D.ts',
+    'src/assets/3d/environments/waveCScenes3D.ts',
+    'src/components/exploration/Temporal3DViewport.tsx',
+  ];
+  for (const rel of requiredModules) {
+    assert.ok(fs.existsSync(path.join(root, rel)), `Missing unified 3D module: ${rel}`);
+  }
+
+  // 2. Concatenate 3D scene builders to verify all 43 canonical hotspots are registered as 3D anchors
+  const combinedSceneSource = [
+    'src/assets/3d/environments/riverRoadScene3D.ts',
+    'src/assets/3d/environments/waveAScenes3D.ts',
+    'src/assets/3d/environments/waveBScenes3D.ts',
+    'src/assets/3d/environments/waveCScenes3D.ts',
+  ]
+    .map((rel) => fs.readFileSync(path.join(root, rel), 'utf8'))
+    .join('\n');
+
+  let roomCount = 0;
+  let hotspotCount = 0;
+  for (const ep of EPISODES) {
+    for (const rm of ep.rooms) {
+      roomCount += 1;
+      const sc = resolveExplorationScene(ep, rm.id);
+
+      // Walkable floor samples remain finite & well-bounded
+      for (const xPct of [10, 50, 90]) {
+        for (const depth of [0.15, 0.5, 0.85]) {
+          const pt = worldPctTo3D(xPct, depth, rm.id);
+          assert.ok(Number.isFinite(pt.y), `${ep.id}:${rm.id} height must be finite`);
+          assert.ok(pt.y >= -0.5 && pt.y <= 3.0, `${ep.id}:${rm.id} walkable height out of bounds: ${pt.y}`);
+          const back = threeDToWorldPct(pt.x, pt.z);
+          assert.ok(Math.abs(back.xPct - xPct) < 0.05 && Math.abs(back.depth - depth) < 0.01);
+        }
+      }
+
+      // Puzzle & NPC anchors map to finite 3D coords
+      const puz3 = worldPctTo3D(sc.puzzleAnchor.x, sc.puzzleAnchor.depth, rm.id);
+      assert.ok(Number.isFinite(puz3.x) && Number.isFinite(puz3.y) && Number.isFinite(puz3.z));
+      if (sc.npcAnchor) {
+        const npc3 = worldPctTo3D(sc.npcAnchor.x, sc.npcAnchor.depth, rm.id);
+        assert.ok(Number.isFinite(npc3.x) && Number.isFinite(npc3.y) && Number.isFinite(npc3.z));
+      }
+      for (const ex of sc.exits) {
+        const ex3 = worldPctTo3D(ex.x, ex.depth, rm.id);
+        assert.ok(Number.isFinite(ex3.x) && Number.isFinite(ex3.y) && Number.isFinite(ex3.z));
+      }
+    }
+
+    for (const hs of ep.hotspots) {
+      hotspotCount += 1;
+      const hsRoomId = hs.roomId ?? ep.rooms[0].id;
+      const p3 = worldPctTo3D(hs.x, hs.y >= 62 ? 0.62 : 0.45, hsRoomId);
+      assert.ok(Number.isFinite(p3.x) && Number.isFinite(p3.y) && Number.isFinite(p3.z), `${hs.id} 3D coord invalid`);
+      assert.ok(
+        combinedSceneSource.includes(hs.id),
+        `Hotspot ${hs.id} (${ep.id}) missing 3D scene anchor registration`
+      );
+    }
+  }
+  assert.equal(roomCount, 23, 'All 23 canonical rooms covered across 15 episodes');
+  assert.equal(hotspotCount, 43, 'All 43 canonical hotspots registered in 3D scene builders');
+
+  // 3. Locomotion blender supports all canonical investigator poses and NPC/echo emotes
+  for (const pose of ['idle', 'walk', 'turn', 'flashlight', 'radio', 'crouch', 'pickup'] as const) {
+    const t = computeInvestigatorTargets({ pose, stridePhase: 1.2, breathPhase: 0.8, flashlightOn: true });
+    for (const val of Object.values(t)) {
+      assert.ok(Number.isFinite(val), `Pose ${pose} produced non-finite joint value`);
+    }
+  }
+  for (const emote of ['idle', 'watch_check', 'tense', 'guarded', 'shaken'] as const) {
+    for (const isEcho of [false, true]) {
+      const n = computeNpcTargets({ emote, breathPhase: 0.6, isTalking: true, isEcho });
+      for (const val of Object.values(n)) {
+        assert.ok(Number.isFinite(val), `NPC emote ${emote} (echo=${isEcho}) produced non-finite joint value`);
+      }
+    }
+  }
+
+  // 4. Era atmosphere palettes remain distinct across canonical years
+  const skySet = new Set(([1920, 1953, 1986, 2019, 2052] as const).map((yr) => getEraAtmospherePalette(yr).skyTop));
+  assert.ok(skySet.size >= 4, 'Era atmosphere sky palettes should remain visually distinct');
 });
 
 console.log(`\nAll ${passed} integrity & logic suites passed.`);

@@ -64,7 +64,7 @@ import { AmbientPropBeacon, HotspotMarker, SceneExitMarker } from './Interaction
 import { ExplorationHUD } from './ExplorationHUD';
 import { TouchControls } from './TouchControls';
 import { RiverRoadWorld } from './RiverRoadWorld';
-import { RiverRoad3DViewport, type ProjectedStageAnchors } from './RiverRoad3DViewport';
+import { Temporal3DViewport, type ProjectedStageAnchors } from './Temporal3DViewport';
 import {
   CarrierSolvedPrompt,
   EvidenceToast,
@@ -392,11 +392,8 @@ export function ExplorationStage({
   }, [onSavePosition, episode.id, currentRoomId]);
 
   useEffect(() => {
-    if (!isS1E1) {
-      setWebGlActive(false);
-      setProjectedAnchors(null);
-    }
-  }, [isS1E1]);
+    setProjectedAnchors(null);
+  }, [episode.id, currentRoomId]);
 
   useEffect(() => {
     return () => {
@@ -1246,7 +1243,7 @@ export function ExplorationStage({
     return '#70a8b0';
   }, [isS1E1, currentRoomId, kinematics.x, vossArrived]);
 
-  const isHybrid3D = isS1E1 && webGlActive;
+  const isHybrid3D = webGlActive;
 
   const interactiveWorldAnchors = (
     <>
@@ -1345,6 +1342,7 @@ export function ExplorationStage({
               decisionReady={decisionReady}
               chosen={Boolean(chosenChoice)}
               isNear={nearestTarget?.kind === 'puzzle'}
+              alignRight={leftPct >= 72}
               hideSprite={isHybrid3D}
               onClick={() => {
                 const t = worldTargets.find((w) => w.kind === 'puzzle');
@@ -1476,47 +1474,47 @@ export function ExplorationStage({
       onClick={handleStageBackgroundClick}
       className="relative h-[calc(100dvh-113px)] min-h-[340px] w-full overflow-hidden bg-[#04060a] select-none sm:min-h-[400px] lg:h-full lg:min-h-0"
     >
-      {/* HYBRID LOW-POLY 3D + PAINTERLY STAGE FOR S1 E1 */}
-      {isS1E1 && (
-        <RiverRoad3DViewport
-          roomId={currentRoomId}
-          year={episode.year}
-          graphicsPreset={graphicsPreset}
-          kinematics={kinematics}
-          cameraDirector={camera}
-          aimWorld={aimWorld}
-          flashlightOn={flashlightOn}
-          radioOpen={radioOpen}
-          radioNear866={(radioOpen && radioNear866) || carrierResonanceActive}
-          carrierResonanceActive={carrierResonanceActive}
-          hasRadio={hasRadio}
-          hasToken={hasToken}
-          inspectedIds={inspected}
-          cruiserVisible={vossArrived}
-          showNpc={showNpc}
-          speakerId={speakerId}
-          npcAnchor={scene.npcAnchor ?? null}
-          npcFacingLeft={kinematics.x < (scene.npcAnchor?.x ?? 52)}
-          npcEmote={vossEmote}
-          dialogueOpen={overlay === 'dialogue'}
-          dialogueFinished={dialogueFinished}
-          puzzleAnchor={scene.puzzleAnchor}
-          puzzleSolved={puzzleProg.solved}
-          exits={scene.exits}
-          goalPoint={activeGoal}
-          anomalyIntensity={activeAnomaly ? 0.85 : radioNear866 ? 0.55 : 0}
-          reducedMotion={reducedMotion}
-          flashSensitivity={flashSensitivity}
-          paused={modalBlocked || tabHidden || openingActive}
-          onWebGlStatusChange={setWebGlActive}
-          onProjectedAnchors={setProjectedAnchors}
-          onGroundClick={handleGroundNavClick}
-          onAimWorldChange={(xPct, viewYPct) => {
-            setAimWorld({ x: xPct, y: viewYPct });
-            beamRef.current = { x: xPct, y: viewYPct };
-          }}
-        />
-      )}
+      {/* UNIFIED HYBRID LOW-POLY 3D + PAINTERLY STAGE (S1 E1 -> S3 E5) */}
+      <Temporal3DViewport
+        episodeId={episode.id}
+        roomId={currentRoomId}
+        year={episode.year}
+        graphicsPreset={graphicsPreset}
+        kinematics={kinematics}
+        cameraDirector={camera}
+        aimWorld={aimWorld}
+        flashlightOn={flashlightOn}
+        radioOpen={radioOpen}
+        radioNear866={(radioOpen && radioNear866) || carrierResonanceActive}
+        carrierResonanceActive={carrierResonanceActive}
+        hasRadio={hasRadio}
+        hasToken={hasToken}
+        inspectedIds={inspected}
+        propStates={propStates}
+        cruiserVisible={vossArrived}
+        showNpc={showNpc}
+        speakerId={speakerId}
+        npcAnchor={scene.npcAnchor ?? null}
+        npcFacingLeft={kinematics.x < (scene.npcAnchor?.x ?? 52)}
+        npcEmote={vossEmote}
+        dialogueOpen={overlay === 'dialogue'}
+        dialogueFinished={dialogueFinished}
+        puzzleAnchor={scene.puzzleAnchor}
+        puzzleSolved={puzzleProg.solved}
+        exits={scene.exits}
+        goalPoint={activeGoal}
+        anomalyIntensity={activeAnomaly ? 0.85 : radioNear866 ? 0.55 : 0}
+        reducedMotion={reducedMotion}
+        flashSensitivity={flashSensitivity}
+        paused={modalBlocked || tabHidden || openingActive}
+        onWebGlStatusChange={setWebGlActive}
+        onProjectedAnchors={setProjectedAnchors}
+        onGroundClick={handleGroundNavClick}
+        onAimWorldChange={(xPct, viewYPct) => {
+          setAimWorld({ x: xPct, y: viewYPct });
+          beamRef.current = { x: xPct, y: viewYPct };
+        }}
+      />
 
       {/* ALIGNED INTERACTIVE 3D->2D BUBBLE, HOTSPOT & CHARACTER OVERLAY LAYER */}
       {isHybrid3D ? (
