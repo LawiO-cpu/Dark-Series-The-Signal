@@ -17,6 +17,7 @@ interface NPCCharacterProps {
   showTalkHint: boolean;
   reducedMotion: boolean;
   hideSprite?: boolean;
+  largeText?: boolean;
   onClick: () => void;
 }
 
@@ -34,6 +35,7 @@ export function NPCCharacter({
   showTalkHint,
   reducedMotion,
   hideSprite = false,
+  largeText = false,
   onClick,
 }: NPCCharacterProps) {
   const strokeColor = isEcho ? '#70d6d1' : finished ? '#5ba4a4' : '#eab867';
@@ -66,7 +68,7 @@ export function NPCCharacter({
               </span>
             )}
           </div>
-          <p className="line-clamp-3 text-[11px] leading-snug italic text-[#e2e8f0]">
+          <p className={`line-clamp-3 leading-snug italic text-[#e2e8f0] ${largeText ? 'text-[13px]' : 'text-[11px]'}`}>
             “{speechSnippet}”
           </p>
           <svg width="14" height="7" viewBox="0 0 14 7" className="mx-auto -mb-[15px] mt-1 block" aria-hidden="true">
@@ -188,10 +190,17 @@ export function NPCCharacter({
           <>
             <path d="M23 36 L29 46 L35 36" fill="none" stroke="#70c7c4" strokeWidth="1.2" />
             <rect x="18" y="48" width="7" height="10" rx="1" fill="#1d2938" stroke="#eab867" strokeWidth="0.8" />
+            {/* Slung surveyor blueprint roll & plumb bob */}
+            <line x1="16" y1="38" x2="38" y2="62" stroke="#cbd5e1" strokeWidth="3.2" strokeLinecap="round" opacity="0.85" />
+            <circle cx="38" cy="65" r="1.6" fill="#eab867" />
           </>
         )}
         {speakerId === 'jonas' && (
-          <path d="M22 39 L36 39 L34 64 L24 64 Z" fill="none" stroke="#647486" strokeWidth="1" />
+          <>
+            {/* Storm parka collar & waist lantern */}
+            <path d="M20 35 Q29 41 38 35 L36 65 L22 65 Z" fill="none" stroke="#647486" strokeWidth="1.35" />
+            <rect x="35" y="53" width="5" height="8" rx="1" fill="#1f2937" stroke="#94a3b8" strokeWidth="0.9" />
+          </>
         )}
 
         <circle
@@ -210,6 +219,12 @@ export function NPCCharacter({
             stroke="#eab867"
             strokeWidth="1"
           />
+        )}
+        {speakerId === 'lukas' && (
+          <path d="M20 19 L40 20 L35 14 L22 14.5 Z" fill="#1b2733" stroke="#70c7c4" strokeWidth="0.9" />
+        )}
+        {speakerId === 'jonas' && (
+          <path d="M18 28 Q19 11 29 11 Q39 11 40 28" fill="none" stroke="#647486" strokeWidth="2.4" />
         )}
         {speakerId === 'emil' && (
           <circle cx="32" cy="23" r="2.3" fill="none" stroke="#d99b43" strokeWidth="0.9" />

@@ -1,12 +1,13 @@
 import { useEffect, useRef } from 'react';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
-import type { GraphicsPreset, YearKey } from '../../types/game';
+import type { GraphicsPreset, PsychologicalEventKind, TimelineEraKey, YearKey } from '../../types/game';
 import type { ScenePropStates } from '../visuals/SceneAtmosphere';
 import type {
   CameraDirectorState,
   CharacterKinematicsState,
   NpcEmoteState,
+  NpcIdleActivity,
 } from '../../types/exploration';
 import { getEraAtmospherePalette } from '../../assets/atmosphere/painterlyBackdrops';
 import { createNoirMaterialLibrary } from '../../assets/3d/materials/noirMaterials';
@@ -17,6 +18,10 @@ import {
   computeNpcTargets,
 } from '../../assets/3d/animations/locomotionBlender';
 import { buildEpisodeScene3D, type UnifiedScene3DHandle } from '../../assets/3d/environments/episodeScenes3D';
+import {
+  computeTemporalMorphState,
+  ERA_VISUAL_CONDITIONS,
+} from '../../assets/3d/environments/temporalMorph3D';
 import { threeDToWorldPct, worldPctTo3D } from '../../assets/3d/environments/worldCoords3D';
 
 export interface ProjectedStageAnchors {
@@ -32,6 +37,7 @@ export interface ProjectedStageAnchors {
 export interface Temporal3DViewportProps {
   episodeId: string;
   roomId: string;
+  locationId?: string;
   year: YearKey;
   graphicsPreset: GraphicsPreset;
   kinematics: CharacterKinematicsState;
@@ -39,6 +45,8 @@ export interface Temporal3DViewportProps {
   aimWorld: { x: number; y: number };
   flashlightOn: boolean;
   radioOpen: boolean;
+  cameraModeActive?: boolean;
+  cassetteOpen?: boolean;
   radioNear866: boolean;
   carrierResonanceActive: boolean;
   hasRadio: boolean;
@@ -51,6 +59,10 @@ export interface Temporal3DViewportProps {
   npcAnchor: { x: number; depth: number } | null;
   npcFacingLeft: boolean;
   npcEmote: NpcEmoteState;
+  npcIdleActivity?: NpcIdleActivity;
+  npcLookYaw?: number;
+  npcLookPitch?: number;
+  npcAnomalyFlinch?: number;
   dialogueOpen: boolean;
   dialogueFinished: boolean;
   puzzleAnchor: { x: number; depth: number };
@@ -58,6 +70,14 @@ export interface Temporal3DViewportProps {
   exits: { id: string; side: 'left' | 'right' | 'interior'; x: number; depth: number }[];
   goalPoint: { x: number; depth: number } | null;
   anomalyIntensity: number;
+  activeAnomalyKind?: PsychologicalEventKind | null;
+  temporalCompareEra?: TimelineEraKey | null;
+  cycleCount?: number;
+  tensionLevel?: number;
+  dialogueBeat?: number;
+  presentEvidencePulse?: boolean;
+  evidenceReaction?: 'match' | 'guarded' | 'anachronism' | null;
+  reflectivePauseActive?: boolean;
   thunderPulse?: number;
   reducedMotion: boolean;
   flashSensitivity: boolean;
@@ -97,6 +117,8 @@ const _groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
 const _intersectPt = new THREE.Vector3();
 const _torchPos = new THREE.Vector3();
 const _tmpAnchorPos = new THREE.Vector3();
+const _fogSrcCol = new THREE.Color();
+const _fogDstCol = new THREE.Color();
 
 function projectToViewportPct(
   objPos: THREE.Vector3,
@@ -333,6 +355,7 @@ export function Temporal3DViewport(props: Temporal3DViewportProps) {
     let softwareTimerId: number | null = null;
     let lastNow = performance.now();
     let elapsed = 0;
+    let morphWeight = 0;
     let lastAnchorSig = '';
     const gl = renderer.getContext();
 
@@ -383,18 +406,41 @@ export function Temporal3DViewport(props: Temporal3DViewportProps) {
       );
       const aimPitchRad = Math.atan2(aim3.y + 0.5 - (p3.y + 1.05), Math.max(0.8, Math.abs(aim3.x - p3.x)));
 
+      const activePose = p.presentEvidencePulse
+        ? 'present_evidence'
+        : p.cameraModeActive
+        ? 'camera'
+        : p.reflectivePauseActive && !p.kinematics.isMoving
+        ? 'reflective_pause'
+        : p.kinematics.pose;
+
       const playerTargets = computeInvestigatorTargets({
-        pose: p.kinematics.pose,
+        pose: activePose,
         stridePhase: p.kinematics.stridePhase,
         breathPhase: p.kinematics.breathPhase,
         flashlightOn: p.flashlightOn,
         aimPitchRad,
         reducedMotion: p.reducedMotion,
         anomalyShake: p.anomalyIntensity > 0 ? Math.sin(elapsed * 5.5) * 0.4 : 0,
+        tensionLevel: p.tensionLevel ?? 0,
+        archetype: 'investigator',
       });
+      const showEvidenceNow = Boolean(p.presentEvidencePulse) || activePose === 'present_evidence';
+      const showCameraNow = !showEvidenceNow && Boolean(p.cameraModeActive);
+      const showCassetteNow = !showEvidenceNow && !showCameraNow && !p.radioOpen && Boolean(p.cassetteOpen);
+      const showRadioNow = !showEvidenceNow && !showCameraNow && !showCassetteNow && (activePose === 'radio' || p.radioOpen);
       applyMotionTargetsToRig(playerRig, playerTargets, dt, p.kinematics.facing, {
-        showFlashlight: p.kinematics.pose !== 'radio' && p.kinematics.pose !== 'pickup',
-        showRadio: p.kinematics.pose === 'radio' || p.radioOpen,
+        showFlashlight:
+          !showEvidenceNow &&
+          !showCameraNow &&
+          !showCassetteNow &&
+          !showRadioNow &&
+          activePose !== 'pickup' &&
+          activePose !== 'reflective_pause',
+        showRadio: showRadioNow,
+        showEvidenceProp: showEvidenceNow,
+        showCamera: showCameraNow,
+        showCassette: showCassetteNow,
       });
 
       torchLight.intensity = p.flashlightOn ? 24 : 0;
@@ -410,9 +456,11 @@ export function Temporal3DViewport(props: Temporal3DViewportProps) {
       }
 
       // 2. Primary NPC Rig
+      let npcWorldX = p3.x;
       if (p.showNpc && p.npcAnchor && (p.episodeId !== 's1e1' || p.cruiserVisible)) {
         npcRig.root.visible = true;
         const n3 = worldPctTo3D(p.npcAnchor.x, p.npcAnchor.depth, p.roomId);
+        npcWorldX = n3.x;
         npcRig.root.position.set(n3.x, n3.y, n3.z);
         const npcTargets = computeNpcTargets({
           emote: p.npcEmote,
@@ -420,10 +468,19 @@ export function Temporal3DViewport(props: Temporal3DViewportProps) {
           isTalking: p.dialogueOpen,
           isEcho: primaryArchetype === 'operator',
           reducedMotion: p.reducedMotion,
+          idleActivity: p.npcIdleActivity,
+          lookYaw: p.npcLookYaw,
+          lookPitch: p.npcLookPitch,
+          anomalyFlinch: p.npcAnomalyFlinch,
+          archetype: primaryArchetype,
+          dialogueBeat: p.dialogueBeat ?? 0,
+          evidenceReaction: p.evidenceReaction ?? null,
+          secondCycleActive: (p.cycleCount ?? 1) > 1,
         });
         applyMotionTargetsToRig(npcRig, npcTargets, dt, p.npcFacingLeft ? 'left' : 'right', {
           showFlashlight: false,
           showRadio: false,
+          showEvidenceProp: false,
         });
       } else {
         npcRig.root.visible = false;
@@ -434,16 +491,23 @@ export function Temporal3DViewport(props: Temporal3DViewportProps) {
         const secVisible = p.speakerId !== scene3D.secondaryNpcAnchor.speakerId;
         secondaryNpcRig.root.visible = secVisible;
         if (secVisible) {
+          const secDx = THREE.MathUtils.clamp((p.kinematics.x - scene3D.secondaryNpcAnchor.x) / 28, -0.42, 0.42);
           const secTargets = computeNpcTargets({
-            emote: 'idle',
+            emote: p.anomalyIntensity >= 0.45 ? 'tense' : 'idle',
             breathPhase: elapsed * 1.2 + 1.4,
             isTalking: false,
             isEcho: scene3D.secondaryNpcAnchor.speakerId === 'operator',
             reducedMotion: p.reducedMotion,
+            idleActivity: scene3D.secondaryNpcAnchor.speakerId === 'operator' ? 'echo_float' : 'stand',
+            lookYaw: secDx * -0.65,
+            anomalyFlinch: p.npcAnomalyFlinch,
+            archetype: resolveArchetype(scene3D.secondaryNpcAnchor.speakerId),
+            secondCycleActive: (p.cycleCount ?? 1) > 1,
           });
           applyMotionTargetsToRig(secondaryNpcRig, secTargets, dt, 'left', {
             showFlashlight: false,
             showRadio: false,
+            showEvidenceProp: false,
           });
         }
       }
@@ -460,7 +524,31 @@ export function Temporal3DViewport(props: Temporal3DViewportProps) {
         goalRingMesh.visible = false;
       }
 
-      // 4. Environment Update
+      // 4. Temporal Morph & Environment Update
+      const temporalMorph = computeTemporalMorphState({
+        locationId: p.locationId ?? p.episodeId,
+        nativeEra: p.year,
+        targetEraOverride: p.temporalCompareEra ?? null,
+        activeAnomalyKind: p.activeAnomalyKind ?? null,
+        anomalyIntensity: p.anomalyIntensity,
+        radioNear866: p.radioNear866,
+        carrierResonanceActive: p.carrierResonanceActive,
+        currentWeight: morphWeight,
+        dt,
+        cycleCount: p.cycleCount ?? 1,
+        reducedMotion: p.reducedMotion,
+        flashSensitivity: p.flashSensitivity,
+      });
+      morphWeight = temporalMorph.morphWeight;
+
+      if (scene.fog instanceof THREE.FogExp2 && scene.background instanceof THREE.Color) {
+        _fogSrcCol.setHex(pal.fogHex);
+        _fogDstCol.setHex(ERA_VISUAL_CONDITIONS[temporalMorph.targetEra].fogHex);
+        _fogSrcCol.lerp(_fogDstCol, morphWeight);
+        scene.fog.color.copy(_fogSrcCol);
+        scene.background.copy(_fogSrcCol);
+      }
+
       scene3D.updateEnvironment({
         timeSec: elapsed,
         dt,
@@ -482,20 +570,27 @@ export function Temporal3DViewport(props: Temporal3DViewportProps) {
         puzzleSolved: p.puzzleSolved,
         inspectedIds: p.inspectedIds,
         propStates: p.propStates,
+        temporalMorph,
+        cycleCount: p.cycleCount ?? 1,
+        activeAnomalyKind: p.activeAnomalyKind ?? null,
       });
 
-      // 5. Damped Camera
+      // 5. Damped Camera (with Two-Shot Dialogue Framing above Bottom Ribbon)
       const baseTargetX = (p.cameraDirector.x - 50) * 0.28;
-      const dialogueOffsetX = p.dialogueOpen && p.npcAnchor ? 0.52 : 0;
+      const twoShotCenterX =
+        p.dialogueOpen && p.npcAnchor && npcRig.root.visible
+          ? THREE.MathUtils.lerp(baseTargetX, (playerRig.root.position.x + npcWorldX) * 0.5, 0.72)
+          : baseTargetX;
       const swayX = p.reducedMotion ? 0 : Math.sin(elapsed * 0.45) * 0.055;
       const swayY = p.reducedMotion ? 0 : Math.cos(elapsed * 0.38) * 0.032;
-      const zDist = (p.dialogueOpen ? Math.min(8.8, baseZDist - 1.5) : baseZDist) / Math.max(0.88, p.cameraDirector.zoom);
-      const camY = p.dialogueOpen ? baseCamY - 0.25 : baseCamY;
+      const zDist = (p.dialogueOpen ? Math.min(8.6, baseZDist - 1.6) : baseZDist) / Math.max(0.88, p.cameraDirector.zoom);
+      const camY = p.dialogueOpen ? baseCamY - 0.18 : baseCamY;
+      const lookY = p.dialogueOpen ? baseLookY + 0.12 : baseLookY;
 
-      camera.position.x = THREE.MathUtils.damp(camera.position.x, baseTargetX + dialogueOffsetX + swayX, 6.5, dt);
+      camera.position.x = THREE.MathUtils.damp(camera.position.x, twoShotCenterX + swayX, 6.5, dt);
       camera.position.y = THREE.MathUtils.damp(camera.position.y, camY + swayY, 6.5, dt);
       camera.position.z = THREE.MathUtils.damp(camera.position.z, zDist, 6.5, dt);
-      camera.lookAt(camera.position.x, p.dialogueOpen ? baseLookY + 0.04 : baseLookY, -0.35);
+      camera.lookAt(camera.position.x, lookY, -0.35);
       camera.updateMatrixWorld();
 
       renderer.render(scene, camera);

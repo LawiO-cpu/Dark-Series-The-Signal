@@ -32,6 +32,21 @@ import {
   threeDToWorldPct,
   worldPctTo3D,
 } from './worldCoords3D';
+import {
+  buildAnimatedWireSpan3D,
+  buildDistantVehicle3D,
+  buildStorytellingDetail3D,
+  updateAnimatedWireSpans3D,
+  type AnimatedWireSpan,
+  type DistantVehicleHandle,
+} from './livingWorld3D';
+import { SceneBuilderTracker } from './roomProps3D';
+import {
+  applyMaterialMorphBlend,
+  buildFrequencyMotif3D,
+  ERA_VISUAL_CONDITIONS,
+  type TemporalMorphState,
+} from './temporalMorph3D';
 
 export {
   WORLD_X_MAX_PCT,
@@ -83,6 +98,10 @@ export interface RiverRoadScene3DHandle {
     flashSensitivity: boolean;
     thunderPulse: number;
     puzzleSolved: boolean;
+    inspectedIds?: string[];
+    temporalMorph?: TemporalMorphState;
+    cycleCount?: number;
+    activeAnomalyKind?: string | null;
   }) => void;
   dispose: () => void;
 }
@@ -171,10 +190,18 @@ export function buildRiverRoadScene3D(params: {
   const swayingPines: SwayingPineHandle[] = [];
   const puddleMeshes: THREE.Mesh[] = [];
   const wireLines: THREE.Line[] = [];
+  const wireSpans: AnimatedWireSpan[] = [];
+  const grassTufts: { group: THREE.Group; phase: number }[] = [];
+  const livingTracker = new SceneBuilderTracker();
   const anchorNodes: Record<string, THREE.Object3D> = {};
 
   let cruiserGroup: THREE.Group | null = null;
   let cruiserHeadlightLight: THREE.SpotLight | null = null;
+  let distantVehicle: DistantVehicleHandle | null = null;
+  let bikeGroup: THREE.Group | null = null;
+  let receiverWhip: THREE.Mesh | null = null;
+  let treelinePuzBox: THREE.Mesh | null = null;
+  let ribbonSway: { obj: THREE.Object3D; phase: number } | null = null;
   let sodiumLight: THREE.PointLight | null = null;
   let sodiumCone: THREE.Mesh | null = null;
   let substationLight: THREE.PointLight | null = null;
@@ -317,23 +344,33 @@ export function buildRiverRoadScene3D(params: {
     const poleEastOff = new THREE.Vector3(16.5, 5.9, -2.5);
     const poleWestOff = new THREE.Vector3(-16.5, 5.9, -2.5);
 
-    const addWireSpan = (a: THREE.Vector3, b: THREE.Vector3, sag: number) => {
-      const pts: THREE.Vector3[] = [];
-      for (let i = 0; i <= 16; i++) {
-        const t = i / 16;
-        const p = new THREE.Vector3().lerpVectors(a, b, t);
-        p.y -= Math.sin(t * Math.PI) * sag;
-        pts.push(p);
-      }
-      const lineGeo = trackGeo(new THREE.BufferGeometry().setFromPoints(pts));
-      const lineMat = trackMat(new THREE.LineBasicMaterial({ color: 0x263544, transparent: true, opacity: 0.72 }));
-      const line = new THREE.Line(lineGeo, lineMat);
+    const addWireSpan = (a: THREE.Vector3, b: THREE.Vector3, sag: number, phase: number) => {
+      const lineMat = trackMat(new THREE.LineBasicMaterial({ color: 0x263544, transparent: true, opacity: 0.78 }));
+      const { line, geo, span } = buildAnimatedWireSpan3D(a, b, sag, lineMat, phase, 0.055);
+      trackGeo(geo);
       root.add(line);
       wireLines.push(line);
+      wireSpans.push(span);
     };
-    addWireSpan(poleWestOff, poleWestTop, 0.38);
-    addWireSpan(poleWestTop, poleSodiumTop, 0.52);
-    addWireSpan(poleSodiumTop, poleEastOff, 0.45);
+    addWireSpan(poleWestOff, poleWestTop, 0.38, 0.0);
+    addWireSpan(poleWestTop, poleSodiumTop, 0.52, 1.3);
+    addWireSpan(poleSodiumTop, poleEastOff, 0.45, 2.4);
+
+    // Subtle distant Route 14 vehicle passing along far ridge road (non-blocking)
+    distantVehicle = buildDistantVehicle3D(livingTracker, mats, -9.8, 198611);
+    root.add(distantVehicle.group);
+
+    // Subtle environmental storytelling: County Milepost "RT 14" & drainage culvert pipe
+    const milePos = worldPctTo3D(14, 0.19, roomId);
+    const milestone = buildStorytellingDetail3D(livingTracker, mats, 'milestone_rt14');
+    milestone.group.position.set(milePos.x, milePos.y, milePos.z - 0.1);
+    root.add(milestone.group);
+
+    const culvPos = worldPctTo3D(67, 0.88, roomId);
+    const culvert = buildStorytellingDetail3D(livingTracker, mats, 'culvert_pipe');
+    culvert.group.position.set(culvPos.x, culvPos.y - 0.04, culvPos.z);
+    culvert.group.rotation.y = 0.28;
+    root.add(culvert.group);
 
     // Hotspot Props in Bend: Daniel's Bicycle (x:34, depth:0.62) & Field Radio (x:64, depth:0.72)
     const bikePos = worldPctTo3D(34, 0.62, roomId);
@@ -343,6 +380,7 @@ export function buildRiverRoadScene3D(params: {
     bikeAsset.group.scale.setScalar(1.08);
     root.add(bikeAsset.group);
     disposableAssets.push(bikeAsset);
+    bikeGroup = bikeAsset.group;
 
     const bikeAnchor = new THREE.Object3D();
     bikeAnchor.position.set(bikePos.x, bikePos.y + 0.65, bikePos.z);
@@ -403,8 +441,9 @@ export function buildRiverRoadScene3D(params: {
     puzBox.add(crtFace);
 
     const whip = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.008, 0.012, 0.68, 5)), mats.brass);
-    whip.position.set(0.2, 1.22, -0.05);
+    whip.position.set(0.2, 1.05, -0.05);
     puzBox.add(whip);
+    receiverWhip = whip;
     root.add(puzBox);
 
     const puzzleAnchor = new THREE.Object3D();
@@ -515,10 +554,25 @@ export function buildRiverRoadScene3D(params: {
     puzMesh.position.set(puzPos.x, puzPos.y + 0.24, puzPos.z);
     puzMesh.castShadow = castShadows;
     root.add(puzMesh);
+    treelinePuzBox = puzMesh;
     const puzzleAnchor = new THREE.Object3D();
     puzzleAnchor.position.set(puzPos.x, puzPos.y + 0.95, puzPos.z);
     root.add(puzzleAnchor);
     anchorNodes['puzzle_terminal'] = puzzleAnchor;
+
+    // Treeline storytelling details: Fluttering yellow ribbon snagged on cedar & 1953 survey stake
+    const ribPos = worldPctTo3D(24, 0.28, roomId);
+    const ribbonDetail = buildStorytellingDetail3D(livingTracker, mats, 'lost_ribbon');
+    ribbonDetail.group.position.set(ribPos.x, ribPos.y + 1.05, ribPos.z - 0.8);
+    root.add(ribbonDetail.group);
+    if (ribbonDetail.swayTarget) {
+      ribbonSway = { obj: ribbonDetail.swayTarget, phase: 0.7 };
+    }
+
+    const stakePos = worldPctTo3D(64, 0.24, roomId);
+    const stakeDetail = buildStorytellingDetail3D(livingTracker, mats, 'survey_stake');
+    stakeDetail.group.position.set(stakePos.x, stakePos.y, stakePos.z - 0.35);
+    root.add(stakeDetail.group);
 
     // Cool substation horizon beacon beyond treeline
     const pylon = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.08, 0.36, 4.5, 4)), mats.paintedSteelDark);
@@ -558,6 +612,7 @@ export function buildRiverRoadScene3D(params: {
     const tuft = buildGrassTuft(700 + i, 0.8 + rand() * 0.65, mats);
     tuft.position.set(gx, groundHeightAt(gx, gz, roomId), gz);
     root.add(tuft);
+    grassTufts.push({ group: tuft, phase: rand() * Math.PI * 2 });
   }
 
   // 3. Drifting atmospheric ground mist ribbons
@@ -600,28 +655,98 @@ export function buildRiverRoadScene3D(params: {
   }
   root.add(rainMesh);
 
-  // 5. 86.6 MHz Geometric Temporal Anomaly Crystals & Wireframe Echo Ring
+  // 5. 86.6 MHz Signature Geometric Motif + Temporal Echoes Showcase (1953 / 1986 / 2052)
   const anomalyGroup = new THREE.Group();
   const anomBasePos = worldPctTo3D(isBend ? 62 : 82, 0.25, roomId);
   anomalyGroup.position.set(anomBasePos.x, anomBasePos.y + 1.9, anomBasePos.z);
   anomalyGroup.visible = false;
   root.add(anomalyGroup);
 
+  const frequencyMotif = buildFrequencyMotif3D(pal.anomalyHex, 1.05);
+  anomalyGroup.add(frequencyMotif.group);
+
+  // Kept for RiverRoadScene3DHandle backwards-compatibility
   const anomalyShards: THREE.Mesh[] = [];
-  const shardGeo = trackGeo(new THREE.OctahedronGeometry(0.18, 0));
-  for (let i = 0; i < 6; i++) {
-    const sh = new THREE.Mesh(shardGeo, mats.anomalyShard);
-    const a = (i / 6) * Math.PI * 2;
-    sh.position.set(Math.cos(a) * 0.9, Math.sin(a * 2) * 0.35, Math.sin(a) * 0.5);
-    anomalyGroup.add(sh);
-    anomalyShards.push(sh);
-  }
-  const wireRingGeo = trackGeo(new THREE.WireframeGeometry(new THREE.IcosahedronGeometry(1.15, 0)));
-  const wireRingMat = trackMat(
-    new THREE.LineBasicMaterial({ color: pal.anomalyHex, transparent: true, opacity: 0.45 })
-  );
+  const wireRingGeo = trackGeo(new THREE.WireframeGeometry(new THREE.IcosahedronGeometry(0.45, 0)));
+  const wireRingMat = trackMat(new THREE.LineBasicMaterial({ color: pal.anomalyHex, transparent: true, opacity: 0.2 }));
   const anomalyWireframe = new THREE.LineSegments(wireRingGeo, wireRingMat);
   anomalyGroup.add(anomalyWireframe);
+
+  // 5b. Cross-Era Showcase Anchored Construction/Decay Layers (1953 Survey vs 2052 Echo Decay)
+  const eraSurvey1953Group = new THREE.Group();
+  eraSurvey1953Group.visible = false;
+  root.add(eraSurvey1953Group);
+  for (let sx = -9; sx <= 9; sx += 4.5) {
+    const stake = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.09, 0.68, 0.08)), mats.warmTimber);
+    stake.position.set(sx, 0.34, -2.02);
+    stake.rotation.z = (sx % 2) * 0.06;
+    eraSurvey1953Group.add(stake);
+    const band = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.11, 0.09, 0.1)), mats.eraAccent);
+    band.position.set(sx, 0.56, -2.02);
+    eraSurvey1953Group.add(band);
+  }
+  const surveyTimberBar = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(19, 0.08, 0.08)), mats.warmTimber);
+  surveyTimberBar.position.set(0, 0.52, -2.02);
+  eraSurvey1953Group.add(surveyTimberBar);
+
+  const eraDecay2052Group = new THREE.Group();
+  eraDecay2052Group.visible = false;
+  root.add(eraDecay2052Group);
+  for (let dx = -8; dx <= 8; dx += 4.0) {
+    const shard = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(0.24, 0.72, 4)), mats.rustedMetal);
+    shard.position.set(dx, 0.36, -2.18);
+    shard.rotation.z = (dx > 0 ? -1 : 1) * 0.24;
+    eraDecay2052Group.add(shard);
+    const brush = new THREE.Mesh(trackGeo(new THREE.DodecahedronGeometry(0.32, 0)), mats.pineFoliageDark);
+    brush.position.set(dx + 0.6, 0.22, -1.85);
+    brush.scale.set(1.2, 0.7, 1.0);
+    eraDecay2052Group.add(brush);
+  }
+
+  // 5c. Cyclical Temporal Ghost Echo (faint repeating 1986 bicycle silhouette)
+  const ghostMat = trackMat(
+    new THREE.MeshBasicMaterial({
+      color: 0x70d6d1,
+      transparent: true,
+      opacity: 0.24,
+      wireframe: true,
+      depthWrite: false,
+    })
+  );
+  const ghostBicycleEcho = new THREE.Group();
+  ghostBicycleEcho.visible = false;
+  const gWheelGeo = trackGeo(new THREE.TorusGeometry(0.28, 0.025, 5, 10));
+  const gwL = new THREE.Mesh(gWheelGeo, ghostMat);
+  gwL.position.set(-0.42, 0.28, 0);
+  const gwR = new THREE.Mesh(gWheelGeo, ghostMat);
+  gwR.position.set(0.42, 0.28, 0);
+  const gFrame = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.85, 0.06, 0.04)), ghostMat);
+  gFrame.position.set(0, 0.45, 0);
+  ghostBicycleEcho.add(gwL, gwR, gFrame);
+  ghostBicycleEcho.position.set(-2.5, 0.04, -0.55);
+  root.add(ghostBicycleEcho);
+
+  // 5d. Independent Shadow Silhouette (moves subtly out of sync during anomalies / Second Cycle)
+  const shadowEchoMat = trackMat(
+    new THREE.MeshBasicMaterial({
+      color: 0x05080f,
+      transparent: true,
+      opacity: 0.48,
+      depthWrite: false,
+    })
+  );
+  const independentShadow = new THREE.Group();
+  independentShadow.visible = false;
+  const shBody = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(0.24, 1.35, 5)), shadowEchoMat);
+  shBody.position.y = 0.68;
+  const shHead = new THREE.Mesh(trackGeo(new THREE.OctahedronGeometry(0.14, 0)), shadowEchoMat);
+  shHead.position.y = 1.48;
+  independentShadow.add(shBody, shHead);
+  independentShadow.position.set(isBend ? -4.5 : 3.4, 0.04, -2.55);
+  root.add(independentShadow);
+
+  const _colorLerpA = new THREE.Color();
+  const _colorLerpB = new THREE.Color();
 
   return {
     root,
@@ -662,23 +787,86 @@ export function buildRiverRoadScene3D(params: {
       flashSensitivity,
       thunderPulse,
       puzzleSolved,
+      inspectedIds = [],
+      temporalMorph,
+      cycleCount = 1,
+      activeAnomalyKind = null,
     }) => {
-      // Sway conifers in cold November breeze
-      if (!reducedMotion) {
-        for (let i = 0; i < swayingPines.length; i++) {
-          const p = swayingPines[i];
-          const windBoost = carrierResonanceActive ? 1.55 : 1;
+      const windBoost = carrierResonanceActive ? 1.55 : 1 + Math.max(0, thunderPulse) * 0.5;
+      const morphWeight = temporalMorph?.morphWeight ?? 0;
+      const targetEra = temporalMorph?.targetEra ?? 1986;
+      const foliageEraScale = temporalMorph
+        ? THREE.MathUtils.lerp(1, ERA_VISUAL_CONDITIONS[targetEra].foliageScale, morphWeight)
+        : 1;
+
+      if (temporalMorph && morphWeight > 0.01) {
+        applyMaterialMorphBlend(mats, temporalMorph.sourceEra, temporalMorph.targetEra, morphWeight);
+      }
+
+      // Morph era-specific structural layers cleanly around invariant world anchors
+      eraSurvey1953Group.visible = targetEra === 1953 && morphWeight > 0.14;
+      if (eraSurvey1953Group.visible) {
+        eraSurvey1953Group.position.y = -0.35 * (1 - morphWeight);
+      }
+      eraDecay2052Group.visible = targetEra === 2052 && morphWeight > 0.14;
+      if (eraDecay2052Group.visible) {
+        eraDecay2052Group.position.y = -0.25 * (1 - morphWeight);
+      }
+
+      // Cyclical ghost bicycle echo along bend shoulder
+      const showGhostEcho = (temporalMorph?.echoVisibility ?? 0) > 0.25 || radioNear866 || carrierResonanceActive;
+      ghostBicycleEcho.visible = showGhostEcho && isBend;
+      if (ghostBicycleEcho.visible) {
+        const cycleProgress = reducedMotion ? 0.45 : (timeSec * 0.22) % 1;
+        ghostBicycleEcho.position.x = THREE.MathUtils.lerp(-6.2, 4.8, cycleProgress);
+        ghostMat.opacity = Math.min(0.32, (temporalMorph?.echoVisibility ?? 0.35) * 0.35);
+      }
+
+      // Independent shadow silhouette (drifts softly along treeline/culvert during anomalies or 2nd Cycle)
+      const showIndepShadow =
+        activeAnomalyKind === 'silhouette_vanish' ||
+        (temporalMorph?.echoVisibility ?? 0) > 0.34 ||
+        cycleCount > 1;
+      independentShadow.visible = showIndepShadow;
+      if (independentShadow.visible) {
+        const drift = reducedMotion ? 0 : Math.sin(timeSec * 0.55) * 1.4;
+        independentShadow.position.x = (isBend ? -4.2 : 3.4) + drift;
+        independentShadow.rotation.y = (temporalMorph?.shadowAngleShift ?? 0.12) * 1.5;
+        shadowEchoMat.opacity = activeAnomalyKind === 'silhouette_vanish' ? 0.65 : cycleCount > 1 ? 0.26 : 0.42;
+      }
+
+      // Sway conifers (with era foliage scale morphing), grass tufts, wires & ribbon
+      for (let i = 0; i < swayingPines.length; i++) {
+        const p = swayingPines[i];
+        p.canopyGroup.scale.setScalar(foliageEraScale);
+        if (!reducedMotion) {
           p.canopyGroup.rotation.z = Math.sin(timeSec * 0.95 + p.phase) * p.amplitude * windBoost;
           p.canopyGroup.rotation.x = Math.cos(timeSec * 0.72 + p.phase) * p.amplitude * 0.55;
         }
-        // Subtle mist drift
+      }
+      if (!reducedMotion) {
+        for (let i = 0; i < grassTufts.length; i++) {
+          const gt = grassTufts[i];
+          gt.group.rotation.z = Math.sin(timeSec * 1.9 + gt.phase) * 0.09 * windBoost;
+        }
+        updateAnimatedWireSpans3D(wireSpans, timeSec, windBoost, false);
+        if (ribbonSway) {
+          ribbonSway.obj.rotation.z = 0.14 + Math.sin(timeSec * 2.6 + ribbonSway.phase) * 0.22;
+        }
         for (let i = 0; i < mistPlanes.length; i++) {
           const m = mistPlanes[i];
           m.mesh.position.x = m.baseX + Math.sin(timeSec * m.speed + m.phase) * 2.1;
         }
       }
 
-      // Rain update
+      if (distantVehicle) {
+        distantVehicle.update(timeSec, reducedMotion);
+      }
+
+      // Rain update (moderated by era weather density)
+      const rainScale = temporalMorph
+        ? THREE.MathUtils.lerp(1, ERA_VISUAL_CONDITIONS[targetEra].weatherRainMult, morphWeight)
+        : 1;
       for (let i = 0; i < rainCount; i++) {
         const idx = i * 4;
         if (!reducedMotion) {
@@ -689,11 +877,25 @@ export function buildRiverRoadScene3D(params: {
         }
         _dummy.position.set(rainSeeds[idx], rainSeeds[idx + 1], rainSeeds[idx + 2]);
         _dummy.rotation.set(0, 0, -0.14);
-        _dummy.scale.set(1, 1, 1);
+        _dummy.scale.set(1, rainScale, 1);
         _dummy.updateMatrix();
         rainMesh.setMatrixAt(i, _dummy.matrix);
       }
       rainMesh.instanceMatrix.needsUpdate = true;
+
+      // Physical interactive persistence & state transitions
+      if (bikeGroup) {
+        const bikeChecked = inspectedBike || inspectedIds.includes('hs_s1e1_bike');
+        const targetRotZ = bikeChecked ? 0.03 : 0.12;
+        bikeGroup.rotation.z = THREE.MathUtils.damp(bikeGroup.rotation.z, targetRotZ, 7, dt);
+      }
+      if (receiverWhip) {
+        const targetWhipY = puzzleSolved || radioNear866 ? 1.32 : 1.05;
+        receiverWhip.position.y = THREE.MathUtils.damp(receiverWhip.position.y, targetWhipY, 6, dt);
+      }
+      if (treelinePuzBox && !reducedMotion) {
+        treelinePuzBox.rotation.y = THREE.MathUtils.damp(treelinePuzBox.rotation.y, puzzleSolved ? 0.14 : 0, 6, dt);
+      }
 
       // Dynamic interactive world state visibility
       if (ditchRadioHandle) {
@@ -709,10 +911,11 @@ export function buildRiverRoadScene3D(params: {
         cruiserGroup.visible = cruiserVisible;
       }
       if (cruiserHeadlightLight) {
-        cruiserHeadlightLight.intensity = cruiserVisible ? (vossShaken ? 2.5 : 10.5) : 0;
+        const idlePulse = reducedMotion || flashSensitivity ? 1 : 0.96 + Math.sin(timeSec * 3.2) * 0.04;
+        cruiserHeadlightLight.intensity = cruiserVisible ? (vossShaken ? 2.5 : 10.5) * idlePulse : 0;
       }
 
-      // Sodium lamp reacts subtly to 86.6 MHz carrier or lightning (respects flashSensitivity!)
+      // Sodium lamp reacts subtly to 86.6 MHz carrier, lightning & target era hue
       if (sodiumLight) {
         const resonanceDip =
           radioNear866 || carrierResonanceActive
@@ -721,11 +924,29 @@ export function buildRiverRoadScene3D(params: {
               : 0.45 + Math.sin(timeSec * 9.5) * 0.35
             : 1.0;
         const solvedDim = puzzleSolved ? 0.68 : 1.0;
-        sodiumLight.intensity = 14.5 * resonanceDip * solvedDim + thunderPulse * 6;
+        const eraMult = temporalMorph
+          ? THREE.MathUtils.lerp(1, ERA_VISUAL_CONDITIONS[targetEra].lampIntensityMult, morphWeight)
+          : 1;
+        sodiumLight.intensity = 14.5 * resonanceDip * solvedDim * eraMult + thunderPulse * 6;
+        if (temporalMorph && morphWeight > 0.02) {
+          _colorLerpA.setHex(0xffc97a);
+          _colorLerpB.setHex(ERA_VISUAL_CONDITIONS[targetEra].lampHex);
+          sodiumLight.color.copy(_colorLerpA).lerp(_colorLerpB, morphWeight);
+        } else {
+          sodiumLight.color.setHex(0xffc97a);
+        }
       }
       if (sodiumCone) {
         const coneMat = sodiumCone.material as THREE.MeshBasicMaterial;
         coneMat.opacity = radioNear866 ? 0.13 : puzzleSolved ? 0.055 : 0.088;
+        if (temporalMorph && morphWeight > 0.02) {
+          _colorLerpA.setHex(0xffcb78);
+          _colorLerpB.setHex(ERA_VISUAL_CONDITIONS[targetEra].lampHex);
+          coneMat.color.copy(_colorLerpA).lerp(_colorLerpB, morphWeight);
+        }
+      }
+      if (substationLight && !reducedMotion && !flashSensitivity) {
+        substationLight.intensity = 8.2 + Math.sin(timeSec * 4.4) * 1.1;
       }
 
       // Phosphor chalk trace reacts directly when flashlight shines near guardrail stub
@@ -734,27 +955,33 @@ export function buildRiverRoadScene3D(params: {
         chalkGlowLight.intensity = flashlightOn && dist <= 20 ? 3.8 : 0.35;
       }
 
-      // 86.6 MHz geometric temporal anomaly crystallization
-      const showAnomaly = anomalyIntensity > 0.05 || radioNear866 || carrierResonanceActive;
+      // 86.6 MHz Signature Geometric Anomaly & Carrier Wave Motif
+      const motifStrength = Math.max(
+        anomalyIntensity,
+        radioNear866 ? 0.55 : 0,
+        carrierResonanceActive ? 0.85 : 0,
+        temporalMorph?.carrierWaveStrength ?? 0
+      );
+      const showAnomaly = motifStrength > 0.05;
       anomalyGroup.visible = showAnomaly;
       if (showAnomaly) {
-        const speed = reducedMotion ? 0 : carrierResonanceActive ? 1.45 : 0.7;
-        anomalyGroup.rotation.y += dt * speed * 0.4;
-        anomalyWireframe.rotation.x += dt * speed * 0.35;
-        for (let i = 0; i < anomalyShards.length; i++) {
-          const sh = anomalyShards[i];
-          const a = (i / anomalyShards.length) * Math.PI * 2 + (reducedMotion ? 0 : timeSec * speed * 0.7);
-          const rad = 0.85 + (reducedMotion ? 0 : Math.sin(timeSec * 2 + i) * 0.14);
-          sh.position.set(Math.cos(a) * rad, Math.sin(a * 2 + timeSec * speed) * 0.38, Math.sin(a) * 0.55);
-          if (!reducedMotion) {
-            sh.rotation.y += dt * 1.2;
-            sh.rotation.x += dt * 0.8;
-          }
-        }
+        frequencyMotif.update({
+          timeSec,
+          dt,
+          strength: motifStrength,
+          displacementAmp: temporalMorph?.displacementAmplitude ?? (reducedMotion || flashSensitivity ? 0 : 0.07),
+          echoVisibility: temporalMorph?.echoVisibility ?? motifStrength * 0.7,
+          accentHex: temporalMorph ? ERA_VISUAL_CONDITIONS[targetEra].lampHex : pal.anomalyHex,
+          reducedMotion,
+          flashSensitivity,
+          secondCycleActive: cycleCount > 1 || temporalMorph?.secondCycleActive,
+        });
       }
     },
     dispose: () => {
+      frequencyMotif.dispose();
       backdrops.dispose();
+      livingTracker.dispose();
       disposableAssets.forEach((a) => a.dispose());
       disposableGeos.forEach((g) => g.dispose());
       disposableMats.forEach((m) => m.dispose());

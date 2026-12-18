@@ -2,6 +2,11 @@ import * as THREE from 'three';
 import { createPainterlyBackdrops, getEraAtmospherePalette } from '../../atmosphere/painterlyBackdrops';
 import { buildAtmosphereSystem3D } from '../atmosphere/atmosphereSystem3D';
 import {
+  buildAnimatedCurtainPair3D,
+  buildStorytellingDetail3D,
+  type AnimatedCurtainHandle,
+} from './livingWorld3D';
+import {
   buildArchiveShelving3D,
   buildBulkheadDoor3D,
   buildDeskGroup3D,
@@ -17,6 +22,37 @@ import {
   type UnifiedScene3DHandle,
 } from './episodeScenes3D';
 import { worldPctTo3D } from './worldCoords3D';
+import {
+  applyMaterialMorphBlend,
+  ERA_VISUAL_CONDITIONS,
+  type TemporalMorphState,
+} from './temporalMorph3D';
+import type { NoirMaterialLibrary } from '../materials/noirMaterials';
+
+const _waveBLampTmp = new THREE.Color();
+
+function applyWaveBEraMorph(
+  mats: NoirMaterialLibrary,
+  morph: TemporalMorphState | undefined,
+  lamp: THREE.PointLight | null,
+  baseLampHex: number,
+  dt: number
+): void {
+  if (!morph) return;
+  if (morph.morphWeight > 0.01) {
+    applyMaterialMorphBlend(mats, morph.sourceEra, morph.targetEra, morph.morphWeight);
+    if (lamp) {
+      _waveBLampTmp.setHex(baseLampHex).lerp(
+        new THREE.Color(ERA_VISUAL_CONDITIONS[morph.targetEra].lampHex),
+        morph.morphWeight * 0.68
+      );
+      lamp.color.lerp(_waveBLampTmp, Math.min(1, dt * 6));
+    }
+  } else if (lamp) {
+    _waveBLampTmp.setHex(baseLampHex);
+    lamp.color.lerp(_waveBLampTmp, Math.min(1, dt * 6));
+  }
+}
 
 /**
  * Wave B: Season 2 Episodes (S2 E1, S2 E2, S2 E3, S2 E4, S2 E5 — 8 Rooms).
@@ -42,6 +78,23 @@ export function buildWaveBScene3D(opts: BuildEpisodeSceneOptions): UnifiedScene3
   let bellGroup: THREE.Group | null = null;
   let nullRings: THREE.Mesh[] = [];
 
+  // Living Blackwood & Physical Interaction references
+  let curtains: AnimatedCurtainHandle | null = null;
+  let cab06Group: THREE.Group | null = null;
+  let cab09Group: THREE.Group | null = null;
+  let cab09GhostWire: THREE.LineSegments | null = null;
+  let floorGrateMesh: THREE.Mesh | null = null;
+  let grateBaseX = 0;
+  let hearthGroup: THREE.Group | null = null;
+  let hearthGlowLight: THREE.PointLight | null = null;
+  let oilLanternBody: THREE.Mesh | null = null;
+  let oilLanternLight: THREE.PointLight | null = null;
+  let vaultDoorGroup: THREE.Group | null = null;
+  let lightboxGlow: THREE.PointLight | null = null;
+  let archiveDrawerBox: THREE.Mesh | null = null;
+  let archiveDrawerBaseZ = -2.18;
+  let nullReelUnit: THREE.Group | null = null;
+
   // =========================================================================
   // S2 E1 — ORBIT ARCADE ('floor' | 'counter') · 1986
   // =========================================================================
@@ -58,6 +111,12 @@ export function buildWaveBScene3D(opts: BuildEpisodeSceneOptions): UnifiedScene3
     root.add(shell);
 
     if (isFloor) {
+      // Storytelling detail: soda crates along left brick wall
+      const crates = buildStorytellingDetail3D(tr, mats, 'soda_crates');
+      const cratePos = worldPctTo3D(16, 0.28, roomId);
+      crates.group.position.set(cratePos.x, 0, -2.55);
+      root.add(crates.group);
+
       // Row of Orbit Arcade CRT Cabinets
       [26, 38, 52, 64].forEach((cx, idx) => {
         const cPos = worldPctTo3D(cx, 0.25, roomId);
@@ -73,6 +132,7 @@ export function buildWaveBScene3D(opts: BuildEpisodeSceneOptions): UnifiedScene3
       const cab06 = buildInstrumentUnit3D(tr, mats, 'arcade_cab', year, castShadows);
       cab06.position.set(puzPos.x, 0, puzPos.z - 0.55);
       root.add(cab06);
+      cab06Group = cab06;
       registerPuzzleAnchor(root, anchorNodes, puzzleAnchor.x, puzzleAnchor.depth, roomId, 1.85);
 
       overheadLamp = new THREE.PointLight(0xeab867, 13, 18, 1.5);
@@ -92,6 +152,10 @@ export function buildWaveBScene3D(opts: BuildEpisodeSceneOptions): UnifiedScene3
       glassTop.position.set(cntPos.x, 1.1, -1.55);
       root.add(glassTop);
 
+      const crates = buildStorytellingDetail3D(tr, mats, 'soda_crates');
+      crates.group.position.set(cntPos.x + 2.45, 0, -2.4);
+      root.add(crates.group);
+
       // Service counter CRT monitor
       const tvUnit = buildInstrumentUnit3D(tr, mats, 'oscilloscope', year, castShadows);
       tvUnit.position.set(cntPos.x - 1.45, 1.28, -1.55);
@@ -103,14 +167,31 @@ export function buildWaveBScene3D(opts: BuildEpisodeSceneOptions): UnifiedScene3
       // Floor ventilation grate (52, 72)
       const gratePos = worldPctTo3D(52, 0.72, roomId);
       const grate = new THREE.Mesh(tr.geo(new THREE.BoxGeometry(0.95, 0.04, 0.68)), mats.rustedMetal);
+      grateBaseX = gratePos.x;
       grate.position.set(gratePos.x, 0.02, gratePos.z);
       root.add(grate);
+      floorGrateMesh = grate;
       registerSceneAnchor(root, anchorNodes, 'hs_s2e1_grate', 52, 72, roomId, 0.3);
 
       const puzPos = worldPctTo3D(puzzleAnchor.x, puzzleAnchor.depth, roomId);
       const cab09 = buildInstrumentUnit3D(tr, mats, 'arcade_cab', year, castShadows);
       cab09.position.set(puzPos.x, 0, puzPos.z - 0.5);
       root.add(cab09);
+      cab09Group = cab09;
+      // Cabinet 09 ghost echo wireframe overlay (surfaces during 86.6 MHz resonance, Era Compare, or Second Cycle)
+      const ghostBox = tr.geo(new THREE.BoxGeometry(0.96, 1.88, 0.86));
+      const ghostEdges = tr.geo(new THREE.EdgesGeometry(ghostBox));
+      const ghostLineMat = tr.mat(
+        new THREE.LineBasicMaterial({
+          color: 0x70d6d1,
+          transparent: true,
+          opacity: 0.42,
+        })
+      );
+      cab09GhostWire = new THREE.LineSegments(ghostEdges, ghostLineMat);
+      cab09GhostWire.position.set(puzPos.x - 0.14, 0.96, puzPos.z - 0.44);
+      cab09GhostWire.visible = false;
+      root.add(cab09GhostWire);
       registerPuzzleAnchor(root, anchorNodes, puzzleAnchor.x, puzzleAnchor.depth, roomId, 1.85);
 
       overheadLamp = new THREE.PointLight(0xeab867, 13, 16, 1.5);
@@ -143,8 +224,38 @@ export function buildWaveBScene3D(opts: BuildEpisodeSceneOptions): UnifiedScene3
       anchorNodes,
       updateEnvironment: (u) => {
         atmo.update(u);
+        applyWaveBEraMorph(mats, u.temporalMorph, overheadLamp, 0xeab867, u.dt);
         if (crtMonitor) crtMonitor.visible = Boolean(u.propStates?.tvActive ?? true);
-        if (overheadLamp) overheadLamp.intensity = u.propStates?.lampDimmed ? 6 : 13;
+        if (cab06Group) {
+          cab06Group.rotation.y = THREE.MathUtils.damp(cab06Group.rotation.y, u.puzzleSolved ? -0.24 : 0, 5, u.dt);
+        }
+        if (cab09Group) {
+          const scr = cab09Group.getObjectByName('arcade_screen');
+          if (scr) {
+            scr.visible = Boolean(u.propStates?.tvActive ?? true);
+          }
+          cab09Group.rotation.y = THREE.MathUtils.damp(cab09Group.rotation.y, u.puzzleSolved ? -0.18 : 0, 5, u.dt);
+        }
+        if (cab09GhostWire) {
+          const showGhost =
+            (u.temporalMorph?.morphWeight ?? 0) > 0.22 ||
+            u.radioNear866 ||
+            u.carrierResonanceActive ||
+            (u.cycleCount ?? 1) > 1;
+          cab09GhostWire.visible = showGhost;
+          if (showGhost && !u.reducedMotion) {
+            cab09GhostWire.rotation.y = Math.sin(u.timeSec * 1.4) * 0.05;
+          }
+        }
+        if (floorGrateMesh && !u.reducedMotion) {
+          const rattle = u.inspectedIds.includes('hs_s2e1_grate') || u.radioNear866 ? 0.012 : 0.003;
+          floorGrateMesh.position.x = grateBaseX + Math.sin(u.timeSec * 14) * rattle;
+        }
+        if (overheadLamp) {
+          const base = u.propStates?.lampDimmed ? 6 : 13;
+          const hum = !u.reducedMotion && !u.flashSensitivity ? Math.sin(u.timeSec * 4.5) * 0.35 : 0;
+          overheadLamp.intensity = base + hum;
+        }
       },
       dispose: () => {
         atmo.dispose();
@@ -171,6 +282,11 @@ export function buildWaveBScene3D(opts: BuildEpisodeSceneOptions): UnifiedScene3
     root.add(shell);
 
     if (isWall) {
+      // Gently billowing rain-draft curtains across study window
+      curtains = buildAnimatedCurtainPair3D(tr, mats, 3.4, 2.0);
+      curtains.group.position.set(4.5, 2.25, -3.02);
+      root.add(curtains.group);
+
       // Red-string family evidence board (hs_s2e2_cards @ 42,44 | puz_family_wall @ 78)
       const boardPos = worldPctTo3D(42, 0.2, roomId);
       const boardFrame = new THREE.Mesh(tr.geo(new THREE.BoxGeometry(3.4, 1.85, 0.08)), mats.warmTimber);
@@ -187,6 +303,9 @@ export function buildWaveBScene3D(opts: BuildEpisodeSceneOptions): UnifiedScene3
       const desk = buildDeskGroup3D(tr, mats, castShadows, { hasLamp: true, lampColor: 0xc2d9ff });
       desk.position.set(puzPos.x, 0, puzPos.z - 0.35);
       root.add(desk);
+      const mugCal = buildStorytellingDetail3D(tr, mats, 'mug_and_calendar');
+      mugCal.group.position.set(puzPos.x + 0.72, 0.83, puzPos.z - 0.18);
+      root.add(mugCal.group);
       registerPuzzleAnchor(root, anchorNodes, puzzleAnchor.x, puzzleAnchor.depth, roomId, 1.25);
     } else {
       // 'hearth': Stone fireplace + charred diary postcard (hs_s2e2_diary @ 70,62)
@@ -194,6 +313,11 @@ export function buildWaveBScene3D(opts: BuildEpisodeSceneOptions): UnifiedScene3
       const hearth = buildStoneHearth3D(tr, mats, castShadows);
       hearth.position.set(hPos.x, 0, -2.5);
       root.add(hearth);
+      hearthGroup = hearth;
+
+      hearthGlowLight = new THREE.PointLight(0xe57a3a, 2.2, 7.5, 1.7);
+      hearthGlowLight.position.set(hPos.x, 0.55, -1.9);
+      root.add(hearthGlowLight);
 
       const diaryPos = worldPctTo3D(70, 0.62, roomId);
       const diary = new THREE.Mesh(tr.geo(new THREE.BoxGeometry(0.34, 0.04, 0.25)), mats.paper);
@@ -207,6 +331,9 @@ export function buildWaveBScene3D(opts: BuildEpisodeSceneOptions): UnifiedScene3
       table.scale.setScalar(0.85);
       table.position.set(puzPos.x, 0, puzPos.z - 0.3);
       root.add(table);
+      const mugCal = buildStorytellingDetail3D(tr, mats, 'mug_and_calendar');
+      mugCal.group.position.set(puzPos.x + 0.58, 0.72, puzPos.z - 0.14);
+      root.add(mugCal.group);
       registerPuzzleAnchor(root, anchorNodes, puzzleAnchor.x, puzzleAnchor.depth, roomId, 1.22);
     }
 
@@ -239,7 +366,32 @@ export function buildWaveBScene3D(opts: BuildEpisodeSceneOptions): UnifiedScene3
       anchorNodes,
       updateEnvironment: (u) => {
         atmo.update(u);
-        if (overheadLamp) overheadLamp.intensity = u.propStates?.lampDimmed ? 5.5 : 12.5;
+        applyWaveBEraMorph(mats, u.temporalMorph, overheadLamp, 0x8ab4f8, u.dt);
+        if (curtains) {
+          curtains.update(u.timeSec, u.reducedMotion, 0.85 + u.anomalyIntensity * 0.5);
+        }
+        if (hearthGroup && hearthGlowLight) {
+          const lit = u.inspectedIds.includes('hs_s2e2_diary') || u.puzzleSolved;
+          const embers = hearthGroup.getObjectByName('hearth_embers') as THREE.Mesh | undefined;
+          const pulse = u.reducedMotion || u.flashSensitivity ? 1 : 0.85 + Math.sin(u.timeSec * 3.8) * 0.18;
+          hearthGlowLight.intensity = THREE.MathUtils.damp(
+            hearthGlowLight.intensity,
+            (lit ? 6.8 : 2.2) * pulse,
+            5,
+            u.dt
+          );
+          if (embers && embers.material instanceof THREE.MeshBasicMaterial) {
+            embers.material.opacity = lit ? 0.78 : 0.36;
+          }
+        }
+        if (overheadLamp) {
+          const targetLamp = u.propStates?.lampDimmed
+            ? 5.5
+            : isWall && u.propStates?.windowWiped
+            ? 14.5
+            : 12.5;
+          overheadLamp.intensity = THREE.MathUtils.damp(overheadLamp.intensity, targetLamp, 6, u.dt);
+        }
       },
       dispose: () => {
         atmo.dispose();
@@ -264,6 +416,11 @@ export function buildWaveBScene3D(opts: BuildEpisodeSceneOptions): UnifiedScene3
     });
     root.add(shell);
 
+    const stake = buildStorytellingDetail3D(tr, mats, 'survey_stake');
+    const stakePos = worldPctTo3D(14, 0.32, roomId);
+    stake.group.position.set(stakePos.x, 0, -1.85);
+    root.add(stake.group);
+
     // Brass survey plaques (hs_s2e3_plaques @ 48,38)
     const plqPos = worldPctTo3D(48, 0.25, roomId);
     const plaqueFrame = new THREE.Mesh(tr.geo(new THREE.BoxGeometry(1.15, 0.62, 0.08)), mats.brass);
@@ -280,9 +437,11 @@ export function buildWaveBScene3D(opts: BuildEpisodeSceneOptions): UnifiedScene3
     const lanternBody = new THREE.Mesh(tr.geo(new THREE.CylinderGeometry(0.11, 0.14, 0.34, 6)), mats.brass);
     lanternBody.position.set(lanPos.x, 0.62, lanPos.z);
     root.add(lanternBody);
+    oilLanternBody = lanternBody;
     const lanLight = new THREE.PointLight(0xf6c370, 9.5, 10, 1.6);
     lanLight.position.set(lanPos.x, 0.85, lanPos.z);
     root.add(lanLight);
+    oilLanternLight = lanLight;
     registerSceneAnchor(root, anchorNodes, 'hs_s2e3_lantern', 26, 66, roomId, 0.72);
 
     // Rotary Vault Door Dial (puz_door_time @ 82)
@@ -290,6 +449,7 @@ export function buildWaveBScene3D(opts: BuildEpisodeSceneOptions): UnifiedScene3
     const vaultDoor = buildBulkheadDoor3D(tr, mats, castShadows, false);
     vaultDoor.position.set(puzPos.x, 0, -2.35);
     root.add(vaultDoor);
+    vaultDoorGroup = vaultDoor;
     registerPuzzleAnchor(root, anchorNodes, puzzleAnchor.x, puzzleAnchor.depth, roomId, 1.65);
 
     const tealFill = new THREE.PointLight(pal.moonHex, 10, 18, 1.5);
@@ -321,6 +481,27 @@ export function buildWaveBScene3D(opts: BuildEpisodeSceneOptions): UnifiedScene3
       anchorNodes,
       updateEnvironment: (u) => {
         atmo.update(u);
+        applyWaveBEraMorph(mats, u.temporalMorph, null, pal.moonHex, u.dt);
+        if (oilLanternLight) {
+          const boost = u.inspectedIds.includes('hs_s2e3_lantern') ? 12.2 : 9.5;
+          const flicker = u.reducedMotion || u.flashSensitivity ? 0 : Math.sin(u.timeSec * 4.9) * 0.75;
+          oilLanternLight.intensity = boost + flicker;
+        }
+        if (oilLanternBody && !u.reducedMotion) {
+          oilLanternBody.rotation.z = Math.sin(u.timeSec * 1.1) * 0.03;
+        }
+        if (vaultDoorGroup) {
+          const wheel = vaultDoorGroup.getObjectByName('bulkhead_wheel');
+          const active =
+            u.puzzleSolved ||
+            u.radioNear866 ||
+            Boolean(u.propStates?.radioHum) ||
+            (u.temporalMorph?.morphWeight ?? 0) > 0.35 ||
+            (u.cycleCount ?? 1) > 1;
+          if (wheel) {
+            wheel.rotation.z = THREE.MathUtils.damp(wheel.rotation.z, active ? Math.PI * 1.3 : 0, 4.5, u.dt);
+          }
+        }
       },
       dispose: () => {
         atmo.dispose();
@@ -351,12 +532,17 @@ export function buildWaveBScene3D(opts: BuildEpisodeSceneOptions): UnifiedScene3
       const table = buildDeskGroup3D(tr, mats, castShadows, { woodMat: mats.paintedSteelDark });
       table.position.set(tabPos.x, 0, tabPos.z - 0.3);
       root.add(table);
+      const mugCal = buildStorytellingDetail3D(tr, mats, 'mug_and_calendar');
+      mugCal.group.position.set(tabPos.x - 0.88, 0.83, tabPos.z - 0.14);
+      root.add(mugCal.group);
+
       const lightbox = new THREE.Mesh(tr.geo(new THREE.BoxGeometry(1.55, 0.08, 0.85)), mats.glass);
       lightbox.position.set(tabPos.x, 0.87, tabPos.z - 0.3);
       root.add(lightbox);
       const boxGlow = new THREE.PointLight(0xb2e8e4, 7.5, 6.5, 1.6);
       boxGlow.position.set(tabPos.x, 1.25, tabPos.z - 0.3);
       root.add(boxGlow);
+      lightboxGlow = boxGlow;
       registerSceneAnchor(root, anchorNodes, 'hs_s2e4_frame_a', 34, 48, roomId, 1.15);
 
       const puzPos = worldPctTo3D(puzzleAnchor.x, puzzleAnchor.depth, roomId);
@@ -372,12 +558,21 @@ export function buildWaveBScene3D(opts: BuildEpisodeSceneOptions): UnifiedScene3
         rack.position.set(sPos.x, 0, -2.2);
         root.add(rack);
       });
+      const drawerPos = worldPctTo3D(68, 0.26, roomId);
+      archiveDrawerBaseZ = -2.18;
+      const drawerBox = new THREE.Mesh(tr.geo(new THREE.BoxGeometry(0.42, 0.36, 0.56)), mats.paper);
+      drawerBox.position.set(drawerPos.x, 1.26, archiveDrawerBaseZ);
+      root.add(drawerBox);
+      archiveDrawerBox = drawerBox;
       registerSceneAnchor(root, anchorNodes, 'hs_s2e4_drawer', 68, 52, roomId, 1.15);
 
       const puzPos = worldPctTo3D(puzzleAnchor.x, puzzleAnchor.depth, roomId);
       const unit = buildInstrumentUnit3D(tr, mats, 'oscilloscope', year, castShadows);
       unit.position.set(puzPos.x, 0, puzPos.z - 0.25);
       root.add(unit);
+      const mugCal = buildStorytellingDetail3D(tr, mats, 'mug_and_calendar');
+      mugCal.group.position.set(puzPos.x - 0.55, 0.0, puzPos.z + 0.15);
+      root.add(mugCal.group);
       registerPuzzleAnchor(root, anchorNodes, puzzleAnchor.x, puzzleAnchor.depth, roomId, 0.95);
     }
 
@@ -410,7 +605,28 @@ export function buildWaveBScene3D(opts: BuildEpisodeSceneOptions): UnifiedScene3
       anchorNodes,
       updateEnvironment: (u) => {
         atmo.update(u);
-        if (overheadLamp) overheadLamp.intensity = u.propStates?.lampDimmed ? 5.5 : 14;
+        applyWaveBEraMorph(mats, u.temporalMorph, overheadLamp, 0x9bd2cf, u.dt);
+        if (lightboxGlow) {
+          const lit = u.inspectedIds.includes('hs_s2e4_frame_a') || u.puzzleSolved;
+          lightboxGlow.intensity = THREE.MathUtils.damp(lightboxGlow.intensity, lit ? 12.0 : 7.5, 5, u.dt);
+        }
+        if (archiveDrawerBox) {
+          const pulled = u.inspectedIds.includes('hs_s2e4_drawer') || u.puzzleSolved;
+          archiveDrawerBox.position.z = THREE.MathUtils.damp(
+            archiveDrawerBox.position.z,
+            archiveDrawerBaseZ + (pulled ? 0.28 : 0),
+            6,
+            u.dt
+          );
+        }
+        if (overheadLamp) {
+          overheadLamp.intensity = THREE.MathUtils.damp(
+            overheadLamp.intensity,
+            u.propStates?.lampDimmed ? 5.5 : 14,
+            6,
+            u.dt
+          );
+        }
       },
       dispose: () => {
         atmo.dispose();
@@ -463,6 +679,7 @@ export function buildWaveBScene3D(opts: BuildEpisodeSceneOptions): UnifiedScene3
   const reelUnit = buildInstrumentUnit3D(tr, mats, 'tape_reel', year, castShadows);
   reelUnit.position.set(reelPos.x, 0, reelPos.z - 0.35);
   root.add(reelUnit);
+  nullReelUnit = reelUnit;
   registerSceneAnchor(root, anchorNodes, 'hs_s2e5_reel', 52, 54, roomId, 0.92);
 
   // Beam-revealed Chalk Tally Slab (hs_s2e5_chalk @ 75,38, flash=true)
@@ -513,8 +730,17 @@ export function buildWaveBScene3D(opts: BuildEpisodeSceneOptions): UnifiedScene3
     anchorNodes,
     updateEnvironment: (u) => {
       atmo.update(u);
+      applyWaveBEraMorph(mats, u.temporalMorph, violetLight, 0x9b7ee0, u.dt);
       if (bellGroup && !u.reducedMotion) {
-        bellGroup.rotation.z = Math.sin(u.timeSec * 0.9) * 0.06;
+        const tollAmp = u.inspectedIds.includes('hs_s2e5_bell') || u.radioNear866 ? 0.14 : 0.06;
+        bellGroup.rotation.z = Math.sin(u.timeSec * 0.9) * tollAmp;
+      }
+      if (nullReelUnit && !u.reducedMotion) {
+        const reelSpeed = u.inspectedIds.includes('hs_s2e5_reel') || u.radioNear866 ? -2.1 : -0.75;
+        const lReel = nullReelUnit.getObjectByName('reel_l');
+        const rReel = nullReelUnit.getObjectByName('reel_r');
+        if (lReel) lReel.rotation.y += u.dt * reelSpeed;
+        if (rReel) rReel.rotation.y += u.dt * reelSpeed;
       }
       if (!u.reducedMotion) {
         nullRings.forEach((sh, i) => {

@@ -98,7 +98,8 @@ import {
   type RecoverySnapshot,
 } from './state/durableStorage';
 import { evaluateTerminalCommand } from './logic/terminalCommands';
-import { getSignalOsState, validateFictionalAuthCode } from './logic/signalOsEngine';
+import { getSignalOsState, MAX_FIELD_PHOTOS, validateFictionalAuthCode } from './logic/signalOsEngine';
+import type { PhotoCaptureEvaluationResult } from './data/fieldPhotography';
 import type {
   SignalOsAnomalyDef,
   SignalOsMessageDef,
@@ -695,6 +696,11 @@ export default function App() {
       () => setTerminalOpen(true)
     );
   }, [triggerTransition]);
+
+  const openPhotoLabFromField = useCallback(() => {
+    setSignalOsLaunchApp('photo');
+    openTerminalWithTransition();
+  }, [openTerminalWithTransition]);
 
   const episode = EPISODES[state.currentEpisodeIndex] ?? EPISODES[0];
   const route = useMemo(() => computeRoute(state), [state]);
@@ -1310,6 +1316,7 @@ export default function App() {
         return {
           ...prev,
           exploration: {
+            ...(prev.exploration ?? {}),
             playerPositionByEpisode: {
               ...(prev.exploration?.playerPositionByEpisode ?? {}),
               [episodeId]: pos,
@@ -1328,15 +1335,124 @@ export default function App() {
       return {
         ...prev,
         exploration: {
+          ...(prev.exploration ?? {}),
           playerPositionByEpisode: prev.exploration?.playerPositionByEpisode ?? {},
           openingSeenByEpisode: {
             ...(prev.exploration?.openingSeenByEpisode ?? {}),
             [episodeId]: true,
           },
+          propStatesByEpisode: prev.exploration?.propStatesByEpisode ?? {},
         },
       };
     });
   }, []);
+
+  const handleSetExplorationPropState = useCallback(
+    (episodeId: string, propKey: string, value: boolean) => {
+      setState((prev) => {
+        const currentMap = prev.exploration?.propStatesByEpisode?.[episodeId] ?? {};
+        if (currentMap[propKey] === value) return prev;
+        return {
+          ...prev,
+          exploration: {
+            ...(prev.exploration ?? {}),
+            playerPositionByEpisode: prev.exploration?.playerPositionByEpisode ?? {},
+            openingSeenByEpisode: prev.exploration?.openingSeenByEpisode ?? {},
+            propStatesByEpisode: {
+              ...(prev.exploration?.propStatesByEpisode ?? {}),
+              [episodeId]: {
+                ...currentMap,
+                [propKey]: value,
+              },
+            },
+          },
+        };
+      });
+    },
+    []
+  );
+
+  const handleSaveFieldJournalNote = useCallback(
+    (episodeId: string, note: string) => {
+      const trimmed = note.slice(0, 420);
+      setState((prev) => {
+        const currentNote = prev.exploration?.fieldJournalByEpisode?.[episodeId] ?? '';
+        if (currentNote === trimmed) return prev;
+        const nextJournal = { ...(prev.exploration?.fieldJournalByEpisode ?? {}) };
+        if (trimmed.trim().length === 0) {
+          delete nextJournal[episodeId];
+        } else {
+          nextJournal[episodeId] = trimmed;
+        }
+        return {
+          ...prev,
+          exploration: {
+            ...(prev.exploration ?? {}),
+            playerPositionByEpisode: prev.exploration?.playerPositionByEpisode ?? {},
+            openingSeenByEpisode: prev.exploration?.openingSeenByEpisode ?? {},
+            fieldJournalByEpisode: nextJournal,
+          },
+        };
+      });
+    },
+    []
+  );
+
+  const handleCaptureFieldPhoto = useCallback(
+    (result: PhotoCaptureEvaluationResult) => {
+      const { entry, isDuplicateTarget } = result;
+      setState((prev) => {
+        const os = getSignalOsState(prev);
+        const nextPhotos = [entry, ...(os.fieldPhotos ?? [])].slice(0, MAX_FIELD_PHOTOS);
+        const shouldGrantEvidence = Boolean(
+          entry.isCanonicalTarget &&
+            !isDuplicateTarget &&
+            entry.linkedEvidenceId &&
+            !prev.discoveredEvidence.includes(entry.linkedEvidenceId)
+        );
+        const shouldLogCanonical = Boolean(entry.isCanonicalTarget && !isDuplicateTarget);
+        const nowTime = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+        const nextDiscovered =
+          shouldGrantEvidence && entry.linkedEvidenceId
+            ? [...prev.discoveredEvidence, entry.linkedEvidenceId]
+            : prev.discoveredEvidence;
+        const nextDiscoveries = shouldLogCanonical
+          ? [
+              {
+                id: `fph_disc_${entry.id}`,
+                episodeCode: entry.episodeCode,
+                category: entry.kind === 'temporal_anomaly' ? 'ANOMALY PHOTO' : 'FIELD PHOTO',
+                title: entry.subjectTitle,
+                text: `${entry.caption}${entry.annotation ? ` · Note: "${entry.annotation}"` : ''}`,
+                timestamp: nowTime,
+              },
+              ...prev.discoveries,
+            ]
+          : prev.discoveries;
+        return {
+          ...prev,
+          signalOs: {
+            ...os,
+            fieldPhotos: nextPhotos,
+          },
+          discoveredEvidence: nextDiscovered,
+          discoveries: nextDiscoveries,
+          stats: shouldGrantEvidence ? applyDelta(prev.stats, { evidence: 2 }) : prev.stats,
+          lastSavedAt: nowTime,
+        };
+      });
+      if (entry.isCanonicalTarget && !isDuplicateTarget) {
+        showToast(
+          entry.kind === 'temporal_anomaly' ? 'ANOMALY PHOTO' : 'FIELD PHOTO',
+          entry.subjectTitle,
+          'Indexed in SignalOS Photo Lab Contact Sheet.'
+        );
+      } else {
+        showToast('SLR EXPOSURE', entry.subjectTitle, 'Saved in SignalOS Photo Lab.');
+      }
+    },
+    [showToast]
+  );
 
   const handleSetEvidenceTag = useCallback((evidenceId: string, tag: InvestigatorTag | null) => {
     setState((prev) => {
@@ -2702,6 +2818,47 @@ export default function App() {
         const res = applyAnomalyInvestigationAction(cur, anomaly, action, episode, archetype, personId);
         unlockedObs = res.unlockedObserverClue;
         isNew = res.newlyLogged;
+        if (action === 'photograph') {
+          const os = getSignalOsState(p);
+          const alreadyLogged = (os.fieldPhotos ?? []).some(
+            (ph) => ph.linkedAnomalyId === anomaly.id && ph.episodeId === episode.id
+          );
+          if (!alreadyLogged) {
+            const room = episode.rooms[0]?.id ?? 'scene';
+            const roomTitle = episode.rooms[0]?.name ?? episode.locationLabel;
+            const nowLabel = `${episode.year} · ${new Date().toLocaleTimeString([], {
+              hour: '2-digit',
+              minute: '2-digit',
+            })}`;
+            const nextPhoto = {
+              id: `fph_anom_${anomaly.id}_${Date.now()}`,
+              episodeId: episode.id,
+              episodeCode: episode.code,
+              roomId: room,
+              locationId: episode.locationId,
+              locationLabel: `${episode.locationLabel} (${roomTitle})`,
+              year: episode.year,
+              compareYear: null,
+              kind: 'temporal_anomaly' as const,
+              targetId: `cam_anom_${anomaly.id}`,
+              subjectTitle: `Anomaly: ${anomaly.title}`,
+              caption: `SLR exposure captured during ${anomaly.classification} disturbance.`,
+              linkedEvidenceId: anomaly.linkedEvidenceId,
+              linkedAnomalyId: anomaly.id,
+              annotation: '',
+              timestampLabel: nowLabel,
+              isCanonicalTarget: true,
+            };
+            return {
+              ...p,
+              psychological: res.next,
+              signalOs: {
+                ...os,
+                fieldPhotos: [nextPhoto, ...(os.fieldPhotos ?? [])].slice(0, MAX_FIELD_PHOTOS),
+              },
+            };
+          }
+        }
         return { ...p, psychological: res.next };
       });
       if (unlockedObs) {
@@ -3982,6 +4139,10 @@ export default function App() {
                     onOpenArcade={openArcadeWithTransition}
                     onSaveExplorationPosition={handleSaveExplorationPosition}
                     onMarkOpeningSeen={handleMarkExplorationOpeningSeen}
+                    onSetPropState={handleSetExplorationPropState}
+                    onSaveFieldJournalNote={handleSaveFieldJournalNote}
+                    onCaptureFieldPhoto={handleCaptureFieldPhoto}
+                    onOpenPhotoLab={openPhotoLabFromField}
                     onOpenTheories={() => selectPanel('caseFilePanel', 'theories')}
                     onOpenChapterSelect={() => {
                       setChapterReturnTo('game');

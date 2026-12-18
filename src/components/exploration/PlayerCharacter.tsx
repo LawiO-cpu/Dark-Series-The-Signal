@@ -14,6 +14,7 @@ interface PlayerCharacterProps {
   ambientRimHex?: string;
   reducedMotion: boolean;
   hideSprite?: boolean;
+  largeText?: boolean;
 }
 
 export function PlayerCharacter({
@@ -29,12 +30,15 @@ export function PlayerCharacter({
   ambientRimHex = '#eab867',
   reducedMotion,
   hideSprite = false,
+  largeText = false,
 }: PlayerCharacterProps) {
   const isMoving = pose === 'walk' || pose === 'brisk';
   const isCrouch = pose === 'crouch';
   const isPickup = pose === 'pickup';
   const isInspect = pose === 'inspect' || isCrouch || isPickup;
   const isRadio = pose === 'radio';
+  const isPresent = pose === 'present_evidence';
+  const isReflective = pose === 'reflective_pause';
   const isTurn = pose === 'turn';
 
   const legSwing = isMoving ? Math.sin(stridePhase) * (pose === 'brisk' ? 22 : 16) : 0;
@@ -71,7 +75,7 @@ export function PlayerCharacter({
           <span className="mb-0.5 block font-mono text-[9px] tracking-[0.16em] text-[#70d6d1]">
             YOU · {year}
           </span>
-          <p className="line-clamp-3 text-[11px] leading-snug text-[#e2f7f5]">
+          <p className={`line-clamp-3 leading-snug text-[#e2f7f5] ${largeText ? 'text-[13px]' : 'text-[11px]'}`}>
             “{speechBubble}”
           </p>
           <svg width="12" height="6" viewBox="0 0 12 6" className="mx-auto -mb-[12px] mt-1 block" aria-hidden="true">
@@ -184,8 +188,17 @@ export function PlayerCharacter({
           <path d="M26 19 A8.5 8.5 0 0 1 42 19" fill="none" stroke="#d99b43" strokeWidth="2.1" />
           <rect x="30.5" y="17" width="3.5" height="6" rx="1.5" fill="#d99b43" />
 
-          {/* Action arm: radio tuning vs crouch/pickup reach vs brass flashlight */}
-          {isRadio ? (
+          {/* Action arm: evidence folio vs reflective pause vs radio tuning vs crouch/pickup reach vs brass flashlight */}
+          {isPresent ? (
+            <g>
+              <path d="M36 41 L51 39" fill="none" stroke="#243140" strokeWidth="4.8" strokeLinecap="round" />
+              <rect x="49" y="32" width="7" height="10" rx="0.8" fill="#e6dcc8" stroke="#d99b43" strokeWidth="1" />
+            </g>
+          ) : isReflective ? (
+            <g>
+              <path d="M27 42 L34 37 L38 43" fill="none" stroke="#243140" strokeWidth="4.4" strokeLinecap="round" strokeLinejoin="round" />
+            </g>
+          ) : isRadio ? (
             <g>
               <path d="M36 41 L46 34 L45 25" fill="none" stroke="#243140" strokeWidth="4.6" strokeLinecap="round" strokeLinejoin="round" />
               <rect x="42" y="19" width="7" height="10" rx="1" fill="#111820" stroke="#70d6d1" strokeWidth="1" />

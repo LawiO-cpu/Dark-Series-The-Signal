@@ -3,6 +3,14 @@ import { createPainterlyBackdrops, createSeededRng, getEraAtmospherePalette } fr
 import { buildAtmosphereSystem3D } from '../atmosphere/atmosphereSystem3D';
 import { buildFacetedPineTree, buildGrassTuft, buildRoadsideRock, type SwayingPineHandle } from '../vegetation/facetedForest';
 import {
+  buildAnimatedCurtainPair3D,
+  buildAnimatedWireSpan3D,
+  buildStorytellingDetail3D,
+  updateAnimatedWireSpans3D,
+  type AnimatedCurtainHandle,
+  type AnimatedWireSpan,
+} from './livingWorld3D';
+import {
   buildBreakerRack3D,
   buildBulkheadDoor3D,
   buildDeskGroup3D,
@@ -17,6 +25,37 @@ import {
   type UnifiedScene3DHandle,
 } from './episodeScenes3D';
 import { groundHeightAt, worldPctTo3D } from './worldCoords3D';
+import {
+  applyMaterialMorphBlend,
+  ERA_VISUAL_CONDITIONS,
+  type TemporalMorphState,
+} from './temporalMorph3D';
+import type { NoirMaterialLibrary } from '../materials/noirMaterials';
+
+const _eraLampTmp = new THREE.Color();
+
+function applyWaveAEraMorph(
+  mats: NoirMaterialLibrary,
+  morph: TemporalMorphState | undefined,
+  lamp: THREE.PointLight | null,
+  baseLampHex: number,
+  dt: number
+): void {
+  if (!morph) return;
+  if (morph.morphWeight > 0.01) {
+    applyMaterialMorphBlend(mats, morph.sourceEra, morph.targetEra, morph.morphWeight);
+    if (lamp) {
+      _eraLampTmp.setHex(baseLampHex).lerp(
+        new THREE.Color(ERA_VISUAL_CONDITIONS[morph.targetEra].lampHex),
+        morph.morphWeight * 0.68
+      );
+      lamp.color.lerp(_eraLampTmp, Math.min(1, dt * 6));
+    }
+  } else if (lamp) {
+    _eraLampTmp.setHex(baseLampHex);
+    lamp.color.lerp(_eraLampTmp, Math.min(1, dt * 6));
+  }
+}
 
 /**
  * Wave A: Season 1 Remaining Episodes (S1 E2, S1 E3, S1 E4, S1 E5 — 8 Rooms, 1986 Analog Temporal Noir).
@@ -40,6 +79,24 @@ export function buildWaveAScene3D(opts: BuildEpisodeSceneOptions): UnifiedScene3
   let overheadLamp: THREE.PointLight | null = null;
   let crtMesh: THREE.Mesh | null = null;
   const swayingPines: SwayingPineHandle[] = [];
+  const swayingTufts: { group: THREE.Group; phase: number }[] = [];
+  const wireSpans: AnimatedWireSpan[] = [];
+  let curtains: AnimatedCurtainHandle | null = null;
+
+  // Articulated scene props for S1 E2..E5
+  let notebookMesh: THREE.Mesh | null = null;
+  let notebookBaseZ = 0;
+  let cassetteMesh: THREE.Mesh | null = null;
+  let steelBoxMesh: THREE.Mesh | null = null;
+  let shedIronDoor: THREE.Mesh | null = null;
+  let shedLanternGroup: THREE.Group | null = null;
+  let copperSpoolMesh: THREE.Mesh | null = null;
+  let breakerRackGroup: THREE.Group | null = null;
+  let puzzleRackGroup: THREE.Group | null = null;
+  let chartRollMesh: THREE.Mesh | null = null;
+  let tunnelPuddle: THREE.Mesh | null = null;
+  let bulkheadGroup: THREE.Group | null = null;
+  let bulkheadBaseZ = -2.55;
 
   // =========================================================================
   // S1 E2 — LIND HOUSE · DANIEL'S ROOM ('desk' | 'window')
@@ -67,12 +124,19 @@ export function buildWaveAScene3D(opts: BuildEpisodeSceneOptions): UnifiedScene3
       scope.position.set(deskPos.x + 0.25, 0.83, deskPos.z - 0.12);
       root.add(scope);
 
+      // Storytelling detail: mug & calendar on corner of desk
+      const mugCal = buildStorytellingDetail3D(tr, mats, 'mug_and_calendar');
+      mugCal.group.position.set(deskPos.x + 0.82, 0.83, deskPos.z + 0.18);
+      root.add(mugCal.group);
+
       // Graph notebook (hs_s1e2_math at 28, 44)
       const notePos = worldPctTo3D(28, 0.45, roomId);
+      notebookBaseZ = deskPos.z + 0.12;
       const notebook = new THREE.Mesh(tr.geo(new THREE.BoxGeometry(0.42, 0.04, 0.32)), mats.paper);
-      notebook.position.set(notePos.x, 0.85, deskPos.z + 0.12);
+      notebook.position.set(notePos.x, 0.85, notebookBaseZ);
       notebook.rotation.y = 0.24;
       root.add(notebook);
+      notebookMesh = notebook;
       registerSceneAnchor(root, anchorNodes, 'hs_s1e2_math', 28, 44, roomId, 0.95);
 
       // Ferric Cassette (hs_s1e2_cassette at 62, 62)
@@ -81,6 +145,7 @@ export function buildWaveAScene3D(opts: BuildEpisodeSceneOptions): UnifiedScene3
       cassette.position.set(casPos.x, 0.03, casPos.z);
       cassette.rotation.y = -0.35;
       root.add(cassette);
+      cassetteMesh = cassette;
       registerSceneAnchor(root, anchorNodes, 'hs_s1e2_cassette', 62, 62, roomId, 0.32);
 
       // Latch box puzzle (puz_code at 78)
@@ -92,6 +157,7 @@ export function buildWaveAScene3D(opts: BuildEpisodeSceneOptions): UnifiedScene3
       const steelBox = new THREE.Mesh(tr.geo(new THREE.BoxGeometry(0.42, 0.22, 0.3)), mats.paintedSteelDark);
       steelBox.position.set(puzPos.x, 0.83, puzPos.z - 0.3);
       root.add(steelBox);
+      steelBoxMesh = steelBox;
       registerPuzzleAnchor(root, anchorNodes, puzzleAnchor.x, puzzleAnchor.depth, roomId, 1.18);
 
       // Portable CRT corner prop
@@ -107,7 +173,11 @@ export function buildWaveAScene3D(opts: BuildEpisodeSceneOptions): UnifiedScene3
       overheadLamp.position.set(deskPos.x - 0.8, 2.75, 0.6);
       root.add(overheadLamp);
     } else {
-      // 'window': Corkboard Town Map + Condensation Pane
+      // 'window': Corkboard Town Map + Condensation Pane + Billowing Curtains
+      curtains = buildAnimatedCurtainPair3D(tr, mats, 4.2, 2.25);
+      curtains.group.position.set(2.2, 2.38, -3.02);
+      root.add(curtains.group);
+
       const boardPos = worldPctTo3D(48, 0.18, roomId);
       const corkFrame = new THREE.Mesh(tr.geo(new THREE.BoxGeometry(2.6, 1.65, 0.08)), mats.oldTimber);
       corkFrame.position.set(boardPos.x, 1.95, -2.96);
@@ -162,15 +232,50 @@ export function buildWaveAScene3D(opts: BuildEpisodeSceneOptions): UnifiedScene3
       anchorNodes,
       updateEnvironment: (u) => {
         atmo.update(u);
+        applyWaveAEraMorph(mats, u.temporalMorph, overheadLamp, isDesk ? 0xffe4a3 : 0x88b4cc, u.dt);
+        if (curtains) {
+          curtains.update(u.timeSec, u.reducedMotion, 1 + u.anomalyIntensity * 0.65);
+        }
+        if (notebookMesh) {
+          const inspectedNote = u.inspectedIds.includes('hs_s1e2_math');
+          notebookMesh.position.z = THREE.MathUtils.damp(
+            notebookMesh.position.z,
+            notebookBaseZ + (inspectedNote ? 0.14 : 0),
+            6,
+            u.dt
+          );
+          notebookMesh.rotation.y = THREE.MathUtils.damp(
+            notebookMesh.rotation.y,
+            inspectedNote ? 0.04 : 0.24,
+            6,
+            u.dt
+          );
+        }
+        if (cassetteMesh) {
+          const inspectedCass = u.inspectedIds.includes('hs_s1e2_cassette');
+          cassetteMesh.position.y = THREE.MathUtils.damp(cassetteMesh.position.y, inspectedCass ? 0.09 : 0.03, 7, u.dt);
+          cassetteMesh.rotation.y = THREE.MathUtils.damp(cassetteMesh.rotation.y, inspectedCass ? 0.12 : -0.35, 7, u.dt);
+        }
+        if (steelBoxMesh) {
+          steelBoxMesh.rotation.x = THREE.MathUtils.damp(steelBoxMesh.rotation.x, u.puzzleSolved ? -0.32 : 0, 5, u.dt);
+        }
         if (overheadLamp) {
-          overheadLamp.intensity = u.propStates?.lampDimmed ? 5.5 : 14.5;
+          const targetLamp = u.propStates?.lampDimmed
+            ? 5.5
+            : !isDesk && u.propStates?.windowWiped
+            ? 14.5
+            : isDesk
+            ? 14.5
+            : 11;
+          overheadLamp.intensity = THREE.MathUtils.damp(overheadLamp.intensity, targetLamp, 6, u.dt);
         }
         if (crtMesh) {
           crtMesh.visible = Boolean(u.propStates?.tvActive ?? true);
         }
         if (beamGlowLight && beamTargetWorld) {
           const dist = Math.hypot(u.aimWorldX - beamTargetWorld.x, u.aimWorldY - beamTargetWorld.y);
-          beamGlowLight.intensity = u.flashlightOn && dist <= 22 ? 4.2 : 0.35;
+          const baseWiped = u.propStates?.windowWiped ? 0.9 : 0.35;
+          beamGlowLight.intensity = u.flashlightOn && dist <= 22 ? 4.2 : baseWiped;
         }
       },
       dispose: () => {
@@ -225,10 +330,17 @@ export function buildWaveAScene3D(opts: BuildEpisodeSceneOptions): UnifiedScene3
       const tuft = buildGrassTuft(810 + i, 0.9, mats);
       tuft.position.set(rx, groundHeightAt(rx, rz, roomId), rz);
       root.add(tuft);
+      swayingTufts.push({ group: tuft, phase: i * 0.7 });
     }
 
+    // Storytelling prop: weathered 1953 survey stake near clearing border
+    const stake = buildStorytellingDetail3D(tr, mats, 'survey_stake');
+    const stPos = worldPctTo3D(isDoor ? 18 : 22, 0.24, roomId);
+    stake.group.position.set(stPos.x, groundHeightAt(stPos.x, stPos.z, roomId), stPos.z);
+    root.add(stake.group);
+
     if (isDoor) {
-      // Heavy Timber Shed Facade & Iron Padlocked Door
+      // Heavy Timber Shed Facade & Hinged Iron Padlocked Door
       const shed = new THREE.Group();
       shed.position.set(-1.5, 0, -2.1);
       const shedWall = new THREE.Mesh(tr.geo(new THREE.BoxGeometry(6.8, 3.3, 2.8)), mats.oldTimber);
@@ -243,13 +355,29 @@ export function buildWaveAScene3D(opts: BuildEpisodeSceneOptions): UnifiedScene3
       roof.castShadow = castShadows;
       shed.add(roof);
 
-      const ironDoor = new THREE.Mesh(tr.geo(new THREE.BoxGeometry(1.35, 2.35, 0.14)), mats.paintedSteelDark);
-      ironDoor.position.set(0.4, 1.18, 1.42);
+      const doorGeo = tr.geo(new THREE.BoxGeometry(1.35, 2.35, 0.14));
+      doorGeo.translate(0.675, 0, 0);
+      const ironDoor = new THREE.Mesh(doorGeo, mats.paintedSteelDark);
+      ironDoor.position.set(-0.275, 1.18, 1.42);
       shed.add(ironDoor);
+      shedIronDoor = ironDoor;
 
       const brassLock = new THREE.Mesh(tr.geo(new THREE.BoxGeometry(0.24, 0.3, 0.12)), mats.brass);
-      brassLock.position.set(0.92, 1.15, 1.52);
-      shed.add(brassLock);
+      brassLock.position.set(1.195, -0.03, 0.1);
+      ironDoor.add(brassLock);
+
+      // Hanging brass storm lantern under eave
+      const lanternPivot = new THREE.Group();
+      lanternPivot.position.set(-1.1, 2.85, 1.55);
+      const chain = new THREE.Mesh(tr.geo(new THREE.CylinderGeometry(0.014, 0.014, 0.38, 4)), mats.brass);
+      chain.position.y = -0.19;
+      lanternPivot.add(chain);
+      const lanBody = new THREE.Mesh(tr.geo(new THREE.CylinderGeometry(0.11, 0.13, 0.28, 6)), mats.brass);
+      lanBody.position.y = -0.46;
+      lanternPivot.add(lanBody);
+      shed.add(lanternPivot);
+      shedLanternGroup = lanternPivot;
+
       root.add(shed);
 
       // Carved doorframe beam hotspot (32, 38)
@@ -281,6 +409,20 @@ export function buildWaveAScene3D(opts: BuildEpisodeSceneOptions): UnifiedScene3
       mastTower.castShadow = castShadows;
       root.add(mastTower);
 
+      // Animated wind-swayed guy wire overhead
+      const wireMat = tr.mat(new THREE.LineBasicMaterial({ color: 0x5c6876, transparent: true, opacity: 0.85 }));
+      const wSpan = buildAnimatedWireSpan3D(
+        new THREE.Vector3(mastPos.x, 4.9, mastPos.z),
+        new THREE.Vector3(-8.5, 2.7, -1.65),
+        0.32,
+        wireMat,
+        0.6,
+        0.04
+      );
+      tr.geo(wSpan.geo);
+      root.add(wSpan.line);
+      wireSpans.push(wSpan.span);
+
       // Rafter crossbeam & glowing chalk scratch (48, 28, flash=true)
       const crossBeam = new THREE.Mesh(tr.geo(new THREE.BoxGeometry(8.5, 0.26, 0.28)), mats.oldTimber);
       crossBeam.position.set(mastPos.x, 2.45, -1.65);
@@ -297,6 +439,7 @@ export function buildWaveAScene3D(opts: BuildEpisodeSceneOptions): UnifiedScene3
       spool.position.set(spoolPos.x, 0.22, spoolPos.z);
       spool.castShadow = castShadows;
       root.add(spool);
+      copperSpoolMesh = spool;
       registerSceneAnchor(root, anchorNodes, 'hs_s1e3_spool', 68, 64, roomId, 0.62);
 
       // Puzzle terminal
@@ -304,6 +447,7 @@ export function buildWaveAScene3D(opts: BuildEpisodeSceneOptions): UnifiedScene3
       const rock = buildRoadsideRock(33, 1.3, mats, castShadows);
       rock.position.set(puzPos.x, 0.2, puzPos.z);
       root.add(rock);
+      tr.geo(rock.geometry);
       const unit = buildInstrumentUnit3D(tr, mats, 'oscilloscope', year, castShadows);
       unit.position.set(puzPos.x, 0.35, puzPos.z);
       root.add(unit);
@@ -339,10 +483,34 @@ export function buildWaveAScene3D(opts: BuildEpisodeSceneOptions): UnifiedScene3
       anchorNodes,
       updateEnvironment: (u) => {
         atmo.update(u);
-        if (!u.reducedMotion) {
-          for (let i = 0; i < swayingPines.length; i++) {
-            const p = swayingPines[i];
+        applyWaveAEraMorph(mats, u.temporalMorph, overheadLamp, 0x70c7c4, u.dt);
+        updateAnimatedWireSpans3D(wireSpans, u.timeSec, 1 + u.anomalyIntensity * 0.5, u.reducedMotion);
+        const foliageScale = u.temporalMorph
+          ? THREE.MathUtils.lerp(1, ERA_VISUAL_CONDITIONS[u.temporalMorph.targetEra].foliageScale, u.temporalMorph.morphWeight)
+          : 1;
+        for (let i = 0; i < swayingPines.length; i++) {
+          const p = swayingPines[i];
+          p.canopyGroup.scale.setScalar(THREE.MathUtils.damp(p.canopyGroup.scale.x, foliageScale, 4.5, u.dt));
+          if (!u.reducedMotion) {
             p.canopyGroup.rotation.z = Math.sin(u.timeSec * 0.95 + p.phase) * p.amplitude;
+          }
+        }
+        if (!u.reducedMotion) {
+          for (let i = 0; i < swayingTufts.length; i++) {
+            const t = swayingTufts[i];
+            t.group.rotation.z = Math.sin(u.timeSec * 1.6 + t.phase) * 0.08;
+          }
+          if (shedLanternGroup) {
+            shedLanternGroup.rotation.z = Math.sin(u.timeSec * 1.35) * 0.075;
+          }
+        }
+        if (shedIronDoor) {
+          const unlocked = u.puzzleSolved || Boolean(u.propStates?.cabinetPeek);
+          shedIronDoor.rotation.y = THREE.MathUtils.damp(shedIronDoor.rotation.y, unlocked ? -1.05 : 0, 5, u.dt);
+        }
+        if (copperSpoolMesh && !u.reducedMotion) {
+          if (u.inspectedIds.includes('hs_s1e3_spool') || u.radioNear866 || u.carrierResonanceActive) {
+            copperSpoolMesh.rotation.y += u.dt * 1.3;
           }
         }
         if (beamGlowLight && beamTargetWorld) {
@@ -351,6 +519,16 @@ export function buildWaveAScene3D(opts: BuildEpisodeSceneOptions): UnifiedScene3
         }
       },
       dispose: () => {
+        swayingPines.forEach((p) =>
+          p.group.traverse((obj) => {
+            if (obj instanceof THREE.Mesh) obj.geometry.dispose();
+          })
+        );
+        swayingTufts.forEach((t) =>
+          t.group.traverse((obj) => {
+            if (obj instanceof THREE.Mesh) obj.geometry.dispose();
+          })
+        );
         atmo.dispose();
         backdrops.dispose();
         tr.dispose();
@@ -379,6 +557,7 @@ export function buildWaveAScene3D(opts: BuildEpisodeSceneOptions): UnifiedScene3
       const breaker = buildBreakerRack3D(tr, mats, castShadows);
       breaker.position.set(platePos.x, 0, -2.45);
       root.add(breaker);
+      breakerRackGroup = breaker;
       registerSceneAnchor(root, anchorNodes, 'hs_s1e4_plate', 68, 44, roomId, 1.48);
 
       const puzPos = worldPctTo3D(puzzleAnchor.x, puzzleAnchor.depth, roomId);
@@ -386,6 +565,7 @@ export function buildWaveAScene3D(opts: BuildEpisodeSceneOptions): UnifiedScene3
       fuseRack.scale.setScalar(0.84);
       fuseRack.position.set(puzPos.x, 0, puzPos.z - 0.35);
       root.add(fuseRack);
+      puzzleRackGroup = fuseRack;
       registerPuzzleAnchor(root, anchorNodes, puzzleAnchor.x, puzzleAnchor.depth, roomId, 1.85);
 
       // Dropped ID pass on wet concrete floor (hs_s1e4_pass @ 50,74, flash=true)
@@ -415,6 +595,10 @@ export function buildWaveAScene3D(opts: BuildEpisodeSceneOptions): UnifiedScene3
       bench.position.set(chartPos.x, 0, chartPos.z - 0.45);
       root.add(bench);
 
+      const mugCal = buildStorytellingDetail3D(tr, mats, 'mug_and_calendar');
+      mugCal.group.position.set(chartPos.x + 0.78, 0.83, chartPos.z - 0.28);
+      root.add(mugCal.group);
+
       const unit = buildInstrumentUnit3D(tr, mats, 'oscilloscope', year, castShadows);
       unit.position.set(chartPos.x + 0.35, 0.83, chartPos.z - 0.45);
       root.add(unit);
@@ -423,6 +607,7 @@ export function buildWaveAScene3D(opts: BuildEpisodeSceneOptions): UnifiedScene3
       chartRoll.rotation.z = Math.PI / 2;
       chartRoll.position.set(chartPos.x - 0.35, 0.89, chartPos.z - 0.3);
       root.add(chartRoll);
+      chartRollMesh = chartRoll;
       registerSceneAnchor(root, anchorNodes, 'hs_s1e4_chart', 34, 52, roomId, 1.15);
 
       const puzPos = worldPctTo3D(puzzleAnchor.x, puzzleAnchor.depth, roomId);
@@ -430,6 +615,7 @@ export function buildWaveAScene3D(opts: BuildEpisodeSceneOptions): UnifiedScene3
       puzRack.scale.setScalar(0.8);
       puzRack.position.set(puzPos.x, 0, puzPos.z - 0.3);
       root.add(puzRack);
+      puzzleRackGroup = puzRack;
       registerPuzzleAnchor(root, anchorNodes, puzzleAnchor.x, puzzleAnchor.depth, roomId, 1.75);
 
       overheadLamp = new THREE.PointLight(0x70d6d1, 13, 18, 1.5);
@@ -463,8 +649,30 @@ export function buildWaveAScene3D(opts: BuildEpisodeSceneOptions): UnifiedScene3
       anchorNodes,
       updateEnvironment: (u) => {
         atmo.update(u);
+        applyWaveAEraMorph(mats, u.temporalMorph, overheadLamp, isPanel ? 0xeab867 : 0x70d6d1, u.dt);
+        if (breakerRackGroup) {
+          const openPlate = u.inspectedIds.includes('hs_s1e4_plate');
+          const dL = breakerRackGroup.getObjectByName('breaker_door_l');
+          const dR = breakerRackGroup.getObjectByName('breaker_door_r');
+          if (dL) dL.rotation.y = THREE.MathUtils.damp(dL.rotation.y, openPlate ? -0.78 : 0, 5, u.dt);
+          if (dR) dR.rotation.y = THREE.MathUtils.damp(dR.rotation.y, openPlate ? 0.85 : 0, 5, u.dt);
+        }
+        if (puzzleRackGroup) {
+          const openFuse = u.puzzleSolved;
+          const dL = puzzleRackGroup.getObjectByName('breaker_door_l');
+          const dR = puzzleRackGroup.getObjectByName('breaker_door_r');
+          if (dL) dL.rotation.y = THREE.MathUtils.damp(dL.rotation.y, openFuse ? -0.82 : 0, 5, u.dt);
+          if (dR) dR.rotation.y = THREE.MathUtils.damp(dR.rotation.y, openFuse ? 0.82 : 0, 5, u.dt);
+        }
+        if (chartRollMesh && !u.reducedMotion) {
+          if (u.inspectedIds.includes('hs_s1e4_chart') || u.radioNear866) {
+            chartRollMesh.rotation.x += u.dt * 1.4;
+          }
+        }
         if (overheadLamp) {
-          overheadLamp.intensity = u.propStates?.lampDimmed ? 5.5 : 15;
+          const base = u.propStates?.lampDimmed ? 5.5 : 15;
+          const hum = !u.reducedMotion && !u.flashSensitivity ? Math.sin(u.timeSec * 5.2) * 0.45 : 0;
+          overheadLamp.intensity = base + hum;
         }
         if (beamGlowLight && beamTargetWorld) {
           const dist = Math.hypot(u.aimWorldX - beamTargetWorld.x, u.aimWorldY - beamTargetWorld.y);
@@ -510,6 +718,7 @@ export function buildWaveAScene3D(opts: BuildEpisodeSceneOptions): UnifiedScene3
   puddle.scale.set(1.6, 1, 0.55);
   puddle.position.set(isArch ? -2.2 : 1.5, 0.015, 0.1);
   root.add(puddle);
+  tunnelPuddle = puddle;
 
   if (isArch) {
     // Pocket watch + tallies (hs_s1e5_watch @ 30,48) + service locker (puz_locker @ 78)
@@ -528,13 +737,16 @@ export function buildWaveAScene3D(opts: BuildEpisodeSceneOptions): UnifiedScene3
     locker.scale.set(0.72, 0.9, 0.75);
     locker.position.set(puzPos.x, 0, puzPos.z - 0.35);
     root.add(locker);
+    puzzleRackGroup = locker;
     registerPuzzleAnchor(root, anchorNodes, puzzleAnchor.x, puzzleAnchor.depth, roomId, 1.85);
   } else {
     // 'bulkhead': Giant circular bolted 02:12 iron bulkhead door with subtle violet seam glow
     const doorPos = worldPctTo3D(68, 0.36, roomId);
     const bulkhead = buildBulkheadDoor3D(tr, mats, castShadows, true);
-    bulkhead.position.set(doorPos.x, 0, -2.55);
+    bulkheadBaseZ = -2.55;
+    bulkhead.position.set(doorPos.x, 0, bulkheadBaseZ);
     root.add(bulkhead);
+    bulkheadGroup = bulkhead;
     registerSceneAnchor(root, anchorNodes, 'hs_s1e5_door', 68, 46, roomId, 1.55);
 
     // Mud-stained ticket stub (hs_s1e5_stub @ 52,72, flash=true)
@@ -586,12 +798,38 @@ export function buildWaveAScene3D(opts: BuildEpisodeSceneOptions): UnifiedScene3
     anchorNodes,
     updateEnvironment: (u) => {
       atmo.update(u);
+      applyWaveAEraMorph(mats, u.temporalMorph, overheadLamp, pal.sodiumHex, u.dt);
+      if (tunnelPuddle && !u.reducedMotion) {
+        const dripRipple = Math.sin(u.timeSec * 2.1) * 0.03;
+        tunnelPuddle.scale.set(1.6 + dripRipple, 1, 0.55 + dripRipple * 0.5);
+      }
+      if (puzzleRackGroup) {
+        const dL = puzzleRackGroup.getObjectByName('breaker_door_l');
+        const dR = puzzleRackGroup.getObjectByName('breaker_door_r');
+        if (dL) dL.rotation.y = THREE.MathUtils.damp(dL.rotation.y, u.puzzleSolved ? -0.92 : 0, 5, u.dt);
+        if (dR) dR.rotation.y = THREE.MathUtils.damp(dR.rotation.y, u.puzzleSolved ? 0.92 : 0, 5, u.dt);
+      }
+      if (bulkheadGroup) {
+        const wheel = bulkheadGroup.getObjectByName('bulkhead_wheel');
+        const morphPassageOpen = (u.temporalMorph?.morphWeight ?? 0) > 0.35 || (u.cycleCount ?? 1) > 1;
+        const unlocked = u.puzzleSolved || u.inspectedIds.includes('hs_s1e5_door') || morphPassageOpen;
+        if (wheel) {
+          wheel.rotation.z = THREE.MathUtils.damp(wheel.rotation.z, unlocked ? Math.PI * 1.45 : 0, 4.5, u.dt);
+        }
+        bulkheadGroup.position.z = THREE.MathUtils.damp(
+          bulkheadGroup.position.z,
+          bulkheadBaseZ + (u.puzzleSolved || (u.temporalMorph?.morphWeight ?? 0) > 0.45 ? 0.16 : 0),
+          4.5,
+          u.dt
+        );
+      }
       if (overheadLamp) {
         overheadLamp.intensity = u.propStates?.lampDimmed ? 5.0 : 12.5;
       }
       if (beamGlowLight && beamTargetWorld) {
         const dist = Math.hypot(u.aimWorldX - beamTargetWorld.x, u.aimWorldY - beamTargetWorld.y);
-        beamGlowLight.intensity = u.flashlightOn && dist <= 22 ? 4.2 : 0.4;
+        const eraSeam = (u.temporalMorph?.morphWeight ?? 0) * 1.8;
+        beamGlowLight.intensity = u.flashlightOn && dist <= 22 ? 4.2 : 0.4 + eraSeam;
       }
     },
     dispose: () => {

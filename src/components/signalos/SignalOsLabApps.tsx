@@ -8,19 +8,24 @@ import {
   type AudioBand,
   type AudioChannel,
 } from '../../data/signalOsData';
+import type { FieldPhotoEntry } from '../../types/game';
+import { EVIDENCE_NODES } from '../../data/world';
 import {
   checkAudioTrackSolution,
   getUnlockedAudioTracks,
 } from '../../logic/signalOsEngine';
 import { soundEngine } from '../../audio/soundEngine';
+import { PhotoLabViewport } from './PhotoLabViewport';
 import {
   ArrowDown,
   ArrowUp,
   Bookmark,
+  Camera,
   Check,
   Columns2,
   Eye,
   HelpCircle,
+  Image,
   Layers,
   Pause,
   Play,
@@ -457,17 +462,204 @@ export function AudioForensicsApp({ ctx }: { ctx: SignalOsAppContext }) {
 }
 
 /* ========================= 6. PHOTO FORENSICS LAB ========================= */
+function FieldPhotoLightTable({
+  photo,
+  zoom,
+  brightness,
+  contrast,
+  invertNegative,
+  uvSpectrum,
+  showGuides,
+  accentHex,
+  secondaryHex,
+  borderHex,
+}: {
+  photo: FieldPhotoEntry;
+  zoom: number;
+  brightness: number;
+  contrast: number;
+  invertNegative: boolean;
+  uvSpectrum: boolean;
+  showGuides: boolean;
+  accentHex: string;
+  secondaryHex: string;
+  borderHex: string;
+}) {
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+
+  useEffect(() => {
+    const cvs = canvasRef.current;
+    if (!cvs) return;
+    const ctx = cvs.getContext('2d');
+    if (!ctx) return;
+
+    const w = cvs.width;
+    const h = cvs.height;
+    ctx.clearRect(0, 0, w, h);
+
+    // 35mm darkroom contact plate base
+    ctx.fillStyle = photo.kind === 'temporal_anomaly' ? '#081319' : '#090c11';
+    ctx.fillRect(0, 0, w, h);
+
+    // Horizon & perspective wireframe motif deterministic from photo target/location
+    let seed = 17;
+    const seedSrc = `${photo.locationId}_${photo.targetId ?? photo.id}`;
+    for (let i = 0; i < seedSrc.length; i++) {
+      seed = (seed * 31 + seedSrc.charCodeAt(i)) % 997;
+    }
+
+    const horizonY = h * 0.56;
+    const grad = ctx.createLinearGradient(0, 0, 0, h);
+    grad.addColorStop(0, photo.year === 1953 ? '#1c1812' : photo.year === 2019 ? '#0b181b' : '#0a121b');
+    grad.addColorStop(0.58, '#131d29');
+    grad.addColorStop(1, '#05070b');
+    ctx.fillStyle = grad;
+    ctx.fillRect(14, 14, w - 28, h - 28);
+
+    // Silhouette pines & low-poly architectural ridgeline
+    ctx.fillStyle = '#070b10';
+    ctx.beginPath();
+    ctx.moveTo(14, horizonY);
+    for (let x = 14; x <= w - 14; x += 24) {
+      const peak = ((x * 13 + seed) % 34) + (photo.kind === 'temporal_anomaly' ? 14 : 6);
+      ctx.lineTo(x, horizonY - peak);
+    }
+    ctx.lineTo(w - 14, horizonY + 12);
+    ctx.lineTo(w - 14, h - 14);
+    ctx.lineTo(14, h - 14);
+    ctx.closePath();
+    ctx.fill();
+
+    // Exposure focal marker / anomaly ring
+    const fx = w * (0.35 + ((seed % 32) / 100));
+    const fy = h * 0.52;
+    if (photo.kind === 'temporal_anomaly') {
+      const rg = ctx.createRadialGradient(fx, fy, 4, fx, fy, 74);
+      rg.addColorStop(0, uvSpectrum ? 'rgba(134, 240, 210, 0.78)' : 'rgba(112, 214, 209, 0.58)');
+      rg.addColorStop(0.5, 'rgba(234, 184, 103, 0.22)');
+      rg.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = rg;
+      ctx.fillRect(fx - 76, fy - 76, 152, 152);
+
+      ctx.strokeStyle = uvSpectrum ? '#9cf5df' : secondaryHex;
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(fx, fy - 24);
+      ctx.lineTo(fx + 22, fy + 16);
+      ctx.lineTo(fx - 22, fy + 16);
+      ctx.closePath();
+      ctx.stroke();
+    } else if (photo.kind === 'evidence') {
+      ctx.strokeStyle = accentHex;
+      ctx.lineWidth = 1.8;
+      ctx.strokeRect(fx - 26, fy - 18, 52, 36);
+      ctx.beginPath();
+      ctx.arc(fx, fy, 7, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    // 35mm film sprocket strip along top & bottom edges
+    ctx.fillStyle = '#040609';
+    ctx.fillRect(0, 0, w, 14);
+    ctx.fillRect(0, h - 14, w, 14);
+    ctx.fillStyle = '#1b2430';
+    for (let sx = 12; sx < w - 12; sx += 26) {
+      ctx.fillRect(sx, 3, 12, 8);
+      ctx.fillRect(sx, h - 11, 12, 8);
+    }
+
+    // Exposure burn-in stamps
+    ctx.font = '600 10px ui-monospace, monospace';
+    ctx.fillStyle = 'rgba(234, 184, 103, 0.85)';
+    ctx.fillText(`BLACKWOOD 35MM // ${photo.episodeCode} // ${photo.year}`, 20, h - 22);
+    ctx.fillStyle = 'rgba(130, 214, 210, 0.82)';
+    ctx.fillText(photo.timestampLabel, w - 150, h - 22);
+  }, [photo, uvSpectrum, accentHex, secondaryHex]);
+
+  const uvFilter = uvSpectrum ? 'hue-rotate(170deg) saturate(1.6) contrast(1.22)' : '';
+  const invertFilter = invertNegative ? 'invert(1) hue-rotate(180deg)' : '';
+  const imgFilter = `brightness(${brightness}%) contrast(${contrast}%) ${uvFilter} ${invertFilter}`.trim();
+
+  return (
+    <div
+      className="relative h-64 overflow-hidden border bg-black select-none"
+      style={{ borderColor: borderHex }}
+    >
+      <div
+        className="h-full w-full transition-transform duration-150"
+        style={{ transform: `scale(${zoom})`, filter: imgFilter }}
+      >
+        <canvas
+          ref={canvasRef}
+          width={640}
+          height={320}
+          className="h-full w-full object-cover"
+          aria-label={photo.subjectTitle}
+        />
+      </div>
+
+      {showGuides && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0"
+          style={{
+            backgroundImage:
+              'linear-gradient(to right, rgba(112,199,196,0.08) 1px, transparent 1px), linear-gradient(to bottom, rgba(112,199,196,0.08) 1px, transparent 1px)',
+            backgroundSize: '40px 40px',
+          }}
+        />
+      )}
+
+      <span
+        className="absolute top-5 left-2 bg-black/85 px-1.5 py-0.5 font-mono text-[10px]"
+        style={{ color: photo.kind === 'temporal_anomaly' ? secondaryHex : accentHex }}
+      >
+        {photo.kind === 'temporal_anomaly'
+          ? 'ANOMALY EXPOSURE'
+          : photo.kind === 'evidence'
+          ? 'EVIDENCE EXPOSURE'
+          : 'FIELD SNAPSHOT'}
+      </span>
+      {photo.compareYear && (
+        <span className="absolute top-5 right-2 bg-black/85 px-1.5 py-0.5 font-mono text-[10px] text-[#cbb6ff]">
+          ECHO LENS {photo.compareYear}
+        </span>
+      )}
+    </div>
+  );
+}
+
+function findMatchingArchiveCaseId(locationId: string): string | null {
+  if (locationId === 'river_road') return 'ph_river_road';
+  if (locationId === 'orbit_arcade') return 'ph_arcade_floor';
+  if (locationId === 'tunnel_04' || locationId === 'power_station') return 'ph_tower';
+  if (locationId === 'municipal_archive' || locationId === 'keller_house') return 'ph_maren_portrait';
+  return null;
+}
+
 export function PhotoForensicsApp({ ctx }: { ctx: SignalOsAppContext }) {
   const { os, theme } = ctx;
+  const fieldPhotos = os.fieldPhotos ?? [];
+  const [labSource, setLabSource] = useState<'archive' | 'contact_sheet'>(() =>
+    fieldPhotos.length > 0 ? 'contact_sheet' : 'archive'
+  );
+  const [selectedFieldPhotoId, setSelectedFieldPhotoId] = useState<string | null>(
+    fieldPhotos[0]?.id ?? null
+  );
   const [caseId, setCaseId] = useState(PHOTO_LAB_CASES[0].id);
-  const [mode, setMode] = useState<'side' | 'overlay' | 'wipe'>('overlay');
-  const [opacity, setOpacity] = useState(50);
+  const [mode, setMode] = useState<'side' | 'overlay' | 'wipe'>('wipe');
+  const [opacity, setOpacity] = useState(55);
   const [wipePct, setWipePct] = useState(50);
   const [zoom, setZoom] = useState(1);
-  const [brightness, setBrightness] = useState(100);
-  const [contrast, setContrast] = useState(105);
+  const [brightness, setBrightness] = useState(105);
+  const [contrast, setContrast] = useState(110);
+  const [invertNegative, setInvertNegative] = useState(false);
+  const [uvSpectrum, setUvSpectrum] = useState(false);
   const [showGuides, setShowGuides] = useState(true);
   const [activeMarkerId, setActiveMarkerId] = useState<string | null>(null);
+
+  const selectedFieldPhoto =
+    fieldPhotos.find((p) => p.id === selectedFieldPhotoId) ?? fieldPhotos[0] ?? null;
 
   const pCase = PHOTO_LAB_CASES.find((c) => c.id === caseId) ?? PHOTO_LAB_CASES[0];
   const activeMarker =
@@ -492,16 +684,103 @@ export function PhotoForensicsApp({ ctx }: { ctx: SignalOsAppContext }) {
     }
   };
 
-  const imgAdjust = `brightness(${brightness}%) contrast(${contrast}%)`;
+  const updateFieldPhotoAnnotation = (photoId: string, note: string) => {
+    const clipped = note.slice(0, 240);
+    ctx.onUpdateOs((p) => ({
+      ...p,
+      fieldPhotos: (p.fieldPhotos ?? []).map((ph) =>
+        ph.id === photoId ? { ...ph, annotation: clipped } : ph
+      ),
+      photoAnnotations: { ...p.photoAnnotations, [photoId]: clipped },
+    }));
+  };
+
+  const linkedEvNode =
+    selectedFieldPhoto?.linkedEvidenceId
+      ? EVIDENCE_NODES.find((e) => e.id === selectedFieldPhoto.linkedEvidenceId) ?? null
+      : null;
+  const matchedArchiveId = selectedFieldPhoto
+    ? findMatchingArchiveCaseId(selectedFieldPhoto.locationId)
+    : null;
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      {/* Top case selector + mode controls */}
+      {/* Top Source Switcher + Case / Comparison Controls */}
       <div
         className="flex flex-wrap items-center justify-between gap-2 border-b px-3 py-2 font-mono text-[10px]"
         style={{ borderColor: theme.borderHex, backgroundColor: theme.bgPanel }}
       >
-        <div className="flex flex-wrap gap-1">
+        <div className="flex flex-wrap items-center gap-1">
+          <button
+            type="button"
+            onClick={() => {
+              ctx.playUiClick();
+              setLabSource('contact_sheet');
+              setZoom(1);
+            }}
+            className="inline-flex items-center gap-1 border px-2 py-1"
+            style={{
+              borderColor: labSource === 'contact_sheet' ? theme.secondaryHex : theme.borderHex,
+              backgroundColor: labSource === 'contact_sheet' ? 'rgba(91,164,164,0.16)' : 'transparent',
+              color: labSource === 'contact_sheet' ? theme.secondaryHex : theme.textMuted,
+            }}
+          >
+            <Camera className="h-3 w-3" />
+            Field Contact Sheet ({fieldPhotos.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              ctx.playUiClick();
+              setLabSource('archive');
+              setZoom(1);
+            }}
+            className="inline-flex items-center gap-1 border px-2 py-1"
+            style={{
+              borderColor: labSource === 'archive' ? theme.accentHex : theme.borderHex,
+              backgroundColor: labSource === 'archive' ? theme.accentSoft : 'transparent',
+              color: labSource === 'archive' ? theme.accentHex : theme.textMuted,
+            }}
+          >
+            <Image className="h-3 w-3" />
+            Archive Comparison Plates ({PHOTO_LAB_CASES.length})
+          </button>
+        </div>
+
+        {labSource === 'archive' && (
+          <div className="flex flex-wrap gap-1">
+            {[
+              { id: 'side' as const, label: 'Side-by-Side', icon: Columns2 },
+              { id: 'overlay' as const, label: 'Overlay', icon: Layers },
+              { id: 'wipe' as const, label: 'Split Wipe', icon: Eye },
+            ].map(({ id, label, icon: Icon }) => (
+              <button
+                key={id}
+                type="button"
+                onClick={() => {
+                  ctx.playUiClick();
+                  setMode(id);
+                }}
+                className="inline-flex items-center gap-1 border px-2 py-1"
+                style={{
+                  borderColor: mode === id ? theme.secondaryHex : theme.borderHex,
+                  backgroundColor: mode === id ? 'rgba(91,164,164,0.12)' : 'transparent',
+                  color: mode === id ? theme.secondaryHex : theme.textMuted,
+                }}
+              >
+                <Icon className="h-3 w-3" />
+                <span className="hidden sm:inline">{label}</span>
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {labSource === 'archive' && (
+        <div
+          className="flex flex-wrap gap-1 border-b px-3 py-1.5 font-mono text-[10px]"
+          style={{ borderColor: theme.borderHex, backgroundColor: 'rgba(0,0,0,0.22)' }}
+        >
           {PHOTO_LAB_CASES.map((c) => {
             const count = c.markers.filter((m) => os.photoMarkersFound.includes(m.id)).length;
             const sel = c.id === pCase.id;
@@ -527,138 +806,79 @@ export function PhotoForensicsApp({ ctx }: { ctx: SignalOsAppContext }) {
             );
           })}
         </div>
-        <div className="flex gap-1">
-          {[
-            { id: 'side' as const, label: 'Side-by-Side', icon: Columns2 },
-            { id: 'overlay' as const, label: 'Overlay', icon: Layers },
-            { id: 'wipe' as const, label: 'Split Wipe', icon: Eye },
-          ].map(({ id, label, icon: Icon }) => (
-            <button
-              key={id}
-              type="button"
-              onClick={() => setMode(id)}
-              className="inline-flex items-center gap-1 border px-2 py-1"
-              style={{
-                borderColor: mode === id ? theme.secondaryHex : theme.borderHex,
-                color: mode === id ? theme.secondaryHex : theme.textMuted,
-              }}
-            >
-              <Icon className="h-3 w-3" />
-              <span className="hidden sm:inline">{label}</span>
-            </button>
-          ))}
-        </div>
-      </div>
+      )}
 
       <div className="grid min-h-0 flex-1 grid-cols-1 lg:grid-cols-[1fr_250px]">
         {/* Stage */}
         <div className="min-h-0 overflow-y-auto p-3 space-y-2.5 cockpit-scroll">
-          {mode === 'side' ? (
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-              {[
-                { src: pCase.srcA, filter: `${pCase.filterA} ${imgAdjust}`, label: pCase.labelA },
-                { src: pCase.srcB, filter: `${pCase.filterB} ${imgAdjust}`, label: pCase.labelB },
-              ].map((pane, idx) => (
-                <div key={idx} className="relative h-56 overflow-hidden border bg-black" style={{ borderColor: theme.borderHex }}>
-                  <img
-                    src={pane.src}
-                    alt={pane.label}
-                    className="h-full w-full object-cover transition-transform"
-                    style={{ filter: pane.filter, transform: `scale(${zoom})` }}
-                  />
-                  <span className="absolute top-1.5 left-1.5 bg-black/80 px-1.5 py-0.5 font-mono text-[10px]" style={{ color: theme.accentHex }}>
-                    {pane.label}
-                  </span>
-                  {showGuides &&
-                    pCase.markers.map((m) => {
-                      const found = os.photoMarkersFound.includes(m.id);
-                      return (
-                        <button
-                          key={m.id}
-                          type="button"
-                          onClick={() => markFound(m.id)}
-                          style={{ left: `${m.x}%`, top: `${m.y}%` }}
-                          className={`absolute -translate-x-1/2 -translate-y-1/2 h-6 w-6 rounded-full border-2 font-mono text-[10px] transition-transform hover:scale-110 ${
-                            found
-                              ? 'border-[#8ad9a7] bg-[#0c2015]/80 text-[#8ad9a7]'
-                              : 'border-[#eab867] bg-black/60 text-[#eab867] animate-pulse'
-                          }`}
-                          title={m.label}
-                        >
-                          {found ? '✓' : '+'}
-                        </button>
-                      );
-                    })}
-                </div>
-              ))}
-            </div>
+          {labSource === 'archive' ? (
+            <PhotoLabViewport
+              pCase={pCase}
+              mode={mode}
+              opacity={opacity}
+              wipePct={wipePct}
+              zoom={zoom}
+              brightness={brightness}
+              contrast={contrast}
+              invertNegative={invertNegative}
+              uvSpectrum={uvSpectrum}
+              showGuides={showGuides}
+              markersFound={os.photoMarkersFound}
+              accentHex={theme.accentHex}
+              secondaryHex={theme.secondaryHex}
+              borderHex={theme.borderHex}
+              onMarkFound={markFound}
+              onWipeChange={setWipePct}
+            />
+          ) : selectedFieldPhoto ? (
+            <FieldPhotoLightTable
+              photo={selectedFieldPhoto}
+              zoom={zoom}
+              brightness={brightness}
+              contrast={contrast}
+              invertNegative={invertNegative}
+              uvSpectrum={uvSpectrum}
+              showGuides={showGuides}
+              accentHex={theme.accentHex}
+              secondaryHex={theme.secondaryHex}
+              borderHex={theme.borderHex}
+            />
           ) : (
-            <div className="relative h-64 overflow-hidden border bg-black" style={{ borderColor: theme.borderHex }}>
-              <img
-                src={pCase.srcA}
-                alt={pCase.labelA}
-                className="absolute inset-0 h-full w-full object-cover"
-                style={{ filter: `${pCase.filterA} ${imgAdjust}`, transform: `scale(${zoom})` }}
-              />
-              <img
-                src={pCase.srcB}
-                alt={pCase.labelB}
-                className="absolute inset-0 h-full w-full object-cover"
-                style={{
-                  filter: `${pCase.filterB} ${imgAdjust}`,
-                  transform: `scale(${zoom})`,
-                  opacity: mode === 'overlay' ? opacity / 100 : 1,
-                  clipPath: mode === 'wipe' ? `inset(0 0 0 ${wipePct}%)` : undefined,
-                }}
-              />
-              {mode === 'wipe' && (
-                <div
-                  className="pointer-events-none absolute inset-y-0 w-0.5 bg-[#eab867]"
-                  style={{ left: `${wipePct}%` }}
-                />
-              )}
-              <span className="absolute top-1.5 left-1.5 bg-black/80 px-1.5 py-0.5 font-mono text-[10px]" style={{ color: theme.accentHex }}>
-                {pCase.yearA} · {pCase.labelA}
-              </span>
-              <span className="absolute top-1.5 right-1.5 bg-black/80 px-1.5 py-0.5 font-mono text-[10px]" style={{ color: theme.secondaryHex }}>
-                {pCase.yearB} · {pCase.labelB}
-              </span>
-              {pCase.markers.map((m) => {
-                const found = os.photoMarkersFound.includes(m.id);
-                if (!showGuides && !found) return null;
-                return (
-                  <button
-                    key={m.id}
-                    type="button"
-                    onClick={() => markFound(m.id)}
-                    style={{ left: `${m.x}%`, top: `${m.y}%` }}
-                    className={`absolute -translate-x-1/2 -translate-y-1/2 flex h-7 w-7 items-center justify-center rounded-full border-2 font-mono text-[10px] transition-transform hover:scale-110 ${
-                      found
-                        ? 'border-[#8ad9a7] bg-[#0c2015]/85 text-[#8ad9a7]'
-                        : 'border-[#eab867] bg-black/65 text-[#eab867]'
-                    }`}
-                    title={`Inspect anomaly: ${m.label}`}
-                  >
-                    {found ? '✓' : '◎'}
-                  </button>
-                );
-              })}
+            <div
+              className="flex h-64 flex-col items-center justify-center gap-2 border bg-black/50 p-6 text-center"
+              style={{ borderColor: theme.borderHex }}
+            >
+              <Camera className="h-7 w-7 opacity-60" style={{ color: theme.accentHex }} />
+              <p className="font-mono text-xs" style={{ color: theme.textPrimary }}>
+                NO FIELD EXPOSURES CAPTURED YET
+              </p>
+              <p className="max-w-md text-xs" style={{ color: theme.textMuted }}>
+                Equip the 1986 SLR Field Camera [P] during exploration to expose designated evidence frames, temporal anomalies, or routine field snapshots.
+              </p>
             </div>
           )}
 
-          {/* Optical adjustment sliders */}
+          {/* Optical adjustment sliders & forensic filters (shared across Archive Plates & Field Contact Sheet) */}
           <div className="grid grid-cols-2 gap-2 border p-2.5 sm:grid-cols-4 font-mono text-[10px]" style={{ borderColor: theme.borderHex, backgroundColor: theme.bgPanel }}>
-            {mode === 'overlay' && (
+            {labSource === 'archive' && mode === 'overlay' && (
               <label className="space-y-1">
                 <span style={{ color: theme.textMuted }}>OPACITY {opacity}%</span>
                 <input type="range" min={0} max={100} value={opacity} onChange={(e) => setOpacity(Number(e.target.value))} className="w-full accent-[#6ecbc7]" />
               </label>
             )}
-            {mode === 'wipe' && (
+            {labSource === 'archive' && mode === 'wipe' && (
               <label className="space-y-1">
                 <span style={{ color: theme.textMuted }}>SPLIT {wipePct}%</span>
                 <input type="range" min={0} max={100} value={wipePct} onChange={(e) => setWipePct(Number(e.target.value))} className="w-full accent-[#eab867]" />
               </label>
+            )}
+            {(labSource === 'contact_sheet' || mode === 'side') && (
+              <div className="flex flex-col justify-between">
+                <span style={{ color: theme.textMuted }}>VIEW MODE</span>
+                <span style={{ color: theme.secondaryHex }}>
+                  {labSource === 'contact_sheet' ? '35MM LIGHT TABLE' : 'DUAL ARCHIVE PLATE'}
+                </span>
+              </div>
             )}
             <label className="space-y-1">
               <span style={{ color: theme.textMuted }}>BRIGHT {brightness}%</span>
@@ -668,74 +888,230 @@ export function PhotoForensicsApp({ ctx }: { ctx: SignalOsAppContext }) {
               <span style={{ color: theme.textMuted }}>CONTRAST {contrast}%</span>
               <input type="range" min={60} max={180} value={contrast} onChange={(e) => setContrast(Number(e.target.value))} className="w-full accent-[#eab867]" />
             </label>
-            <div className="flex items-end gap-1">
+            <div className="flex flex-wrap items-end gap-1 col-span-2 sm:col-span-1">
               <button type="button" onClick={() => setZoom((z) => Math.max(1, +(z - 0.4).toFixed(1)))} className="border p-1" style={{ borderColor: theme.borderHex }} aria-label="Zoom out"><ZoomOut className="h-3.5 w-3.5" /></button>
               <button type="button" onClick={() => setZoom((z) => Math.min(2.6, +(z + 0.4).toFixed(1)))} className="border p-1" style={{ borderColor: theme.borderHex }} aria-label="Zoom in"><ZoomIn className="h-3.5 w-3.5" /></button>
-              <button type="button" onClick={() => setShowGuides((g) => !g)} className="flex-1 border px-1.5 py-1" style={{ borderColor: showGuides ? theme.accentHex : theme.borderHex, color: showGuides ? theme.accentHex : theme.textMuted }}>
-                Guides
+              <button
+                type="button"
+                aria-pressed={invertNegative}
+                onClick={() => {
+                  ctx.playUiClick();
+                  setInvertNegative((v) => !v);
+                }}
+                className="border px-1.5 py-1"
+                style={{
+                  borderColor: invertNegative ? theme.accentHex : theme.borderHex,
+                  color: invertNegative ? theme.accentHex : theme.textMuted,
+                }}
+                title="Invert darkroom negative"
+              >
+                Neg
+              </button>
+              <button
+                type="button"
+                aria-pressed={uvSpectrum}
+                onClick={() => {
+                  ctx.playUiClick();
+                  setUvSpectrum((v) => !v);
+                }}
+                className="border px-1.5 py-1"
+                style={{
+                  borderColor: uvSpectrum ? '#5be0a8' : theme.borderHex,
+                  color: uvSpectrum ? '#7be3b5' : theme.textMuted,
+                }}
+                title="UV spectral ink & stress reveal"
+              >
+                UV
+              </button>
+              <button
+                type="button"
+                aria-pressed={showGuides}
+                onClick={() => {
+                  ctx.playUiClick();
+                  setShowGuides((g) => !g);
+                }}
+                className="border px-1.5 py-1"
+                style={{
+                  borderColor: showGuides ? theme.secondaryHex : theme.borderHex,
+                  color: showGuides ? theme.secondaryHex : theme.textMuted,
+                }}
+              >
+                Grid
               </button>
             </div>
           </div>
 
-          <div className="border border-[#d98a54]/55 bg-[#20140c]/60 px-3 py-2 font-mono text-[10px] text-[#f5ceb4]">
-            TIMESTAMP CHECK: {pCase.timestampConflict}
-          </div>
+          {labSource === 'archive' ? (
+            <div className="border border-[#d98a54]/55 bg-[#20140c]/60 px-3 py-2 font-mono text-[10px] text-[#f5ceb4]">
+              TIMESTAMP CHECK: {pCase.timestampConflict}
+            </div>
+          ) : (
+            fieldPhotos.length > 0 && (
+              <div className="space-y-1.5">
+                <span className="font-mono text-[10px]" style={{ color: theme.accentHex }}>
+                  CAPTURED 35MM FRAMES ({fieldPhotos.length})
+                </span>
+                <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+                  {fieldPhotos.map((ph) => {
+                    const active = selectedFieldPhoto?.id === ph.id;
+                    return (
+                      <button
+                        key={ph.id}
+                        type="button"
+                        onClick={() => {
+                          ctx.playUiClick();
+                          setSelectedFieldPhotoId(ph.id);
+                          setZoom(1);
+                        }}
+                        className="border p-2 text-left transition-colors"
+                        style={{
+                          borderColor: active ? theme.accentHex : theme.borderHex,
+                          backgroundColor: active ? theme.accentSoft : 'rgba(0,0,0,0.28)',
+                        }}
+                      >
+                        <div className="flex items-center justify-between gap-2 font-mono text-[9px]">
+                          <span style={{ color: ph.kind === 'temporal_anomaly' ? theme.secondaryHex : ph.isCanonicalTarget ? theme.accentHex : theme.textMuted }}>
+                            {ph.episodeCode} · {ph.kind === 'temporal_anomaly' ? 'ANOMALY' : ph.isCanonicalTarget ? 'EVIDENCE' : 'SNAPSHOT'}
+                          </span>
+                          <span style={{ color: theme.textMuted }}>{ph.year}</span>
+                        </div>
+                        <strong className="mt-0.5 block truncate text-xs" style={{ color: theme.textPrimary }}>
+                          {ph.subjectTitle}
+                        </strong>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )
+          )}
         </div>
 
         {/* Right metadata & markers */}
         <aside className="overflow-y-auto border-t p-3 space-y-3 lg:border-t-0 lg:border-l cockpit-scroll" style={{ borderColor: theme.borderHex }}>
-          <div className="space-y-1.5">
-            <span className="font-mono text-[10px]" style={{ color: theme.accentHex }}>AUTHORED ANOMALY MARKERS</span>
-            {pCase.markers.map((m) => {
-              const found = os.photoMarkersFound.includes(m.id);
-              return (
+          {labSource === 'archive' ? (
+            <>
+              <div className="space-y-1.5">
+                <span className="font-mono text-[10px]" style={{ color: theme.accentHex }}>AUTHORED ANOMALY MARKERS</span>
+                {pCase.markers.map((m) => {
+                  const found = os.photoMarkersFound.includes(m.id);
+                  return (
+                    <button
+                      key={m.id}
+                      type="button"
+                      onClick={() => markFound(m.id)}
+                      className="w-full border p-2 text-left text-xs"
+                      style={{
+                        borderColor: activeMarker?.id === m.id ? theme.accentHex : theme.borderHex,
+                        backgroundColor: found ? 'rgba(90,168,120,0.1)' : 'rgba(0,0,0,0.2)',
+                      }}
+                    >
+                      <div className="flex justify-between font-mono text-[10px]">
+                        <span style={{ color: found ? '#9be0b5' : theme.accentHex }}>{m.anomalyType}</span>
+                        <span>{found ? '✓ LOGGED' : 'INSPECT'}</span>
+                      </div>
+                      <strong className="block mt-0.5">{m.label}</strong>
+                      {found && <p className="mt-1 text-[11px] leading-snug" style={{ color: theme.textMuted }}>{m.detail}</p>}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="space-y-1.5 border-t pt-2.5 font-mono text-[10px]" style={{ borderColor: theme.borderHex, color: theme.textMuted }}>
+                <span className="block" style={{ color: theme.secondaryHex }}>SIMULATED METADATA</span>
+                <p><strong style={{ color: theme.textPrimary }}>{pCase.yearA}:</strong> {pCase.metaA.camera} · {pCase.metaA.timestamp} ({pCase.metaA.source})</p>
+                <p><strong style={{ color: theme.textPrimary }}>{pCase.yearB}:</strong> {pCase.metaB.camera} · {pCase.metaB.timestamp} ({pCase.metaB.source})</p>
+              </div>
+
+              <div className="space-y-1 border-t pt-2.5" style={{ borderColor: theme.borderHex }}>
+                <label htmlFor={`pan_${pCase.id}`} className="block font-mono text-[10px]" style={{ color: theme.textMuted }}>
+                  YOUR PHOTO ANNOTATION
+                </label>
+                <textarea
+                  id={`pan_${pCase.id}`}
+                  rows={2}
+                  maxLength={300}
+                  value={os.photoAnnotations[pCase.id] ?? ''}
+                  onChange={(e) =>
+                    ctx.onUpdateOs((p) => ({
+                      ...p,
+                      photoAnnotations: { ...p.photoAnnotations, [pCase.id]: e.target.value },
+                    }))
+                  }
+                  placeholder="Note visual discrepancy…"
+                  className="w-full border bg-black/40 p-2 text-xs"
+                  style={{ borderColor: theme.borderHex, color: theme.textPrimary }}
+                />
+              </div>
+            </>
+          ) : selectedFieldPhoto ? (
+            <>
+              <div className="space-y-1.5">
+                <span className="font-mono text-[10px]" style={{ color: theme.accentHex }}>
+                  SLR EXPOSURE DOSSIER
+                </span>
+                <strong className="block text-sm" style={{ color: theme.textPrimary }}>
+                  {selectedFieldPhoto.subjectTitle}
+                </strong>
+                <p className="text-xs leading-relaxed" style={{ color: theme.textMuted }}>
+                  {selectedFieldPhoto.caption}
+                </p>
+              </div>
+
+              <div className="space-y-1 border-t pt-2.5 font-mono text-[10px]" style={{ borderColor: theme.borderHex, color: theme.textMuted }}>
+                <p><strong style={{ color: theme.textPrimary }}>LOCATION:</strong> {selectedFieldPhoto.locationLabel}</p>
+                <p><strong style={{ color: theme.textPrimary }}>LOGGED:</strong> {selectedFieldPhoto.timestampLabel}</p>
+                <p>
+                  <strong style={{ color: theme.textPrimary }}>CLASSIFICATION:</strong>{' '}
+                  {selectedFieldPhoto.isCanonicalTarget
+                    ? selectedFieldPhoto.kind === 'temporal_anomaly'
+                      ? 'Designated Temporal Anomaly'
+                      : 'Designated Case Evidence'
+                    : 'Ordinary Field Snapshot (Non-Evidence)'}
+                </p>
+                {linkedEvNode && (
+                  <p style={{ color: '#9be0b5' }}>
+                    ✓ LINKED EVIDENCE: {linkedEvNode.title}
+                  </p>
+                )}
+              </div>
+
+              {matchedArchiveId && (
                 <button
-                  key={m.id}
                   type="button"
-                  onClick={() => markFound(m.id)}
-                  className="w-full border p-2 text-left text-xs"
-                  style={{
-                    borderColor: activeMarker?.id === m.id ? theme.accentHex : theme.borderHex,
-                    backgroundColor: found ? 'rgba(90,168,120,0.1)' : 'rgba(0,0,0,0.2)',
+                  onClick={() => {
+                    ctx.playUiClick();
+                    setCaseId(matchedArchiveId);
+                    setLabSource('archive');
                   }}
+                  className="w-full border px-2.5 py-1.5 font-mono text-[10px]"
+                  style={{ borderColor: theme.secondaryHex, color: theme.secondaryHex }}
                 >
-                  <div className="flex justify-between font-mono text-[10px]">
-                    <span style={{ color: found ? '#9be0b5' : theme.accentHex }}>{m.anomalyType}</span>
-                    <span>{found ? '✓ LOGGED' : 'INSPECT'}</span>
-                  </div>
-                  <strong className="block mt-0.5">{m.label}</strong>
-                  {found && <p className="mt-1 text-[11px] leading-snug" style={{ color: theme.textMuted }}>{m.detail}</p>}
+                  Open Matching Archive Plate →
                 </button>
-              );
-            })}
-          </div>
+              )}
 
-          <div className="space-y-1.5 border-t pt-2.5 font-mono text-[10px]" style={{ borderColor: theme.borderHex, color: theme.textMuted }}>
-            <span className="block" style={{ color: theme.secondaryHex }}>SIMULATED METADATA</span>
-            <p><strong style={{ color: theme.textPrimary }}>{pCase.yearA}:</strong> {pCase.metaA.camera} · {pCase.metaA.timestamp} ({pCase.metaA.source})</p>
-            <p><strong style={{ color: theme.textPrimary }}>{pCase.yearB}:</strong> {pCase.metaB.camera} · {pCase.metaB.timestamp} ({pCase.metaB.source})</p>
-          </div>
-
-          <div className="space-y-1 border-t pt-2.5" style={{ borderColor: theme.borderHex }}>
-            <label htmlFor={`pan_${pCase.id}`} className="block font-mono text-[10px]" style={{ color: theme.textMuted }}>
-              YOUR PHOTO ANNOTATION
-            </label>
-            <textarea
-              id={`pan_${pCase.id}`}
-              rows={2}
-              maxLength={300}
-              value={os.photoAnnotations[pCase.id] ?? ''}
-              onChange={(e) =>
-                ctx.onUpdateOs((p) => ({
-                  ...p,
-                  photoAnnotations: { ...p.photoAnnotations, [pCase.id]: e.target.value },
-                }))
-              }
-              placeholder="Note visual discrepancy…"
-              className="w-full border bg-black/40 p-2 text-xs"
-              style={{ borderColor: theme.borderHex, color: theme.textPrimary }}
-            />
-          </div>
+              <div className="space-y-1 border-t pt-2.5" style={{ borderColor: theme.borderHex }}>
+                <label htmlFor={`fph_note_${selectedFieldPhoto.id}`} className="block font-mono text-[10px]" style={{ color: theme.textMuted }}>
+                  FORENSIC ANNOTATION
+                </label>
+                <textarea
+                  id={`fph_note_${selectedFieldPhoto.id}`}
+                  rows={3}
+                  maxLength={240}
+                  value={selectedFieldPhoto.annotation || os.photoAnnotations[selectedFieldPhoto.id] || ''}
+                  onChange={(e) => updateFieldPhotoAnnotation(selectedFieldPhoto.id, e.target.value)}
+                  placeholder="Record darkroom observations, measurements, or contradiction notes…"
+                  className="w-full border bg-black/40 p-2 text-xs"
+                  style={{ borderColor: theme.borderHex, color: theme.textPrimary }}
+                />
+              </div>
+            </>
+          ) : (
+            <p className="font-mono text-[10px]" style={{ color: theme.textMuted }}>
+              Capture exposures with [P] in any Blackwood scene to populate this Contact Sheet.
+            </p>
+          )}
         </aside>
       </div>
     </div>

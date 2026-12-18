@@ -128,6 +128,7 @@ import {
 
 import { ExplorationStage } from '../exploration/ExplorationStage';
 import type { ExplorationSavedPosition } from '../../types/exploration';
+import type { PhotoCaptureEvaluationResult } from '../../data/fieldPhotography';
 
 const EpisodeShareModal = lazy(() => import('../modals/EpisodeShareModal'));
 
@@ -176,6 +177,10 @@ interface StoryPanelProps {
   onOpenArcade?: () => void;
   onSaveExplorationPosition?: (episodeId: string, pos: ExplorationSavedPosition) => void;
   onMarkOpeningSeen?: (episodeId: string) => void;
+  onSetPropState?: (episodeId: string, propKey: string, value: boolean) => void;
+  onSaveFieldJournalNote?: (episodeId: string, note: string) => void;
+  onCaptureFieldPhoto?: (result: PhotoCaptureEvaluationResult) => void;
+  onOpenPhotoLab?: () => void;
   onOpenTheories: () => void;
   onOpenChapterSelect: () => void;
   onClearPinned: () => void;
@@ -353,6 +358,10 @@ export function StoryPanel({
   onOpenArcade,
   onSaveExplorationPosition,
   onMarkOpeningSeen,
+  onSetPropState,
+  onSaveFieldJournalNote,
+  onCaptureFieldPhoto,
+  onOpenPhotoLab,
   onOpenTheories,
   onOpenChapterSelect,
   onClearPinned,
@@ -400,6 +409,10 @@ export function StoryPanel({
 
   const [flashlightOn, setFlashlightOn] = useState(false);
   const [lastDialogueOptionId, setLastDialogueOptionId] = useState<string | null>(null);
+  const [presentEvidenceState, setPresentEvidenceState] = useState<{
+    seq: number;
+    tone: 'match' | 'guarded' | 'anachronism';
+  } | null>(null);
   const [radioFreqMhz, setRadioFreqMhz] = useState<number>(86.6);
   const beamRef = useRef<{ x: number; y: number }>({ x: 50, y: 50 });
   const parallaxRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
@@ -430,7 +443,12 @@ export function StoryPanel({
   const [cameraFocus, setCameraFocus] = useState<{ x: number; y: number } | null>(null);
   const [cameraShaking, setCameraShaking] = useState(false);
   const [showLocationSlate, setShowLocationSlate] = useState(true);
-  const [propStates, setPropStates] = useState<ScenePropStates>({});
+  const [localPropStates, setLocalPropStates] = useState<ScenePropStates>({});
+  const propStates: ScenePropStates = useMemo(() => {
+    const saved = state.exploration?.propStatesByEpisode?.[episode.id];
+    if (!saved) return localPropStates;
+    return { ...localPropStates, ...saved };
+  }, [state.exploration?.propStatesByEpisode, episode.id, localPropStates]);
   const [activePropNote, setActivePropNote] = useState<{ prop: AmbientPropDef; toggledOn: boolean } | null>(null);
   const [activeAnomaly, setActiveAnomaly] = useState<EnvironmentalAnomalyDef | null>(null);
   const [activeEcho, setActiveEcho] = useState<TemporalEchoDef | null>(null);
@@ -494,7 +512,7 @@ export function StoryPanel({
     setHudPopover(null);
     setCameraFocus(null);
     setActivePropNote(null);
-    setPropStates({});
+    setLocalPropStates({});
     setActiveAnomaly(null);
     setSilhouetteDismissed(false);
     if (sceneToastTimerRef.current !== null) {
@@ -1175,7 +1193,8 @@ export function StoryPanel({
     let nextToggle = false;
     if (prop.toggleKey) {
       nextToggle = !propStates[prop.toggleKey];
-      setPropStates((prev) => ({ ...prev, [prop.toggleKey!]: nextToggle }));
+      setLocalPropStates((prev) => ({ ...prev, [prop.toggleKey!]: nextToggle }));
+      onSetPropState?.(episode.id, prop.toggleKey, nextToggle);
     }
     soundEngine.playPropSfx(prop.kind, prop.caption);
     setActivePropNote({ prop, toggledOn: nextToggle });
@@ -2147,6 +2166,12 @@ export function StoryPanel({
                     onClick={() => {
                       soundEngine.playClick();
                       const res = onPresentEvidence(speakerId, entry.id);
+                      const tone: 'match' | 'guarded' | 'anachronism' = res?.anachronism
+                        ? 'anachronism'
+                        : res?.matched
+                        ? 'match'
+                        : 'guarded';
+                      setPresentEvidenceState((prev) => ({ seq: (prev?.seq ?? 0) + 1, tone }));
                       if (res) {
                         setLiveFeedback({
                           speaker: speakerName,
@@ -3389,6 +3414,12 @@ export function StoryPanel({
           canReplayOpening={canReplayS1E1Opening}
           replayOpeningSeq={replayOpeningSeq}
           lastDialogueOptionId={lastDialogueOptionId}
+          presentEvidencePulseSeq={presentEvidenceState?.seq ?? 0}
+          evidenceReactionTone={presentEvidenceState?.tone ?? null}
+          savedFieldJournalNote={state.exploration?.fieldJournalByEpisode?.[episode.id] ?? ''}
+          onSaveFieldJournalNote={onSaveFieldJournalNote}
+          onCaptureFieldPhoto={onCaptureFieldPhoto}
+          onOpenPhotoLab={onOpenPhotoLab}
           renderDiscoveryCard={() => renderDiscoveryCard(false)}
           renderDiscoveryActions={() => (
             <>

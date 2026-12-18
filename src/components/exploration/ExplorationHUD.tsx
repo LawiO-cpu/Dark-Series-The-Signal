@@ -2,12 +2,14 @@ import { useState } from 'react';
 import {
   BookOpen,
   Briefcase,
+  Camera,
   Compass,
   Disc,
   FileSearch,
   Flashlight,
   Gamepad2,
   HelpCircle,
+  History,
   List,
   MoreHorizontal,
   Radar,
@@ -17,7 +19,7 @@ import {
   Terminal,
   X,
 } from 'lucide-react';
-import type { EpisodeDef, LayoutMode, YearKey } from '../../types/game';
+import type { EpisodeDef, LayoutMode, TimelineEraKey, YearKey } from '../../types/game';
 import { EPISODES } from '../../data/episodes';
 import { soundEngine } from '../../audio/soundEngine';
 
@@ -36,6 +38,7 @@ interface ExplorationHUDProps {
   flashlightOn: boolean;
   radioOpen: boolean;
   cassetteOpen: boolean;
+  cameraOpen?: boolean;
   availableTapesCount: number;
   briefOpen: boolean;
   directoryOpen: boolean;
@@ -47,10 +50,14 @@ interface ExplorationHUDProps {
   dialogueFinished: boolean;
   canReplayOpening?: boolean;
   onReplayOpening?: () => void;
+  supportedCompareEras?: TimelineEraKey[];
+  activeCompareEra?: TimelineEraKey | null;
+  onCycleCompareEra?: () => void;
   onToggleFlashlight: () => void;
   onTriggerPulse: () => void;
   onToggleRadio: (open: boolean) => void;
   onToggleCassette: (open: boolean) => void;
+  onToggleCamera?: () => void;
   onToggleBrief: () => void;
   onToggleDirectory: () => void;
   onOpenCaseFile: () => void;
@@ -74,6 +81,7 @@ export function ExplorationHUD({
   flashlightOn,
   radioOpen,
   cassetteOpen,
+  cameraOpen = false,
   availableTapesCount,
   briefOpen,
   directoryOpen,
@@ -85,10 +93,14 @@ export function ExplorationHUD({
   dialogueFinished,
   canReplayOpening,
   onReplayOpening,
+  supportedCompareEras,
+  activeCompareEra,
+  onCycleCompareEra,
   onToggleFlashlight,
   onTriggerPulse,
   onToggleRadio,
   onToggleCassette,
+  onToggleCamera,
   onToggleBrief,
   onToggleDirectory,
   onOpenCaseFile,
@@ -211,6 +223,48 @@ export function ExplorationHUD({
           <Radar className="h-3.5 w-3.5 text-[#5ba4a4]" />
           <span className="hidden md:inline">Pulse</span>
         </button>
+
+        {onToggleCamera && (
+          <button
+            type="button"
+            aria-pressed={cameraOpen}
+            onClick={() => {
+              soundEngine.playClick();
+              onToggleCamera();
+            }}
+            title="Toggle 1986 SLR Field Camera (P)"
+            className={`inline-flex min-h-[32px] items-center gap-1.5 whitespace-nowrap shrink-0 border px-2.5 py-1.5 font-mono text-[11px] backdrop-blur-none transition-colors ${
+              cameraOpen
+                ? 'border-[#eab867] bg-[#21180a]/92 text-[#f7dfad]'
+                : 'border-[#253040] bg-[#080c12]/88 text-[#cbd5e1] hover:border-[#eab867]'
+            }`}
+          >
+            <Camera className="h-3.5 w-3.5 text-[#eab867]" />
+            <span className="hidden md:inline">{cameraOpen ? 'SLR ON' : 'Camera'}</span>
+          </button>
+        )}
+
+        {supportedCompareEras && supportedCompareEras.length > 1 && onCycleCompareEra && (
+          <button
+            type="button"
+            aria-pressed={Boolean(activeCompareEra)}
+            onClick={() => {
+              soundEngine.playClick();
+              onCycleCompareEra();
+            }}
+            title="Optional Non-Canonical Echo Lens: compare historical era state"
+            className={`inline-flex min-h-[32px] items-center gap-1.5 whitespace-nowrap shrink-0 border px-2.5 py-1.5 font-mono text-[11px] backdrop-blur-none transition-colors ${
+              activeCompareEra
+                ? 'border-[#9b7ee0] bg-[#191229]/94 text-[#e2d6ff]'
+                : 'border-[#253040] bg-[#080c12]/88 text-[#cbd5e1] hover:border-[#9b7ee0]'
+            }`}
+          >
+            <History className="h-3.5 w-3.5 text-[#b59ef0]" />
+            <span className="hidden md:inline">
+              {activeCompareEra ? `Echo · ${activeCompareEra}` : 'Echo Lens'}
+            </span>
+          </button>
+        )}
 
         <button
           type="button"

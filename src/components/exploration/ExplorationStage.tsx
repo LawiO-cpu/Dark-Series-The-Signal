@@ -5,10 +5,12 @@ import type {
   DiscoveryEntry,
   EpisodeChoice,
   EpisodeDef,
+  FieldPhotoEntry,
   GameState,
   Hotspot,
   LayoutMode,
   PuzzleProgress,
+  TimelineEraKey,
   YearKey,
 } from '../../types/game';
 import type {
@@ -57,6 +59,8 @@ import { LocationIntroSlate } from '../visuals/CinematicTransitionOverlay';
 import { PerceptionOverlay } from '../psychological/PerceptionOverlay';
 import { CharacterPortrait } from '../visuals/CharacterPortraits';
 import { soundEngine } from '../../audio/soundEngine';
+import { getCharacterState } from '../../logic/characterEngine';
+import { computeNpcAwareness } from '../../assets/3d/animations/locomotionBlender';
 import { PlayerCharacter } from './PlayerCharacter';
 import { NPCCharacter, PuzzleDeviceNode } from './NPCCharacter';
 import { EnvironmentLighting, ForegroundOcclusionLayer } from './EnvironmentLayers';
@@ -66,12 +70,29 @@ import { TouchControls } from './TouchControls';
 import { RiverRoadWorld } from './RiverRoadWorld';
 import { Temporal3DViewport, type ProjectedStageAnchors } from './Temporal3DViewport';
 import {
+  ERA_VISUAL_CONDITIONS,
+  resolveLocationTemporalSpec,
+} from '../../assets/3d/environments/temporalMorph3D';
+import {
+  FIELD_REFLECTION_CANON_NOTICE,
+  getInvestigatorFieldReflection,
+  JOURNAL_REFLECTION_PROMPTS,
+  type FieldReflectionNote,
+  type FieldReflectionTrigger,
+} from '../../data/fieldReflections';
+import {
+  CANONICAL_PHOTO_RULE_NOTICE,
+  evaluateFieldPhotoCapture,
+  listDesignatedPhotoTargetsForScene,
+  type PhotoCaptureEvaluationResult,
+} from '../../data/fieldPhotography';
+import {
   CarrierSolvedPrompt,
   EvidenceToast,
   HotspotInspectionCloseUp,
   OpeningCinematicCurtain,
 } from './S1E1CinematicOverlays';
-import { BookOpen, Compass, Lock, Puzzle, Sparkles, Volume2, X } from 'lucide-react';
+import { BookOpen, Camera, Compass, History, Lock, MessageSquare, Puzzle, Sparkles, Volume2, X } from 'lucide-react';
 
 export type StageOverlayMode = 'none' | 'dialogue' | 'puzzle' | 'decide' | 'brief';
 
@@ -165,6 +186,12 @@ interface ExplorationStageProps {
   canReplayOpening?: boolean;
   replayOpeningSeq?: number;
   lastDialogueOptionId?: string | null;
+  presentEvidencePulseSeq?: number;
+  evidenceReactionTone?: 'match' | 'guarded' | 'anachronism' | null;
+  savedFieldJournalNote?: string;
+  onSaveFieldJournalNote?: (episodeId: string, note: string) => void;
+  onCaptureFieldPhoto?: (result: PhotoCaptureEvaluationResult) => void;
+  onOpenPhotoLab?: () => void;
   renderDiscoveryCard: () => ReactNode;
   renderDiscoveryActions?: () => ReactNode;
   renderDialogueContent: () => ReactNode;
@@ -260,6 +287,12 @@ export function ExplorationStage({
   canReplayOpening = false,
   replayOpeningSeq = 0,
   lastDialogueOptionId = null,
+  presentEvidencePulseSeq = 0,
+  evidenceReactionTone = null,
+  savedFieldJournalNote = '',
+  onSaveFieldJournalNote,
+  onCaptureFieldPhoto,
+  onOpenPhotoLab,
   renderDiscoveryCard,
   renderDiscoveryActions,
   renderDialogueContent,
@@ -273,6 +306,7 @@ export function ExplorationStage({
   const flashSensitivity = !(settings?.glitchEffects ?? true);
   const graphicsPreset = settings?.graphicsPreset ?? 'balanced';
   const highVis = settings?.highVisibility ?? false;
+  const largeText = (settings?.textSize ?? 'standard') === 'large';
   const cinematicCameraOn = settings?.cinematicCamera ?? true;
   const audioOn = settings?.audioEnabled ?? true;
   const audioCaptions = settings?.audioCaptions ?? true;
@@ -322,6 +356,20 @@ export function ExplorationStage({
   const [watchCheckPulse, setWatchCheckPulse] = useState(false);
   const [carrierResonanceActive, setCarrierResonanceActive] = useState(false);
   const [carrierSolvedPrompt, setCarrierSolvedPrompt] = useState(false);
+  const [attentionCue, setAttentionCue] = useState<{ x: number; y: number } | null>(null);
+  const [temporalCompareEra, setTemporalCompareEra] = useState<TimelineEraKey | null>(null);
+  const [walkingConvoActive, setWalkingConvoActive] = useState(false);
+  const [presentEvidenceActive, setPresentEvidenceActive] = useState(false);
+  const [reflectivePauseActive, setReflectivePauseActive] = useState(false);
+  const [activeFieldReflection, setActiveFieldReflection] = useState<FieldReflectionNote | null>(null);
+  const [cameraMode, setCameraMode] = useState(false);
+  const [selectedPhotoTargetId, setSelectedPhotoTargetId] = useState<string>('scene_general');
+  const [photoNoteDraft, setPhotoNoteDraft] = useState('');
+  const [shutterFlashActive, setShutterFlashActive] = useState(false);
+  const [lastPhotoFeedback, setLastPhotoFeedback] = useState<{
+    notice: string;
+    entry: FieldPhotoEntry;
+  } | null>(null);
 
   const stageOuterRef = useRef<HTMLDivElement | null>(null);
   const beamRef = useRef<{ x: number; y: number }>({ x: 46, y: 54 });
@@ -359,12 +407,21 @@ export function ExplorationStage({
   const playerBubbleTimerRef = useRef<number | null>(null);
   const stageToastTimerRef = useRef<number | null>(null);
   const carrierTimerRef = useRef<number | null>(null);
+  const attentionTimerRef = useRef<number | null>(null);
   const prevPuzzleSolvedRef = useRef<boolean>(puzzleProg.solved);
   const cruiserSoundPlayedRef = useRef<boolean>(vossArrived);
   const discoveryPulseRef = useRef<boolean>(false);
   const savedPositionRef = useRef<ExplorationSavedPosition | null | undefined>(savedPosition);
   const pendingReplayRef = useRef<boolean>(false);
   const lastHandledReplaySeqRef = useRef<number>(0);
+  const lastHandledEvidenceSeqRef = useRef<number>(0);
+  const presentEvidenceTimerRef = useRef<number | null>(null);
+  const fieldReflectionTimerRef = useRef<number | null>(null);
+  const lastReflectionAtRef = useRef<number>(0);
+  const shownReflectionIdsRef = useRef<Set<string>>(new Set());
+  const stillSecondsRef = useRef<number>(0);
+  const prevInspectedCountRef = useRef<number>(inspected.length);
+  const prevRadio866Ref = useRef<boolean>(radioNear866);
 
   aimWorldRef.current = aimWorld;
   beamRef.current = aimWorld;
@@ -393,7 +450,23 @@ export function ExplorationStage({
 
   useEffect(() => {
     setProjectedAnchors(null);
+    setAttentionCue(null);
   }, [episode.id, currentRoomId]);
+
+  const triggerAttentionCue = useCallback((x: number, y: number) => {
+    setAttentionCue({ x, y });
+    if (attentionTimerRef.current !== null) window.clearTimeout(attentionTimerRef.current);
+    attentionTimerRef.current = window.setTimeout(() => {
+      setAttentionCue(null);
+      attentionTimerRef.current = null;
+    }, 4200);
+  }, []);
+
+  useEffect(() => {
+    if (pulseActive) {
+      triggerAttentionCue(kinematicsRef.current.x, kinematicsRef.current.screenYPct);
+    }
+  }, [pulseActive, triggerAttentionCue]);
 
   useEffect(() => {
     return () => {
@@ -401,6 +474,9 @@ export function ExplorationStage({
       if (playerBubbleTimerRef.current !== null) window.clearTimeout(playerBubbleTimerRef.current);
       if (stageToastTimerRef.current !== null) window.clearTimeout(stageToastTimerRef.current);
       if (carrierTimerRef.current !== null) window.clearTimeout(carrierTimerRef.current);
+      if (attentionTimerRef.current !== null) window.clearTimeout(attentionTimerRef.current);
+      if (presentEvidenceTimerRef.current !== null) window.clearTimeout(presentEvidenceTimerRef.current);
+      if (fieldReflectionTimerRef.current !== null) window.clearTimeout(fieldReflectionTimerRef.current);
       persistCurrentPosition();
     };
   }, [persistCurrentPosition]);
@@ -448,6 +524,15 @@ export function ExplorationStage({
     setDirectoryOpen(false);
     setCloseUpHotspot(null);
     setPlayerBubbleText(null);
+    setWalkingConvoActive(false);
+    setReflectivePauseActive(false);
+    stillSecondsRef.current = 0;
+    if (prev.episodeId !== episode.id) {
+      setTemporalCompareEra(null);
+      setActiveFieldReflection(null);
+      shownReflectionIdsRef.current.clear();
+      prevInspectedCountRef.current = inspected.length;
+    }
 
     const aimX = nextK.facing === 'left' ? 60 : 46;
     setAimWorld({ x: aimX, y: 54 });
@@ -618,6 +703,172 @@ export function ExplorationStage({
       prevTranscriptRef.current = { episodeId: episode.id, count: dialogueTranscriptCount };
     }
   }, [episode.id, dialogueTranscriptCount, lastPlayerSpeech]);
+
+  const temporalSpec = useMemo(
+    () => resolveLocationTemporalSpec(episode.locationId, episode.year),
+    [episode.locationId, episode.year]
+  );
+
+  const cycleCount = state.cycleCount ?? 1;
+  const tensionLevel = useMemo(
+    () =>
+      Math.min(
+        4,
+        Math.floor((state.stats.fear + state.stats.paradox) / 35) +
+          (activeAnomaly ? 2 : 0) +
+          (radioNear866 ? 1 : 0)
+      ),
+    [state.stats.fear, state.stats.paradox, activeAnomaly, radioNear866]
+  );
+
+  const handleCycleCompareEra = useCallback(() => {
+    const eras = temporalSpec.supportedEras;
+    if (eras.length <= 1) return;
+    setTemporalCompareEra((prev) => {
+      if (prev === null) {
+        const idx = eras.indexOf(episode.year);
+        return eras[(idx + 1) % eras.length];
+      }
+      const nextIdx = (eras.indexOf(prev) + 1) % eras.length;
+      const nextEra = eras[nextIdx];
+      return nextEra === episode.year ? null : nextEra;
+    });
+  }, [temporalSpec.supportedEras, episode.year]);
+
+  const designatedPhotoTargets = useMemo(
+    () =>
+      listDesignatedPhotoTargetsForScene(
+        episode,
+        currentRoomId,
+        roomHotspots,
+        temporalCompareEra,
+        activeAnomaly
+      ),
+    [episode, currentRoomId, roomHotspots, temporalCompareEra, activeAnomaly]
+  );
+
+  useEffect(() => {
+    setCameraMode(false);
+    setLastPhotoFeedback(null);
+    setSelectedPhotoTargetId(designatedPhotoTargets[0]?.id ?? 'scene_general');
+  }, [episode.id, currentRoomId]);
+
+  useEffect(() => {
+    if (
+      selectedPhotoTargetId !== 'scene_general' &&
+      !designatedPhotoTargets.some((t) => t.id === selectedPhotoTargetId)
+    ) {
+      setSelectedPhotoTargetId(designatedPhotoTargets[0]?.id ?? 'scene_general');
+    }
+  }, [designatedPhotoTargets, selectedPhotoTargetId]);
+
+  const triggerShutterCapture = useCallback(() => {
+    const result = evaluateFieldPhotoCapture({
+      episode,
+      roomId: currentRoomId,
+      roomName: scene.title,
+      compareEra: temporalCompareEra,
+      activeAnomaly,
+      selectedTargetId: selectedPhotoTargetId,
+      roomHotspots,
+      existingPhotos: state.signalOs?.fieldPhotos ?? [],
+      customAnnotation: photoNoteDraft,
+    });
+    if (audioOn) {
+      soundEngine.playCameraShutter(
+        audioCaptions ? '35mm SLR shutter clicks and film winds forward' : undefined
+      );
+    }
+    if (!flashSensitivity && !reducedMotion) {
+      setShutterFlashActive(true);
+      window.setTimeout(() => setShutterFlashActive(false), 180);
+    }
+    onCaptureFieldPhoto?.(result);
+    setPhotoNoteDraft('');
+    setLastPhotoFeedback({ notice: result.rewardNotice, entry: result.entry });
+  }, [
+    episode,
+    currentRoomId,
+    scene.title,
+    temporalCompareEra,
+    activeAnomaly,
+    selectedPhotoTargetId,
+    roomHotspots,
+    state.signalOs?.fieldPhotos,
+    photoNoteDraft,
+    audioOn,
+    audioCaptions,
+    flashSensitivity,
+    reducedMotion,
+    onCaptureFieldPhoto,
+  ]);
+
+  const triggerFieldReflection = useCallback(
+    (triggerKind: FieldReflectionTrigger, hotspotId?: string | null) => {
+      const now = Date.now();
+      if (triggerKind !== 'arrival' && now - lastReflectionAtRef.current < 16000) return;
+      const note = getInvestigatorFieldReflection({
+        episodeId: episode.id,
+        year: episode.year,
+        locationId: episode.locationId,
+        triggerKind,
+        hotspotId,
+        tensionLevel,
+        cycleCount,
+        inspectedCount: inspected.length,
+      });
+      if (shownReflectionIdsRef.current.has(note.id)) return;
+      shownReflectionIdsRef.current.add(note.id);
+      lastReflectionAtRef.current = now;
+      setActiveFieldReflection(note);
+      if (fieldReflectionTimerRef.current !== null) window.clearTimeout(fieldReflectionTimerRef.current);
+      fieldReflectionTimerRef.current = window.setTimeout(() => {
+        setActiveFieldReflection(null);
+        fieldReflectionTimerRef.current = null;
+      }, 6500);
+    },
+    [episode.id, episode.year, episode.locationId, tensionLevel, cycleCount, inspected.length]
+  );
+
+  useEffect(() => {
+    if (presentEvidencePulseSeq > lastHandledEvidenceSeqRef.current) {
+      lastHandledEvidenceSeqRef.current = presentEvidencePulseSeq;
+      setPresentEvidenceActive(true);
+      if (presentEvidenceTimerRef.current !== null) window.clearTimeout(presentEvidenceTimerRef.current);
+      presentEvidenceTimerRef.current = window.setTimeout(() => {
+        setPresentEvidenceActive(false);
+        presentEvidenceTimerRef.current = null;
+      }, 2200);
+    }
+  }, [presentEvidencePulseSeq]);
+
+  // Trigger optional non-canonical field reflections cleanly with cooldowns
+  useEffect(() => {
+    if (openingActive || showLocationSlate || overlay !== 'none' || closeUpHotspot) return;
+    const t = window.setTimeout(() => {
+      triggerFieldReflection(cycleCount > 1 ? 'second_cycle' : 'arrival');
+    }, 1100);
+    return () => window.clearTimeout(t);
+  }, [episode.id, openingActive, showLocationSlate, overlay, closeUpHotspot, cycleCount, triggerFieldReflection]);
+
+  useEffect(() => {
+    if (inspected.length > prevInspectedCountRef.current) {
+      const latestId = inspected[inspected.length - 1] ?? null;
+      prevInspectedCountRef.current = inspected.length;
+      if (!closeUpHotspot && overlay === 'none') {
+        triggerFieldReflection('discovery', latestId);
+      }
+    } else {
+      prevInspectedCountRef.current = inspected.length;
+    }
+  }, [inspected, closeUpHotspot, overlay, triggerFieldReflection]);
+
+  useEffect(() => {
+    if (radioNear866 && !prevRadio866Ref.current && overlay === 'none') {
+      triggerFieldReflection('radio_resonance');
+    }
+    prevRadio866Ref.current = radioNear866;
+  }, [radioNear866, overlay, triggerFieldReflection]);
 
   // Honor external overlay jumps (Puzzle Notebook, Decision lock, Inventory)
   useEffect(() => {
@@ -796,6 +1047,7 @@ export function ExplorationStage({
         };
         setKinematics(kinematicsRef.current);
         onInspectHotspot(target.hs);
+        triggerAttentionCue(target.x, target.screenY);
         setCloseUpHotspot(target.hs);
         setStageToast({ category: target.hs.category, title: target.hs.title });
         if (stageToastTimerRef.current !== null) window.clearTimeout(stageToastTimerRef.current);
@@ -810,6 +1062,7 @@ export function ExplorationStage({
           inspectMode: 'inspect',
           facing: target.x >= kinematicsRef.current.x ? 'right' : 'left',
         };
+        triggerAttentionCue(target.x, target.screenY);
         onInteractProp(target.prop);
       } else if (target.kind === 'npc') {
         soundEngine.playClick();
@@ -851,6 +1104,7 @@ export function ExplorationStage({
       decisionReady,
       chosenChoice,
       triggerRoomExit,
+      triggerAttentionCue,
     ]
   );
 
@@ -990,6 +1244,26 @@ export function ExplorationStage({
         setCamera(nextCam);
       }
 
+      // Track calm idle pause for investigator breathing/reflective pause & optional reflection
+      if (
+        !nextK.isMoving &&
+        nextK.inspectTimer <= 0 &&
+        overlay === 'none' &&
+        !openingActive &&
+        !closeUpHotspot
+      ) {
+        stillSecondsRef.current += dt;
+        if (stillSecondsRef.current >= 4.5 && stillSecondsRef.current - dt < 4.5) {
+          setReflectivePauseActive(true);
+          triggerFieldReflection('quiet_pause');
+        }
+      } else {
+        if (stillSecondsRef.current >= 4.5) {
+          setReflectivePauseActive(false);
+        }
+        stillSecondsRef.current = 0;
+      }
+
       // Schedule position persistence only once character stops moving cleanly
       if (prevMoving && !nextK.isMoving) {
         if (idleSaveTimerRef.current !== null) window.clearTimeout(idleSaveTimerRef.current);
@@ -1035,8 +1309,11 @@ export function ExplorationStage({
     cinematicCameraOn,
     audioOn,
     activeAnomaly,
+    openingActive,
+    closeUpHotspot,
     executeWorldTarget,
     persistCurrentPosition,
+    triggerFieldReflection,
     triggerRoomExit,
   ]);
 
@@ -1066,6 +1343,13 @@ export function ExplorationStage({
       }
 
       if (e.key === 'Escape') {
+        if (cameraMode) {
+          e.preventDefault();
+          e.stopPropagation();
+          e.stopImmediatePropagation();
+          setCameraMode(false);
+          return;
+        }
         if (directoryOpen) {
           e.preventDefault();
           e.stopPropagation();
@@ -1090,13 +1374,26 @@ export function ExplorationStage({
         }
       }
 
-      // Block stage exploration/panel hotkeys (R, J, M, V, F, movement) while modal overlays or opening are active
+      // Block stage exploration/panel hotkeys (R, J, M, V, F, C, P, movement) while modal overlays or opening are active
       if (stageBusyOverlay) {
-        if (['r', 'R', 'j', 'J', 'm', 'M', 'v', 'V', 'f', 'F', 'c', 'C'].includes(e.key)) {
+        if (['r', 'R', 'j', 'J', 'm', 'M', 'v', 'V', 'f', 'F', 'c', 'C', 'p', 'P'].includes(e.key)) {
           e.preventDefault();
           e.stopPropagation();
           e.stopImmediatePropagation();
         }
+        return;
+      }
+
+      if ((e.key === 'p' || e.key === 'P') && overlay === 'none') {
+        e.preventDefault();
+        soundEngine.playClick();
+        setCameraMode((prev) => !prev);
+        return;
+      }
+
+      if (cameraMode && e.key === 'Enter' && overlay === 'none') {
+        e.preventDefault();
+        triggerShutterCapture();
         return;
       }
 
@@ -1142,7 +1439,20 @@ export function ExplorationStage({
       window.removeEventListener('keyup', onKeyUp);
       window.removeEventListener('blur', onBlur);
     };
-  }, [modalBlocked, openingActive, closeUpHotspot, overlay, directoryOpen, nearestTarget, executeWorldTarget, onCloseDiscovery, onMarkOpeningSeen, episode.id]);
+  }, [
+    modalBlocked,
+    openingActive,
+    closeUpHotspot,
+    overlay,
+    directoryOpen,
+    cameraMode,
+    nearestTarget,
+    executeWorldTarget,
+    triggerShutterCapture,
+    onCloseDiscovery,
+    onMarkOpeningSeen,
+    episode.id,
+  ]);
 
   const worldScale = scene.worldWidthPct / 100;
   const lampOrigin = useMemo(
@@ -1225,13 +1535,66 @@ export function ExplorationStage({
   const dialogueLift = overlay === 'dialogue' && !reducedMotion ? -9 : 0;
   const activeGoal = waypoints[waypoints.length - 1] ?? null;
 
-  const vossEmote: NpcEmoteState = useMemo(() => {
-    if (!isS1E1 || speakerId !== 'voss') return 'idle';
-    if (lastDialogueOptionId === 'c') return 'shaken';
-    if (lastDialogueOptionId === 'b') return 'guarded';
-    if (lastDialogueOptionId === 'a') return 'tense';
-    return watchCheckPulse ? 'watch_check' : 'idle';
-  }, [isS1E1, speakerId, lastDialogueOptionId, watchCheckPulse]);
+  const npcAwareness = useMemo(() => {
+    if (!showNpc || !scene.npcAnchor) {
+      return {
+        emote: 'idle' as NpcEmoteState,
+        idleActivity: 'stand' as const,
+        lookYaw: 0,
+        lookPitch: 0,
+        noticingApproach: false,
+        turningToSound: false,
+        reactingToAnomaly: false,
+        recognizedPriorEncounter: false,
+      };
+    }
+    const charState = speakerId ? getCharacterState(state, speakerId) : undefined;
+    const soundTargetX =
+      attentionCue?.x ??
+      (radioOpen && radioNear866 ? kinematics.x : flashlightOn ? aimWorld.x : null);
+    const soundTargetY =
+      attentionCue?.y ??
+      (radioOpen && radioNear866 ? kinematics.screenYPct : flashlightOn ? aimWorld.y : null);
+    return computeNpcAwareness({
+      speakerId,
+      roomId: currentRoomId,
+      npcX: scene.npcAnchor.x,
+      npcDepth: scene.npcAnchor.depth,
+      npcFacingLeft: kinematics.x < scene.npcAnchor.x,
+      playerX: kinematics.x,
+      playerDepth: kinematics.depth,
+      attentionTargetX: soundTargetX,
+      attentionTargetY: soundTargetY,
+      anomalyIntensity: activeAnomaly ? 0.85 : radioNear866 ? 0.5 : 0,
+      isTalking: overlay === 'dialogue',
+      dialogueFinished,
+      lastDialogueOptionId,
+      trust: charState?.trust ?? 50,
+      rememberedEncounters: (charState?.memories?.length ?? 0) + ((state.cycleCount ?? 1) > 1 ? 1 : 0),
+      disclosedCount: charState?.disclosedInfo?.length ?? 0,
+      watchCheckPulse,
+    });
+  }, [
+    showNpc,
+    scene.npcAnchor,
+    speakerId,
+    state,
+    attentionCue,
+    radioOpen,
+    radioNear866,
+    flashlightOn,
+    aimWorld.x,
+    aimWorld.y,
+    kinematics.x,
+    kinematics.depth,
+    kinematics.screenYPct,
+    currentRoomId,
+    activeAnomaly,
+    overlay,
+    dialogueFinished,
+    lastDialogueOptionId,
+    watchCheckPulse,
+  ]);
 
   const playerAmbientRimHex = useMemo(() => {
     if (!isS1E1) return '#eab867';
@@ -1273,8 +1636,8 @@ export function ExplorationStage({
           (kinematics.depth - scene.npcAnchor.depth) * 12
         );
         const snippet =
-          overlay === 'dialogue'
-            ? dialogueBubbleLine ?? null
+          overlay === 'dialogue' || walkingConvoActive
+            ? dialogueBubbleLine ?? activeDialogueText ?? null
             : !dialogueFinished && distToNpc <= 16
             ? activeDialogueText ?? null
             : null;
@@ -1284,6 +1647,14 @@ export function ExplorationStage({
         const proj = isHybrid3D ? projectedAnchors?.npcHead : null;
         const leftPct = proj ? proj.xPct : scene.npcAnchor.x;
         const topPct = proj ? proj.yPct : npcDepthMetrics.screenYPct;
+        const speechHeader =
+          overlay === 'dialogue' || walkingConvoActive
+            ? dialogueBubbleSpeaker ?? speakerName
+            : npcAwareness.reactingToAnomaly
+            ? `${speakerName} · On Edge`
+            : npcAwareness.recognizedPriorEncounter
+            ? `${speakerName} · Remembers`
+            : speakerName;
 
         return (
           <div
@@ -1304,12 +1675,13 @@ export function ExplorationStage({
               isEcho={isEcho}
               finished={dialogueFinished}
               isNear={isNear}
-              emote={vossEmote}
+              emote={npcAwareness.emote}
               speechSnippet={showBubble ? snippet : null}
-              speechHeader={overlay === 'dialogue' ? dialogueBubbleSpeaker ?? speakerName : speakerName}
+              speechHeader={speechHeader}
               showTalkHint={overlay === 'none'}
               reducedMotion={reducedMotion}
               hideSprite={isHybrid3D}
+              largeText={largeText}
               onClick={() => {
                 const t = worldTargets.find((w) => w.kind === 'npc');
                 if (t) triggerOrWalkToTarget(t);
@@ -1431,7 +1803,13 @@ export function ExplorationStage({
           >
             <PlayerCharacter
               year={episode.year}
-              pose={kinematics.pose}
+              pose={
+                presentEvidenceActive
+                  ? 'present_evidence'
+                  : reflectivePauseActive
+                  ? 'reflective_pause'
+                  : kinematics.pose
+              }
               facing={kinematics.facing}
               stridePhase={kinematics.stridePhase}
               breathPhase={kinematics.breathPhase}
@@ -1446,6 +1824,7 @@ export function ExplorationStage({
               }
               reducedMotion={reducedMotion}
               hideSprite={isHybrid3D}
+              largeText={largeText}
             />
           </div>
         );
@@ -1478,6 +1857,7 @@ export function ExplorationStage({
       <Temporal3DViewport
         episodeId={episode.id}
         roomId={currentRoomId}
+        locationId={episode.locationId}
         year={episode.year}
         graphicsPreset={graphicsPreset}
         kinematics={kinematics}
@@ -1485,6 +1865,8 @@ export function ExplorationStage({
         aimWorld={aimWorld}
         flashlightOn={flashlightOn}
         radioOpen={radioOpen}
+        cameraModeActive={cameraMode}
+        cassetteOpen={cassetteOpen}
         radioNear866={(radioOpen && radioNear866) || carrierResonanceActive}
         carrierResonanceActive={carrierResonanceActive}
         hasRadio={hasRadio}
@@ -1496,14 +1878,26 @@ export function ExplorationStage({
         speakerId={speakerId}
         npcAnchor={scene.npcAnchor ?? null}
         npcFacingLeft={kinematics.x < (scene.npcAnchor?.x ?? 52)}
-        npcEmote={vossEmote}
-        dialogueOpen={overlay === 'dialogue'}
+        npcEmote={npcAwareness.emote}
+        npcIdleActivity={npcAwareness.idleActivity}
+        npcLookYaw={npcAwareness.lookYaw}
+        npcLookPitch={npcAwareness.lookPitch}
+        npcAnomalyFlinch={npcAwareness.reactingToAnomaly ? 1 : 0}
+        dialogueOpen={overlay === 'dialogue' || walkingConvoActive}
         dialogueFinished={dialogueFinished}
         puzzleAnchor={scene.puzzleAnchor}
         puzzleSolved={puzzleProg.solved}
         exits={scene.exits}
         goalPoint={activeGoal}
         anomalyIntensity={activeAnomaly ? 0.85 : radioNear866 ? 0.55 : 0}
+        activeAnomalyKind={activeAnomaly?.visualKind ?? null}
+        temporalCompareEra={temporalCompareEra}
+        cycleCount={cycleCount}
+        tensionLevel={tensionLevel}
+        dialogueBeat={dialogueTranscriptCount}
+        presentEvidencePulse={presentEvidenceActive}
+        evidenceReaction={presentEvidenceActive ? evidenceReactionTone : null}
+        reflectivePauseActive={reflectivePauseActive}
         reducedMotion={reducedMotion}
         flashSensitivity={flashSensitivity}
         paused={modalBlocked || tabHidden || openingActive}
@@ -1628,6 +2022,7 @@ export function ExplorationStage({
         flashlightOn={flashlightOn}
         radioOpen={radioOpen}
         cassetteOpen={cassetteOpen}
+        cameraOpen={cameraMode}
         availableTapesCount={availableTapesCount}
         briefOpen={overlay === 'brief'}
         directoryOpen={directoryOpen}
@@ -1639,10 +2034,14 @@ export function ExplorationStage({
         dialogueFinished={dialogueFinished}
         canReplayOpening={isS1E1 && canReplayOpening}
         onReplayOpening={triggerOpeningReplay}
+        supportedCompareEras={temporalSpec.supportedEras}
+        activeCompareEra={temporalCompareEra}
+        onCycleCompareEra={handleCycleCompareEra}
         onToggleFlashlight={onToggleFlashlight}
         onTriggerPulse={onTriggerPulse}
         onToggleRadio={onToggleRadio}
         onToggleCassette={onToggleCassette}
+        onToggleCamera={() => setCameraMode((prev) => !prev)}
         onToggleBrief={() => setOverlay((o) => (o === 'brief' ? 'none' : 'brief'))}
         onToggleDirectory={() => setDirectoryOpen((d) => !d)}
         onOpenCaseFile={onOpenCaseFile}
@@ -1887,6 +2286,226 @@ export function ExplorationStage({
         </div>
       )}
 
+      {/* NON-CANONICAL TEMPORAL ECHO LENS COMPARISON BAR (v1.39.0) */}
+      {temporalCompareEra !== null && overlay === 'none' && !openingActive && (
+        <div
+          data-stage-ui="true"
+          role="region"
+          aria-label="Temporal Echo Lens Field Observation"
+          className="absolute top-16 right-3 left-3 z-32 mx-auto max-w-xl border border-[#4a8584]/70 bg-[#070d14]/92 px-3.5 py-2.5 shadow-2xl"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 font-mono text-[10px] tracking-[0.14em] text-[#8be3df]">
+              <History className="h-3.5 w-3.5 shrink-0" />
+              <span>
+                ECHO LENS · {temporalCompareEra} · OPTIONAL FIELD OBSERVATION · NON-CANONICAL
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setTemporalCompareEra(null)}
+              className="border border-[#2c444b] bg-[#0d1920] px-2 py-0.5 font-mono text-[10px] text-[#cde8e6] hover:border-[#8be3df]"
+            >
+              Return to {episode.year}
+            </button>
+          </div>
+          <p className={`mt-1 text-[#d4dfe9] ${largeText ? 'text-sm leading-relaxed' : 'text-xs leading-relaxed'}`}>
+            {temporalSpec.structuralNotesByEra[temporalCompareEra] ??
+              ERA_VISUAL_CONDITIONS[temporalCompareEra].fieldComparisonNote}
+          </p>
+        </div>
+      )}
+
+      {/* 1986 SLR FIELD PHOTOGRAPHY VIEWFINDER (v1.42.0) */}
+      {cameraMode && overlay === 'none' && !openingActive && !closeUpHotspot && (
+        <div
+          data-stage-ui="true"
+          role="region"
+          aria-label="1986 SLR Field Camera Viewfinder"
+          className="pointer-events-none absolute inset-0 z-32 flex flex-col justify-between p-3 sm:p-5"
+        >
+          {/* Optical 35mm Reticle Framing */}
+          <div className="pointer-events-none relative mx-auto mt-12 h-24 w-full max-w-2xl border border-[#eab867]/35">
+            <div className="absolute top-0 left-0 h-4 w-4 border-t-2 border-l-2 border-[#eab867]" />
+            <div className="absolute top-0 right-0 h-4 w-4 border-t-2 border-r-2 border-[#eab867]" />
+            <div className="absolute bottom-0 left-0 h-4 w-4 border-b-2 border-l-2 border-[#eab867]" />
+            <div className="absolute bottom-0 right-0 h-4 w-4 border-b-2 border-r-2 border-[#eab867]" />
+            <div className="absolute top-1/2 left-1/2 h-5 w-5 -translate-x-1/2 -translate-y-1/2 rounded-full border border-[#eab867]/60" />
+            <span className="absolute top-1.5 left-2 bg-[#06090e]/85 px-1.5 py-0.5 font-mono text-[9px] tracking-[0.16em] text-[#f3d18d]">
+              SLR 35MM · {episode.year} · ASA 400
+              {temporalCompareEra && temporalCompareEra !== episode.year
+                ? ` · ECHO ${temporalCompareEra}`
+                : ''}
+            </span>
+            <span className="absolute top-1.5 right-2 bg-[#06090e]/85 px-1.5 py-0.5 font-mono text-[9px] text-[#8fd8d4]">
+              {(state.signalOs?.fieldPhotos?.length ?? 0)} FRAME(S) SAVED
+            </span>
+          </div>
+
+          {shutterFlashActive && (
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-0 bg-white/30 transition-opacity duration-150"
+            />
+          )}
+
+          {/* Viewfinder Capture Controls */}
+          <div className="pointer-events-auto mx-auto mb-12 w-full max-w-2xl border border-[#3a4859] bg-[#080d14]/96 p-3 shadow-2xl space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 font-mono text-[10px] tracking-[0.14em] text-[#eab867]">
+                <Camera className="h-3.5 w-3.5" />
+                <span>FIELD CAMERA · {scene.title.toUpperCase()}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setCameraMode(false)}
+                className="inline-flex items-center gap-1 border border-[#2b3748] bg-[#101722] px-2 py-0.5 font-mono text-[10px] text-[#cbd5e1] hover:border-[#eab867]"
+              >
+                <X className="h-3 w-3" />
+                Lower Camera [Esc]
+              </button>
+            </div>
+
+            <p className="font-mono text-[10px] text-[#8fa0b3]">
+              {CANONICAL_PHOTO_RULE_NOTICE}
+            </p>
+
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-[1fr_1fr_auto]">
+              <label className="block">
+                <span className="mb-1 block font-mono text-[9px] tracking-wider text-[#8fa0b3]">
+                  FRAMED SUBJECT
+                </span>
+                <select
+                  value={selectedPhotoTargetId}
+                  onChange={(e) => setSelectedPhotoTargetId(e.target.value)}
+                  className="w-full border border-[#2b3849] bg-[#0b1119] px-2 py-1.5 font-mono text-[11px] text-[#e2e8f0] focus:border-[#eab867] focus:outline-none"
+                >
+                  {designatedPhotoTargets.map((tgt) => (
+                    <option key={tgt.id} value={tgt.id}>
+                      {tgt.kind === 'temporal_anomaly' ? '[ANOMALY] ' : '[EVIDENCE] '}
+                      {tgt.title}
+                    </option>
+                  ))}
+                  <option value="scene_general">
+                    [SNAPSHOT] General Scene Frame · {scene.title}
+                  </option>
+                </select>
+              </label>
+
+              <label className="block">
+                <span className="mb-1 block font-mono text-[9px] tracking-wider text-[#8fa0b3]">
+                  INVESTIGATOR MARGIN NOTE (OPTIONAL)
+                </span>
+                <input
+                  type="text"
+                  maxLength={140}
+                  value={photoNoteDraft}
+                  onChange={(e) => setPhotoNoteDraft(e.target.value)}
+                  placeholder="Chalk angle, lamp reflection, time mark..."
+                  className="w-full border border-[#2b3849] bg-[#0b1119] px-2 py-1.5 text-[11px] text-[#e2e8f0] placeholder:text-[#5b6a7c] focus:border-[#eab867] focus:outline-none"
+                />
+              </label>
+
+              <div className="flex items-end">
+                <button
+                  type="button"
+                  onClick={triggerShutterCapture}
+                  className="inline-flex min-h-[34px] w-full items-center justify-center gap-1.5 border border-[#eab867] bg-[#d99b43] px-3 py-1.5 font-mono text-[11px] font-semibold tracking-wider text-[#07090d] hover:bg-[#f0c77c] sm:w-auto"
+                >
+                  <Camera className="h-3.5 w-3.5" />
+                  Expose Frame
+                </button>
+              </div>
+            </div>
+
+            {lastPhotoFeedback && (
+              <div className="flex flex-wrap items-center justify-between gap-2 border border-[#325154] bg-[#09161a] px-2.5 py-2">
+                <div className="min-w-0 flex-1">
+                  <p className="font-mono text-[10px] font-semibold text-[#9be0b5]">
+                    {lastPhotoFeedback.notice}
+                  </p>
+                  <p className="truncate text-[11px] text-[#d4dde8]">
+                    {lastPhotoFeedback.entry.subjectTitle} · {lastPhotoFeedback.entry.caption}
+                  </p>
+                </div>
+                {onOpenPhotoLab && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      soundEngine.playClick();
+                      setCameraMode(false);
+                      onOpenPhotoLab();
+                    }}
+                    className="shrink-0 border border-[#5ba4a4] bg-[#0d2428] px-2.5 py-1 font-mono text-[10px] text-[#a5efe8] hover:bg-[#14353b]"
+                  >
+                    Inspect in Photo Lab →
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* NON-CANONICAL OPTIONAL INVESTIGATOR FIELD REFLECTION (v1.40.0) */}
+      {activeFieldReflection &&
+        overlay === 'none' &&
+        !openingActive &&
+        !closeUpHotspot &&
+        !activeDiscovery &&
+        !activePropNote && (
+          <div
+            data-stage-ui="true"
+            role="status"
+            className="absolute right-3 bottom-16 left-3 z-30 max-w-md border border-[#3a4a5e]/80 bg-[#070b11]/92 px-3.5 py-2.5 shadow-xl sm:right-auto sm:left-4"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-mono text-[9px] tracking-[0.16em] text-[#eab867]">
+                {activeFieldReflection.label}
+              </span>
+              <button
+                type="button"
+                aria-label="Dismiss field reflection"
+                onClick={() => setActiveFieldReflection(null)}
+                className="p-0.5 text-[#8ea0b2] hover:text-[#f1f5f9]"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+            <p className={`mt-1 text-[#d6e0eb] ${largeText ? 'text-sm leading-relaxed' : 'text-xs leading-relaxed'}`}>
+              {activeFieldReflection.text}
+            </p>
+          </div>
+        )}
+
+      {/* NON-MODAL WALK & TALK BAR (v1.40.0) */}
+      {walkingConvoActive && overlay === 'none' && hasDialogue && !openingActive && (
+        <div
+          data-stage-ui="true"
+          className="absolute bottom-14 left-3 z-32 flex flex-wrap items-center gap-2 border border-[#4a3a22] bg-[#0a0f16]/94 px-3 py-1.5 shadow-lg sm:bottom-13"
+        >
+          <MessageSquare className="h-3.5 w-3.5 text-[#eab867]" />
+          <span className="font-mono text-[10px] tracking-[0.1em] text-[#e8d5b2]">
+            Walk &amp; Talk with {speakerName} · Move freely
+          </span>
+          <button
+            type="button"
+            onClick={() => setOverlay('dialogue')}
+            className="border border-[#eab867]/60 bg-[#1a150c] px-2 py-0.5 font-mono text-[10px] text-[#f3dfb7] hover:bg-[#eab867]/20"
+          >
+            Re-open Choices [E]
+          </button>
+          <button
+            type="button"
+            aria-label="End Walk & Talk"
+            onClick={() => setWalkingConvoActive(false)}
+            className="p-0.5 text-[#939fae] hover:text-[#f0f4f8]"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
+
       {/* POST-86.6 FM CARRIER LOCK CASSETTE PROMPT */}
       {isS1E1 && carrierSolvedPrompt && overlay === 'none' && !closeUpHotspot && !activeDiscovery && (
         <div className="pointer-events-none absolute inset-x-3 bottom-16 z-35 mx-auto max-w-lg">
@@ -1952,14 +2571,30 @@ export function ExplorationStage({
                 </div>
               </div>
             </div>
-            <button
-              type="button"
-              onClick={() => setOverlay('none')}
-              className="inline-flex items-center gap-1 border border-[#2c3849] bg-[#101620] px-2.5 py-1 font-mono text-[10px] text-[#cbd5e1] hover:border-[#eab867]"
-            >
-              <X className="h-3.5 w-3.5" />
-              Back to Scene
-            </button>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setWalkingConvoActive(true);
+                  setOverlay('none');
+                }}
+                className="inline-flex items-center gap-1 border border-[#4b3c25] bg-[#16120b] px-2.5 py-1 font-mono text-[10px] text-[#eab867] hover:border-[#eab867]"
+              >
+                <MessageSquare className="h-3.5 w-3.5" />
+                Continue in Field · Walk &amp; Talk
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setWalkingConvoActive(false);
+                  setOverlay('none');
+                }}
+                className="inline-flex items-center gap-1 border border-[#2c3849] bg-[#101620] px-2.5 py-1 font-mono text-[10px] text-[#cbd5e1] hover:border-[#eab867]"
+              >
+                <X className="h-3.5 w-3.5" />
+                Back to Scene
+              </button>
+            </div>
           </div>
           {renderDialogueContent()}
         </div>
@@ -2033,6 +2668,30 @@ export function ExplorationStage({
                     )}
                   </div>
                   {renderNarrativeBlocks()}
+                  <div className="border-t border-[#1b2432] pt-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-mono text-[10px] tracking-[0.14em] text-[#eab867]">
+                        {FIELD_REFLECTION_CANON_NOTICE}
+                      </span>
+                      <span className="font-mono text-[10px] text-[#788696]">
+                        {savedFieldJournalNote.length}/420
+                      </span>
+                    </div>
+                    <p className="mt-1 text-xs text-[#9fb0c2]">
+                      {JOURNAL_REFLECTION_PROMPTS[episode.id] ??
+                        'Record an optional spatial observation from this scene.'}
+                    </p>
+                    {onSaveFieldJournalNote && (
+                      <textarea
+                        value={savedFieldJournalNote}
+                        maxLength={420}
+                        rows={3}
+                        onChange={(e) => onSaveFieldJournalNote(episode.id, e.target.value)}
+                        placeholder="Optional margin note (non-canonical field observation)..."
+                        className="mt-2 w-full border border-[#263244] bg-[#070b11] px-2.5 py-2 text-xs text-[#e2e8f0] placeholder:text-[#5c6c7e] focus:border-[#eab867] focus:outline-none"
+                      />
+                    )}
+                  </div>
                 </div>
               )}
             </div>

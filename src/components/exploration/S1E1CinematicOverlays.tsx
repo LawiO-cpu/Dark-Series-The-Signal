@@ -751,8 +751,33 @@ export function HotspotInspectionCloseUp({
       ? 'radio'
       : hotspot.id === 'hs_s1e1_token'
       ? 'token'
-      : hotspot.id === 'hs_s1e1_chalk'
+      : hotspot.id === 'hs_s1e1_chalk' ||
+        hotspot.id === 'hs_s2e5_chalk' ||
+        hotspot.id === 'hs_s1e3_scratch'
       ? 'chalk'
+      : hotspot.id === 'hs_s1e2_cassette' ||
+        hotspot.id === 'hs_s2e5_reel' ||
+        hotspot.id === 'hs_s3e4_voice'
+      ? 'cassette'
+      : hotspot.id === 'hs_s1e2_map' ||
+        hotspot.id === 'hs_s1e5_stub' ||
+        hotspot.id === 'hs_s2e2_diary' ||
+        hotspot.id === 'hs_s3e1_ledger'
+      ? 'notebook'
+      : hotspot.id === 'hs_s1e3_carving'
+      ? 'key'
+      : hotspot.id === 'hs_s1e3_spool' || hotspot.id === 'hs_s3e5_coil'
+      ? 'spool'
+      : hotspot.id === 'hs_s1e4_pass' || hotspot.id === 'hs_s3e2_tag'
+      ? 'pass'
+      : hotspot.id === 'hs_s2e3_lantern'
+      ? 'flashlight'
+      : hotspot.id === 'hs_s2e4_frame_a' ||
+        hotspot.id === 'hs_s1e4_plate' ||
+        hotspot.id === 'hs_s3e3_xray'
+      ? 'negatives'
+      : hotspot.id === 'hs_s1e5_watch'
+      ? 'compass'
       : null;
 
   return (
@@ -764,11 +789,12 @@ export function HotspotInspectionCloseUp({
     >
       <div className="max-h-full w-full max-w-xl overflow-y-auto cockpit-scroll border border-[#344354] bg-[#0a0f16] shadow-[0_24px_70px_rgba(0,0,0,0.9)]">
         {/* Close-up Macro Artwork or Interactive 3D Object Frame */}
-        <div className="relative h-48 w-full overflow-hidden border-b border-[#1d2734] bg-[#060a0f] sm:h-56">
+        <div className="relative h-56 w-full overflow-hidden border-b border-[#1d2734] bg-[#060a0f] sm:h-64">
           {threeKind ? (
             <EvidenceThreeViewer
               kind={threeKind}
               year={year}
+              clueCallout={hotspot.puzzleClue}
               fallback={<HotspotMacroArtwork hotspot={hotspot} year={year} />}
             />
           ) : (

@@ -31,10 +31,45 @@ export interface CharacterRig3D {
   flashlightProp: THREE.Group;
   flashlightBeamOrigin: THREE.Object3D;
   radioProp: THREE.Group;
+  evidenceProp: THREE.Group;
+  cameraProp: THREE.Group;
+  notebookProp: THREE.Group;
+  cassetteProp: THREE.Group;
+  compassProp: THREE.Group;
   headAnchorWorld: THREE.Object3D;
   contactShadow: THREE.Mesh;
   materialsToDispose: THREE.Material[];
   geometriesToDispose: THREE.BufferGeometry[];
+}
+
+export interface CharacterBodyProportions {
+  heightScale: number;
+  chestWidthScale: number;
+  shortJacket: boolean;
+}
+
+export function getCharacterBodyProportions(id: CharacterArchetypeId): CharacterBodyProportions {
+  switch (id) {
+    case 'voss':
+      return { heightScale: 1.05, chestWidthScale: 1.1, shortJacket: false };
+    case 'emil':
+      return { heightScale: 1.01, chestWidthScale: 1.06, shortJacket: false };
+    case 'lukas':
+      return { heightScale: 1.02, chestWidthScale: 0.99, shortJacket: false };
+    case 'jonas':
+      return { heightScale: 1.03, chestWidthScale: 1.14, shortJacket: false };
+    case 'operator':
+      return { heightScale: 1.02, chestWidthScale: 1.02, shortJacket: false };
+    case 'maren':
+      return { heightScale: 0.96, chestWidthScale: 0.97, shortJacket: false };
+    case 'hannah':
+      return { heightScale: 0.95, chestWidthScale: 0.94, shortJacket: true };
+    case 'daniel':
+      return { heightScale: 0.87, chestWidthScale: 0.92, shortJacket: true };
+    case 'investigator':
+    default:
+      return { heightScale: 1.0, chestWidthScale: 1.05, shortJacket: false };
+  }
 }
 
 function getCoatHex(id: CharacterArchetypeId, year: YearKey): number {
@@ -73,6 +108,10 @@ function getHairHex(id: CharacterArchetypeId, year: YearKey): number {
       return 0x291a20;
     case 'daniel':
       return 0x2e231c;
+    case 'lukas':
+      return 0x362b22;
+    case 'jonas':
+      return 0x252a30;
     case 'operator':
       return 0x17242b;
     default:
@@ -81,23 +120,7 @@ function getHairHex(id: CharacterArchetypeId, year: YearKey): number {
 }
 
 function getHeightScale(id: CharacterArchetypeId): number {
-  switch (id) {
-    case 'voss':
-      return 1.05;
-    case 'emil':
-      return 1.01;
-    case 'operator':
-      return 1.02;
-    case 'maren':
-      return 0.96;
-    case 'hannah':
-      return 0.95;
-    case 'daniel':
-      return 0.87;
-    case 'investigator':
-    default:
-      return 1.0;
-  }
+  return getCharacterBodyProportions(id).heightScale;
 }
 
 /**
@@ -238,7 +261,8 @@ export function buildCharacterRig3D(
   torso.position.y = 0.06;
   pelvis.add(torso);
 
-  const chestWidthScale = archetype === 'daniel' || archetype === 'hannah' ? 0.94 : 1.08;
+  const proportions = getCharacterBodyProportions(archetype);
+  const chestWidthScale = proportions.chestWidthScale;
   const chestGeo = trackGeo(new THREE.CylinderGeometry(0.185, 0.145, 0.42, 6));
   const chestMesh = new THREE.Mesh(chestGeo, coatMat);
   chestMesh.scale.set(chestWidthScale, 1, 0.72);
@@ -247,8 +271,8 @@ export function buildCharacterRig3D(
   chestMesh.receiveShadow = true;
   torso.add(chestMesh);
 
-  // Longer trench coat for Investigator, Voss, Maren, Operator; shorter jacket for Daniel/Hannah
-  const isShortJacket = archetype === 'daniel' || archetype === 'hannah';
+  // Longer trench coat for Investigator, Voss, Maren, Lukas, Jonas, Operator; shorter jacket for Daniel/Hannah
+  const isShortJacket = proportions.shortJacket;
   const coatSkirtGeo = trackGeo(
     new THREE.CylinderGeometry(0.155, isShortJacket ? 0.185 : 0.225, isShortJacket ? 0.18 : 0.34, 6, 1, true)
   );
@@ -335,6 +359,37 @@ export function buildCharacterRig3D(
     pack.position.set(0, 0.22, -0.14);
     pack.castShadow = castShadow;
     torso.add(pack);
+  } else if (archetype === 'lukas') {
+    // 1953 Surveyor utility harness + slung cylindrical blueprint tube + brass plumb bob
+    const harness = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.035, 0.44, 0.03)), mats.leather);
+    harness.position.set(0, 0.22, 0.115);
+    harness.rotation.z = -0.55;
+    torso.add(harness);
+
+    const blueprintTube = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.044, 0.044, 0.56, 7)), mats.paper);
+    blueprintTube.position.set(-0.04, 0.22, -0.15);
+    blueprintTube.rotation.z = -0.58;
+    blueprintTube.castShadow = castShadow;
+    torso.add(blueprintTube);
+
+    const plumbBob = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(0.022, 0.048, 5)), mats.brass);
+    plumbBob.rotation.x = Math.PI;
+    plumbBob.position.set(0.12, 0.08, 0.1);
+    torso.add(plumbBob);
+  } else if (archetype === 'jonas') {
+    // Heavy storm parka high collar & utility waist lamp pack
+    const collarCowl = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.145, 0.175, 0.12, 7, 1, true)), coatMat);
+    collarCowl.position.set(0, 0.43, -0.01);
+    torso.add(collarCowl);
+
+    const belt = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.165, 0.165, 0.045, 6)), mats.leather);
+    belt.scale.set(chestWidthScale, 1, 0.74);
+    belt.position.y = 0.04;
+    torso.add(belt);
+
+    const pocketLamp = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.075, 0.11, 0.06)), mats.rustedMetal);
+    pocketLamp.position.set(0.17, 0.04, 0.04);
+    torso.add(pocketLamp);
   } else if (archetype === 'operator') {
     // Translucent temporal carrier arc + chest telemetry node
     const chestNode = new THREE.Mesh(trackGeo(new THREE.OctahedronGeometry(0.032, 0)), mats.temporalCorruption);
@@ -476,6 +531,20 @@ export function buildCharacterRig3D(
     const hatCrown = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.1, 0.115, 0.08, 7)), coatMat);
     hatCrown.position.set(0, 0.265, 0);
     headGroup.add(hatCrown);
+  } else if (archetype === 'lukas') {
+    // Surveyor cloth cap & visor
+    const cap = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.115, 0.122, 0.065, 7)), coatMat);
+    cap.position.set(0, 0.23, 0);
+    headGroup.add(cap);
+    const brim = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.16, 0.016, 0.09)), mats.leather);
+    brim.position.set(0, 0.205, 0.095);
+    brim.rotation.x = 0.12;
+    headGroup.add(brim);
+  } else if (archetype === 'jonas') {
+    // Dropped storm hood frame + weathered brow
+    const hoodShell = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.138, 0.155, 0.19, 7, 1, true, -2.1, 4.2)), coatMat);
+    hoodShell.position.set(0, 0.16, -0.02);
+    headGroup.add(hoodShell);
   }
 
   const headAnchorWorld = new THREE.Object3D();
@@ -558,6 +627,81 @@ export function buildCharacterRig3D(
   radioAntenna.position.set(0.028, 0.16, 0);
   radioProp.add(radioAntenna);
 
+  // Right-hand Manila Evidence Folio / Document Prop (shown during present_evidence beats)
+  const evidenceProp = new THREE.Group();
+  evidenceProp.position.set(0, -0.22, 0.04);
+  evidenceProp.rotation.x = -0.35;
+  evidenceProp.visible = false;
+  rightArm.elbow.add(evidenceProp);
+
+  const folioMesh = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.14, 0.18, 0.022)), mats.paper);
+  evidenceProp.add(folioMesh);
+  const folioSeal = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.045, 0.032, 0.026)), mats.brass);
+  folioSeal.position.set(0.02, -0.02, 0.004);
+  evidenceProp.add(folioSeal);
+
+  // Right-hand 1986 SLR Field Camera prop
+  const cameraProp = new THREE.Group();
+  cameraProp.position.set(-0.02, -0.22, 0.05);
+  cameraProp.visible = false;
+  rightArm.elbow.add(cameraProp);
+
+  const camBody = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.11, 0.068, 0.042)), mats.leather);
+  cameraProp.add(camBody);
+  const camTop = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.112, 0.018, 0.044)), mats.paintedSteelBike);
+  camTop.position.y = 0.036;
+  cameraProp.add(camTop);
+  const camLens = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.028, 0.03, 0.055, 8)), mats.brass);
+  camLens.rotation.x = Math.PI / 2;
+  camLens.position.set(0, -0.002, 0.045);
+  cameraProp.add(camLens);
+
+  // Right-hand Investigation Field Notebook prop
+  const notebookProp = new THREE.Group();
+  notebookProp.position.set(-0.02, -0.22, 0.04);
+  notebookProp.rotation.x = -0.45;
+  notebookProp.visible = false;
+  rightArm.elbow.add(notebookProp);
+
+  const nbCover = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.15, 0.19, 0.016)), mats.leather);
+  notebookProp.add(nbCover);
+  const nbPage = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.135, 0.17, 0.018)), mats.paper);
+  nbPage.position.z = 0.005;
+  notebookProp.add(nbPage);
+  const nbPen = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.006, 0.005, 0.14, 5)), mats.brass);
+  nbPen.rotation.z = 0.35;
+  nbPen.position.set(0.02, 0.01, 0.018);
+  notebookProp.add(nbPen);
+
+  // Right-hand Portable Cassette Recorder prop
+  const cassetteProp = new THREE.Group();
+  cassetteProp.position.set(0, -0.22, 0.04);
+  cassetteProp.visible = false;
+  rightArm.elbow.add(cassetteProp);
+
+  const casBody = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.11, 0.14, 0.04)), mats.analogueElectronics);
+  cassetteProp.add(casBody);
+  const casWin = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(0.07, 0.042)), mats.paper);
+  casWin.position.set(0, 0.02, 0.022);
+  cassetteProp.add(casWin);
+
+  // Right-hand Brass Pocket Compass prop
+  const compassProp = new THREE.Group();
+  compassProp.position.set(0, -0.22, 0.04);
+  compassProp.visible = false;
+  rightArm.elbow.add(compassProp);
+
+  const compRing = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.052, 0.052, 0.02, 10)), mats.brass);
+  compRing.rotation.x = Math.PI / 2;
+  compassProp.add(compRing);
+  const compDial = new THREE.Mesh(trackGeo(new THREE.CircleGeometry(0.042, 10)), mats.paper);
+  compDial.position.z = 0.011;
+  compassProp.add(compDial);
+  const compNeedle = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.008, 0.058, 0.006)), mats.radioCyanGlow);
+  compNeedle.position.z = 0.014;
+  compNeedle.rotation.z = 0.35;
+  compassProp.add(compNeedle);
+
   return {
     root,
     pelvis,
@@ -576,6 +720,11 @@ export function buildCharacterRig3D(
     flashlightProp,
     flashlightBeamOrigin,
     radioProp,
+    evidenceProp,
+    cameraProp,
+    notebookProp,
+    cassetteProp,
+    compassProp,
     headAnchorWorld,
     contactShadow,
     materialsToDispose,

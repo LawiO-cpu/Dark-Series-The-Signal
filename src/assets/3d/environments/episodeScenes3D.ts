@@ -1,10 +1,11 @@
 import * as THREE from 'three';
-import type { GraphicsPreset, YearKey } from '../../../types/game';
+import type { GraphicsPreset, PsychologicalEventKind, YearKey } from '../../../types/game';
 import type { ScenePropStates } from '../../../components/visuals/SceneAtmosphere';
 import type { PainterlyBackdropSet } from '../../atmosphere/painterlyBackdrops';
 import { createPainterlyBackdrops, getEraAtmospherePalette } from '../../atmosphere/painterlyBackdrops';
 import type { NoirMaterialLibrary } from '../materials/noirMaterials';
 import { buildAtmosphereSystem3D } from '../atmosphere/atmosphereSystem3D';
+import type { TemporalMorphState } from './temporalMorph3D';
 import { buildDeskGroup3D, buildInstrumentUnit3D, buildInteriorShell3D, SceneBuilderTracker } from './roomProps3D';
 import { buildRiverRoadScene3D } from './riverRoadScene3D';
 import { worldPctTo3D } from './worldCoords3D';
@@ -33,6 +34,9 @@ export interface UnifiedSceneUpdateParams {
   puzzleSolved: boolean;
   inspectedIds: string[];
   propStates?: ScenePropStates;
+  temporalMorph?: TemporalMorphState;
+  cycleCount?: number;
+  activeAnomalyKind?: PsychologicalEventKind | null;
 }
 
 export interface UnifiedScene3DHandle {
@@ -214,6 +218,10 @@ export function buildEpisodeScene3D(opts: BuildEpisodeSceneOptions): UnifiedScen
           flashSensitivity: u.flashSensitivity,
           thunderPulse: u.thunderPulse,
           puzzleSolved: u.puzzleSolved,
+          inspectedIds: u.inspectedIds,
+          temporalMorph: u.temporalMorph,
+          cycleCount: u.cycleCount,
+          activeAnomalyKind: u.activeAnomalyKind,
         }),
       dispose: s1.dispose,
     };

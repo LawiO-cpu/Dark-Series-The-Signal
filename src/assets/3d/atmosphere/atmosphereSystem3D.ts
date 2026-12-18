@@ -6,6 +6,11 @@ import {
   type PainterlyBackdropSet,
 } from '../../atmosphere/painterlyBackdrops';
 import type { NoirMaterialLibrary } from '../materials/noirMaterials';
+import {
+  buildFrequencyMotif3D,
+  ERA_VISUAL_CONDITIONS,
+  type TemporalMorphState,
+} from '../environments/temporalMorph3D';
 
 export interface AtmosphereSystemConfig {
   seed: number;
@@ -33,6 +38,7 @@ export interface AtmosphereSystem3DHandle {
     reducedMotion: boolean;
     flashSensitivity: boolean;
     thunderPulse: number;
+    temporalMorph?: TemporalMorphState;
   }) => void;
   dispose: () => void;
 }
@@ -226,46 +232,31 @@ export function buildAtmosphereSystem3D(
     group.add(sparkLight);
   }
 
-  // 7. Geometric Temporal Corruption & Violet Interference Shards
+  // 7. Signature 86.6 MHz Low-Poly Temporal Noir Frequency Motif
   const anomalyGroup = new THREE.Group();
   anomalyGroup.position.copy(anomalyCenter);
   anomalyGroup.visible = baseAnomalyLevel > 0.05;
   group.add(anomalyGroup);
 
-  const anomalyShards: THREE.Mesh[] = [];
-  const shardGeo = trackGeo(new THREE.OctahedronGeometry(0.16, 0));
-  for (let i = 0; i < 6; i++) {
-    const useViolet = i % 2 === 1 || baseAnomalyLevel >= 0.45;
-    const sh = new THREE.Mesh(shardGeo, useViolet ? mats.temporalCorruption : mats.anomalyShard);
-    const a = (i / 6) * Math.PI * 2;
-    sh.position.set(Math.cos(a) * 0.9, Math.sin(a * 2) * 0.35, Math.sin(a) * 0.5);
-    anomalyGroup.add(sh);
-    anomalyShards.push(sh);
-  }
+  const frequencyMotif = buildFrequencyMotif3D(pal.anomalyHex, 0.95);
+  anomalyGroup.add(frequencyMotif.group);
 
-  const wireRingGeo = trackGeo(new THREE.WireframeGeometry(new THREE.IcosahedronGeometry(1.1, 0)));
-  const wireRingMat = trackMat(
-    new THREE.LineBasicMaterial({
-      color: baseAnomalyLevel >= 0.45 ? 0x9b7ee0 : pal.anomalyHex,
-      transparent: true,
-      opacity: 0.46,
-    })
-  );
-  const anomalyWireframe = new THREE.LineSegments(wireRingGeo, wireRingMat);
-  anomalyGroup.add(anomalyWireframe);
+  const _srcColor = new THREE.Color();
+  const _dstColor = new THREE.Color();
 
   return {
     group,
-    update: ({
-      timeSec,
-      dt,
-      anomalyIntensity,
-      radioNear866,
-      carrierResonanceActive,
-      reducedMotion,
-      flashSensitivity,
-      thunderPulse,
-    }) => {
+    update: (params) => {
+      const {
+        timeSec,
+        dt,
+        anomalyIntensity,
+        radioNear866,
+        carrierResonanceActive,
+        reducedMotion,
+        flashSensitivity,
+        thunderPulse,
+      } = params;
       if (!reducedMotion) {
         for (let i = 0; i < mistPlanes.length; i++) {
           const m = mistPlanes[i];
@@ -342,25 +333,51 @@ export function buildAtmosphereSystem3D(
       }
 
       const effAnomaly = Math.max(baseAnomalyLevel, anomalyIntensity);
-      const showAnomaly = effAnomaly > 0.05 || radioNear866 || carrierResonanceActive;
+      const tm = params.temporalMorph;
+      if (tm && tm.morphWeight > 0.01) {
+        const dstCond = ERA_VISUAL_CONDITIONS[tm.targetEra];
+        _srcColor.setHex(0xffffff);
+        _dstColor.setHex(
+          dstCond.era === 1920
+            ? 0xf3d7b3
+            : dstCond.era === 1953
+            ? 0xbce3e1
+            : dstCond.era === 2019
+            ? 0xb9d7f5
+            : dstCond.era === 2052
+            ? 0xe2a8a0
+            : 0xffffff
+        );
+        skyMat.color.copy(_srcColor).lerp(_dstColor, tm.morphWeight);
+      } else {
+        skyMat.color.setHex(0xffffff);
+      }
+
+      const motifStrength = Math.max(
+        effAnomaly,
+        radioNear866 ? 0.55 : 0,
+        carrierResonanceActive ? 0.85 : 0,
+        tm?.carrierWaveStrength ?? 0
+      );
+      const showAnomaly = motifStrength > 0.05;
       anomalyGroup.visible = showAnomaly;
       if (showAnomaly) {
-        const speed = reducedMotion ? 0 : carrierResonanceActive ? 1.45 : 0.65;
-        anomalyGroup.rotation.y += dt * speed * 0.38;
-        anomalyWireframe.rotation.x += dt * speed * 0.32;
-        for (let i = 0; i < anomalyShards.length; i++) {
-          const sh = anomalyShards[i];
-          const a = (i / anomalyShards.length) * Math.PI * 2 + (reducedMotion ? 0 : timeSec * speed * 0.65);
-          const rad = 0.8 + (reducedMotion ? 0 : Math.sin(timeSec * 2 + i) * 0.14);
-          sh.position.set(Math.cos(a) * rad, Math.sin(a * 2 + timeSec * speed) * 0.35, Math.sin(a) * 0.5);
-          if (!reducedMotion) {
-            sh.rotation.y += dt * 1.1;
-            sh.rotation.x += dt * 0.7;
-          }
-        }
+        const targetAccent = tm ? ERA_VISUAL_CONDITIONS[tm.targetEra].lampHex : pal.anomalyHex;
+        frequencyMotif.update({
+          timeSec,
+          dt,
+          strength: motifStrength,
+          displacementAmp: tm?.displacementAmplitude ?? (reducedMotion || flashSensitivity ? 0 : 0.06),
+          echoVisibility: tm?.echoVisibility ?? motifStrength * 0.65,
+          accentHex: targetAccent,
+          reducedMotion,
+          flashSensitivity,
+          secondCycleActive: tm?.secondCycleActive,
+        });
       }
     },
     dispose: () => {
+      frequencyMotif.dispose();
       geos.forEach((g) => g.dispose());
       texMats.forEach((m) => m.dispose());
     },

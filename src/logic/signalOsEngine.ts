@@ -22,11 +22,13 @@ import { CONTRADICTIONS, EVIDENCE_NODES, TIMELINE_EVENTS } from '../data/world';
 import { isSecondCycleActive } from './characterEngine';
 import type {
   EpisodeDef,
+  FieldPhotoEntry,
   GameState,
   SignalOsClearance,
   SignalOsResolvedTheme,
   SignalOsSettings,
   SignalOsState,
+  YearKey,
 } from '../types/game';
 
 export const DEFAULT_SIGNAL_OS_SETTINGS: SignalOsSettings = {
@@ -64,6 +66,7 @@ export function createInitialSignalOsState(): SignalOsState {
     audioAnalyzedIds: [],
     photoMarkersFound: [],
     photoAnnotations: {},
+    fieldPhotos: [],
     surveillanceFlaggedIds: [],
     scannerBookmarks: [86.6],
     recordedSignals: [],
@@ -75,6 +78,53 @@ export function createInitialSignalOsState(): SignalOsState {
     flaggedDocs: [],
     settings: { ...DEFAULT_SIGNAL_OS_SETTINGS },
   };
+}
+
+export const MAX_FIELD_PHOTOS = 24;
+
+function normalizeFieldPhotos(raw: unknown): FieldPhotoEntry[] {
+  if (!Array.isArray(raw)) return [];
+  const validYears = new Set<number>([1920, 1953, 1986, 2019, 2052]);
+  const out: FieldPhotoEntry[] = [];
+  const seenIds = new Set<string>();
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const obj = item as Partial<FieldPhotoEntry>;
+    if (typeof obj.id !== 'string' || !obj.id || seenIds.has(obj.id)) continue;
+    if (typeof obj.episodeId !== 'string' || typeof obj.subjectTitle !== 'string') continue;
+    seenIds.add(obj.id);
+    const kind =
+      obj.kind === 'evidence' || obj.kind === 'temporal_anomaly' || obj.kind === 'scene'
+        ? obj.kind
+        : 'scene';
+    const year: YearKey =
+      typeof obj.year === 'number' && validYears.has(obj.year) ? (obj.year as YearKey) : 1986;
+    const compareYear: YearKey | null =
+      typeof obj.compareYear === 'number' && validYears.has(obj.compareYear)
+        ? (obj.compareYear as YearKey)
+        : null;
+    out.push({
+      id: obj.id.slice(0, 64),
+      episodeId: obj.episodeId.slice(0, 16),
+      episodeCode: typeof obj.episodeCode === 'string' ? obj.episodeCode.slice(0, 24) : obj.episodeId.toUpperCase(),
+      roomId: typeof obj.roomId === 'string' ? obj.roomId.slice(0, 32) : 'main',
+      locationId: typeof obj.locationId === 'string' ? obj.locationId.slice(0, 32) : 'river_road',
+      locationLabel: typeof obj.locationLabel === 'string' ? obj.locationLabel.slice(0, 48) : 'Blackwood',
+      year,
+      compareYear,
+      kind,
+      targetId: typeof obj.targetId === 'string' ? obj.targetId.slice(0, 48) : undefined,
+      subjectTitle: obj.subjectTitle.slice(0, 72),
+      caption: typeof obj.caption === 'string' ? obj.caption.slice(0, 220) : '',
+      linkedEvidenceId: typeof obj.linkedEvidenceId === 'string' ? obj.linkedEvidenceId.slice(0, 48) : undefined,
+      linkedAnomalyId: typeof obj.linkedAnomalyId === 'string' ? obj.linkedAnomalyId.slice(0, 48) : undefined,
+      annotation: typeof obj.annotation === 'string' ? obj.annotation.slice(0, 180) : '',
+      timestampLabel: typeof obj.timestampLabel === 'string' ? obj.timestampLabel.slice(0, 32) : 'FIELD',
+      isCanonicalTarget: Boolean(obj.isCanonicalTarget),
+    });
+    if (out.length >= MAX_FIELD_PHOTOS) break;
+  }
+  return out;
 }
 
 export function normalizeSignalOsState(raw?: Partial<SignalOsState>): SignalOsState {
@@ -122,6 +172,7 @@ export function normalizeSignalOsState(raw?: Partial<SignalOsState>): SignalOsSt
     photoMarkersFound: Array.isArray(raw.photoMarkersFound) ? raw.photoMarkersFound : [],
     photoAnnotations:
       raw.photoAnnotations && typeof raw.photoAnnotations === 'object' ? raw.photoAnnotations : {},
+    fieldPhotos: normalizeFieldPhotos(raw.fieldPhotos),
     surveillanceFlaggedIds: Array.isArray(raw.surveillanceFlaggedIds) ? raw.surveillanceFlaggedIds : [],
     scannerBookmarks:
       Array.isArray(raw.scannerBookmarks) && raw.scannerBookmarks.length > 0

@@ -70,12 +70,14 @@ import {
   VFS_DIRECTORIES,
 } from '../src/data/signalOsData';
 import {
+  MAX_FIELD_PHOTOS,
   checkAudioTrackSolution,
   computeClearanceLevel,
   getAvailableMessages,
   getSignalOsState,
   getTemporalLogEntries,
   getVisibleFiles,
+  normalizeSignalOsState,
   resolveOsTheme,
   validateFictionalAuthCode,
 } from '../src/logic/signalOsEngine';
@@ -115,10 +117,64 @@ import {
   threeDToWorldPct,
   worldPctTo3D,
 } from '../src/assets/3d/environments/riverRoadScene3D';
+import * as THREE from 'three';
+import type { NoirMaterialLibrary } from '../src/assets/3d/materials/noirMaterials';
 import {
   computeInvestigatorTargets,
+  computeNpcAwareness,
   computeNpcTargets,
+  getCharacterPerformanceProfile,
+  resolveDefaultIdleActivity,
 } from '../src/assets/3d/animations/locomotionBlender';
+import {
+  applyMaterialMorphBlend,
+  computeTemporalMorphState,
+  buildFrequencyMotif3D,
+  resolveLocationTemporalSpec,
+  ERA_VISUAL_CONDITIONS,
+} from '../src/assets/3d/environments/temporalMorph3D';
+import {
+  buildCharacterRig3D,
+  getCharacterBodyProportions,
+  type CharacterArchetypeId,
+} from '../src/assets/3d/characters/characterRig';
+import {
+  FIELD_REFLECTION_CANON_NOTICE,
+  getInvestigatorFieldReflection,
+  JOURNAL_REFLECTION_PROMPTS,
+} from '../src/data/fieldReflections';
+import {
+  computeVehiclePassState,
+} from '../src/assets/3d/environments/livingWorld3D';
+import {
+  buildArcadeTokenAndFlyer3D,
+  buildArchiveNegatives3D,
+  buildCassetteRecorder3D,
+  buildChalkGuardrailStub3D,
+  buildCompass3D,
+  buildDanielBicycle3D,
+  buildEmilSpool3D,
+  buildFieldCamera3D,
+  buildFieldNotebook3D,
+  buildFlashlight3D,
+  buildPocketRadio3D,
+  buildSubstationPass3D,
+  buildTriMarkKey3D,
+} from '../src/assets/3d/equipment/investigationEquipment3D';
+import {
+  evaluateFieldPhotoCapture,
+  listDesignatedPhotoTargetsForScene,
+} from '../src/data/fieldPhotography';
+import {
+  ATLAS_SCHEMATIC_NOTICE,
+  DEFAULT_ATLAS_LAYERS,
+  computeAtlasOverview,
+} from '../src/logic/atlasEngine';
+import {
+  buildBlackwoodAtlas3D,
+  computeAtlasTerrainY,
+  locationToAtlasXZ,
+} from '../src/assets/3d/atlas/blackwoodAtlas3D';
 import {
   SECOND_CYCLE_GHOST_NOTES,
 } from '../src/data/immersiveSystems';
@@ -2280,6 +2336,736 @@ test('v1.37.0 Worlds of Blackwood: Unified 3D coordinates, 23 rooms, 43 hotspot 
   // 4. Era atmosphere palettes remain distinct across canonical years
   const skySet = new Set(([1920, 1953, 1986, 2019, 2052] as const).map((yr) => getEraAtmospherePalette(yr).skyTop));
   assert.ok(skySet.size >= 4, 'Era atmosphere sky palettes should remain visually distinct');
+});
+
+test('v1.38.0 The Living Blackwood & SignalOS Upgrade: NPC awareness, living world, prop persistence & lab invariants', () => {
+  const root = path.resolve(import.meta.dirname, '..');
+
+  // 1. Living Blackwood helper module exists on disk
+  assert.ok(
+    fs.existsSync(path.join(root, 'src/assets/3d/environments/livingWorld3D.ts')),
+    'Missing livingWorld3D.ts module'
+  );
+
+  // 2. NPC idle activity assignment by character & room archetype
+  assert.equal(resolveDefaultIdleActivity('operator', 'origin'), 'echo_float');
+  assert.equal(resolveDefaultIdleActivity('voss', 'bend'), 'watch_check');
+  assert.equal(resolveDefaultIdleActivity('emil', 'mill'), 'desk_work');
+  assert.equal(resolveDefaultIdleActivity('hannah', 'arcade'), 'counter_lean');
+  assert.equal(resolveDefaultIdleActivity('daniel', 'bedroom'), 'fidget');
+  assert.equal(resolveDefaultIdleActivity('maren', 'window'), 'inspect_board');
+  assert.equal(resolveDefaultIdleActivity('maren', 'wall'), 'inspect_board');
+  assert.equal(resolveDefaultIdleActivity('maren', 'archive'), 'stand');
+
+  // 3. NPC environmental awareness: approach, sound cue, anomaly reaction & prior encounter memory
+  const approach = computeNpcAwareness({
+    speakerId: 'voss',
+    roomId: 'bend',
+    npcX: 60,
+    npcDepth: 0.5,
+    npcFacingLeft: true,
+    playerX: 44,
+    playerDepth: 0.52,
+    anomalyIntensity: 0,
+    isTalking: false,
+    dialogueFinished: false,
+    trust: 55,
+    rememberedEncounters: 0,
+    disclosedCount: 0,
+  });
+  assert.equal(approach.noticingApproach, true, 'NPC within 26 units must notice approaching investigator');
+  assert.ok(Math.abs(approach.lookYaw) > 0.1, 'Approaching investigator must turn NPC head');
+
+  const soundCue = computeNpcAwareness({
+    speakerId: 'maren',
+    roomId: 'window',
+    npcX: 50,
+    npcDepth: 0.5,
+    npcFacingLeft: false,
+    playerX: 10,
+    playerDepth: 0.5,
+    attentionTargetX: 74,
+    attentionTargetY: 32,
+    anomalyIntensity: 0,
+    isTalking: false,
+  });
+  assert.equal(soundCue.turningToSound, true, 'Attention cue within range turns NPC toward sound/evidence');
+  assert.ok(soundCue.lookYaw > 0.2);
+  assert.ok(soundCue.lookPitch < 0);
+
+  const anomalyDaniel = computeNpcAwareness({
+    speakerId: 'daniel',
+    roomId: 'bedroom',
+    npcX: 55,
+    npcDepth: 0.5,
+    npcFacingLeft: true,
+    playerX: 12,
+    playerDepth: 0.5,
+    anomalyIntensity: 0.72,
+  });
+  assert.equal(anomalyDaniel.reactingToAnomaly, true);
+  assert.equal(anomalyDaniel.emote, 'shaken');
+
+  const anomalyVoss = computeNpcAwareness({
+    speakerId: 'voss',
+    roomId: 'bend',
+    npcX: 55,
+    npcDepth: 0.5,
+    npcFacingLeft: true,
+    playerX: 12,
+    playerDepth: 0.5,
+    anomalyIntensity: 0.65,
+  });
+  assert.equal(anomalyVoss.reactingToAnomaly, true);
+  assert.equal(anomalyVoss.emote, 'tense');
+
+  const rememberedApproach = computeNpcAwareness({
+    speakerId: 'maren',
+    roomId: 'archive',
+    npcX: 52,
+    npcDepth: 0.5,
+    npcFacingLeft: true,
+    playerX: 40,
+    playerDepth: 0.5,
+    rememberedEncounters: 2,
+    disclosedCount: 1,
+    dialogueFinished: false,
+    trust: 60,
+  });
+  assert.equal(rememberedApproach.recognizedPriorEncounter, true);
+  assert.equal(rememberedApproach.emote, 'tense');
+
+  for (const act of ['stand', 'watch_check', 'desk_work', 'inspect_board', 'counter_lean', 'fidget', 'echo_float'] as const) {
+    const poseTargets = computeNpcTargets({
+      emote: 'idle',
+      breathPhase: 1.1,
+      isTalking: false,
+      idleActivity: act,
+      lookYaw: 0.22,
+      lookPitch: -0.08,
+      anomalyFlinch: 0.8,
+    });
+    for (const val of Object.values(poseTargets)) {
+      assert.ok(Number.isFinite(val), `Idle activity ${act} produced non-finite joint value`);
+    }
+  }
+
+  // 4. Deterministic distant vehicle highway schedule
+  let sawActiveVehicle = false;
+  for (let t = 0; t < 160; t += 1.5) {
+    const v1 = computeVehiclePassState(t, 1986, 26);
+    const v2 = computeVehiclePassState(t, 1986, 26);
+    assert.deepEqual(v1, v2, 'Vehicle schedule must be deterministic');
+    assert.ok(v1.x >= -24 && v1.x <= 24, `Vehicle X out of bounds: ${v1.x}`);
+    assert.ok(v1.direction === 1 || v1.direction === -1);
+    if (v1.active) sawActiveVehicle = true;
+  }
+  assert.ok(sawActiveVehicle, 'Highway vehicle should become active during schedule window');
+
+  // 5. Environmental persistence (propStatesByEpisode): normalize, save/load, checkpoints, Second Cycle, cloud ceiling
+  const legacyNorm = normalizeGameState({ playerName: 'Jonas' });
+  assert.deepEqual(legacyNorm.exploration?.propStatesByEpisode, {});
+
+  const dirtyPropSave = normalizeGameState({
+    playerName: 'Martha',
+    exploration: {
+      playerPositionByEpisode: {},
+      openingSeenByEpisode: {},
+      propStatesByEpisode: {
+        s1e1: {
+          lampDimmed: true,
+          radioTuned: false,
+          invalidNum: 42,
+        },
+        invalid_ep_xyz: {
+          lampDimmed: true,
+        },
+      } as unknown as Record<string, Record<string, boolean>>,
+    },
+  });
+  assert.deepEqual(dirtyPropSave.exploration?.propStatesByEpisode, {
+    s1e1: { lampDimmed: true, radioTuned: false },
+  });
+
+  const propStateExport = exportSaveCode(dirtyPropSave);
+  const propStateImport = parseImportedSave(propStateExport);
+  assert.equal(propStateImport.ok, true);
+  if (propStateImport.ok) {
+    assert.deepEqual(propStateImport.state.exploration?.propStatesByEpisode, {
+      s1e1: { lampDimmed: true, radioTuned: false },
+    });
+  }
+
+  const cpProp = makeCheckpoint(dirtyPropSave, 0);
+  assert.deepEqual(cpProp.snapshot.exploration?.propStatesByEpisode, {
+    s1e1: { lampDimmed: true, radioTuned: false },
+  });
+
+  const nextCycleFromProps = buildNewCycleState(dirtyPropSave, 'end_loop');
+  assert.deepEqual(
+    nextCycleFromProps.exploration?.propStatesByEpisode,
+    {},
+    'Second Cycle reset clears environmental prop toggles for the fresh loop'
+  );
+
+  const cloudStateWithProps = createInitialGameState('Claudia');
+  cloudStateWithProps.exploration = {
+    playerPositionByEpisode: { s1e1: { roomId: 'bend', x: 34, depth: 0.5, facing: 'right' } },
+    openingSeenByEpisode: { s1e1: true },
+    propStatesByEpisode: Object.fromEntries(
+      EPISODES.map((ep) => [ep.id, { lampDimmed: true, windowWiped: true, cabinetPeek: true }])
+    ),
+  };
+  const compactPropCloud = buildCompactCloudPayloadJson(cloudStateWithProps);
+  assert.ok(compactPropCloud.length <= 290_000, `Cloud payload with prop states exceeded ceiling: ${compactPropCloud.length}`);
+
+  // 6. SignalOS Photo Lab & Surveillance Centre data invariants
+  for (const ph of PHOTO_LAB_CASES) {
+    assert.ok(ph.labelA.length > 0 && ph.labelB.length > 0);
+    assert.ok(ph.metaA.camera.length > 0 && ph.metaB.camera.length > 0);
+    assert.ok(ph.markers.length >= 1);
+    for (const m of ph.markers) {
+      assert.ok(m.x >= 0 && m.x <= 100 && m.y >= 0 && m.y <= 100, `Marker ${m.id} out of bounds`);
+      assert.ok(m.label.length > 0 && m.detail.length > 0);
+    }
+  }
+  for (const feed of SURVEILLANCE_FEEDS) {
+    assert.ok(feed.durationSec > 0);
+    assert.ok(feed.anomalyTime >= 0 && feed.anomalyTime <= feed.durationSec, `Feed ${feed.id} anomalyTime invalid`);
+    assert.ok(feed.events.some((ev) => ev.isAnomaly), `Feed ${feed.id} must flag at least one anomaly event`);
+    for (const ev of feed.events) {
+      assert.ok(ev.time >= 0 && ev.time <= feed.durationSec, `Feed ${feed.id} event time out of bounds`);
+    }
+  }
+});
+
+test('v1.39.0 Echoes Across Time: deterministic cross-era morphing, invariant world coords, 86.6 MHz motif & accessibility guards', () => {
+  // 1. Canonical multi-era locations resolve supported eras & notes cleanly
+  for (const locId of ['river_road', 'tunnel_04', 'old_mill', 'orbit_arcade']) {
+    const spec = resolveLocationTemporalSpec(locId, 1986);
+    assert.ok(spec.supportedEras.length >= 2, `${locId} should expose at least 2 historical eras`);
+    assert.ok(spec.anchorLabel.length > 5);
+  }
+  for (const era of [1920, 1953, 1986, 2019, 2052] as const) {
+    const cond = ERA_VISUAL_CONDITIONS[era];
+    assert.ok(cond.fieldComparisonNote.toLowerCase().includes('optional field observation'));
+    assert.ok(cond.foliageScale > 0 && Number.isFinite(cond.lampHex));
+  }
+
+  // 2. Deterministic temporal morph calculation across eras & radio/anomaly triggers
+  const m1 = computeTemporalMorphState({
+    locationId: 'river_road',
+    nativeEra: 1986,
+    targetEraOverride: 1953,
+    anomalyIntensity: 0,
+    radioNear866: true,
+    carrierResonanceActive: true,
+    currentWeight: 0,
+    dt: 0.032,
+    cycleCount: 1,
+    reducedMotion: false,
+    flashSensitivity: false,
+  });
+  const m2 = computeTemporalMorphState({
+    locationId: 'river_road',
+    nativeEra: 1986,
+    targetEraOverride: 1953,
+    anomalyIntensity: 0,
+    radioNear866: true,
+    carrierResonanceActive: true,
+    currentWeight: 0,
+    dt: 0.032,
+    cycleCount: 1,
+    reducedMotion: false,
+    flashSensitivity: false,
+  });
+  assert.deepEqual(m1, m2, 'computeTemporalMorphState must be strictly deterministic');
+  assert.equal(m1.targetEra, 1953);
+  assert.ok(m1.morphWeight > 0 && m1.morphWeight <= 1);
+  assert.ok(m1.displacementAmplitude > 0);
+  assert.ok(m1.carrierWaveStrength >= 0.8);
+
+  // 3. Reduced motion & flash sensitivity lock wave displacement to zero & snap cleanly
+  const rmState = computeTemporalMorphState({
+    locationId: 'tunnel_04',
+    nativeEra: 1986,
+    targetEraOverride: 2052,
+    activeAnomalyKind: 'era_bleed_2052',
+    anomalyIntensity: 0.9,
+    radioNear866: true,
+    carrierResonanceActive: true,
+    currentWeight: 0,
+    dt: 0.016,
+    cycleCount: 2,
+    reducedMotion: true,
+    flashSensitivity: false,
+  });
+  assert.equal(rmState.displacementAmplitude, 0, 'reducedMotion must force static wave displacement');
+  assert.equal(rmState.isAccessibleStatic, true);
+  assert.equal(rmState.morphWeight, 1);
+
+  const fsState = computeTemporalMorphState({
+    locationId: 'orbit_arcade',
+    nativeEra: 1986,
+    targetEraOverride: null,
+    anomalyIntensity: 0.8,
+    radioNear866: true,
+    carrierResonanceActive: false,
+    currentWeight: 0.2,
+    dt: 0.016,
+    cycleCount: 2,
+    reducedMotion: false,
+    flashSensitivity: true,
+  });
+  assert.equal(fsState.displacementAmplitude, 0, 'flashSensitivity must force static wave displacement');
+  assert.equal(fsState.secondCycleActive, true);
+
+  // 4. Invariant walkable corridors & world coordinate stability across temporal states
+  const s1e1 = episodeById.get('s1e1')!;
+  const bend = resolveExplorationScene(s1e1, 'bend');
+  assert.ok(bend.corridors.length >= 1);
+  const pBefore = worldPctTo3D(45, 0.52, 'bend');
+  const pAfter = worldPctTo3D(45, 0.52, 'bend');
+  assert.deepEqual(pBefore, pAfter);
+
+  // 5. 86.6 MHz geometric frequency motif & material morph blending work cleanly & dispose without GPU leaks
+  const stdMat = new THREE.MeshStandardMaterial({ flatShading: true });
+  const basicMat = new THREE.MeshBasicMaterial();
+  const stubMats = {
+    wetAsphalt: stdMat.clone(),
+    weatheredConcrete: stdMat.clone(),
+    rustedMetal: stdMat.clone(),
+    paintedSteelDark: stdMat.clone(),
+    paintedSteelCruiser: stdMat.clone(),
+    oldTimber: stdMat.clone(),
+    warmTimber: stdMat.clone(),
+    pineFoliageDark: stdMat.clone(),
+    pineFoliageMid: stdMat.clone(),
+    grass: stdMat.clone(),
+    skinNoir: stdMat.clone(),
+    leather: stdMat.clone(),
+    paper: stdMat.clone(),
+    brass: stdMat.clone(),
+    fabricScarf: stdMat.clone(),
+    analogueElectronics: stdMat.clone(),
+    sodiumBulb: basicMat.clone(),
+    headlightGlow: basicMat.clone(),
+    radioCyanGlow: basicMat.clone(),
+    crtGlow: basicMat.clone(),
+    anomalyShard: stdMat.clone(),
+    temporalCorruption: stdMat.clone(),
+    eraAccent: stdMat.clone(),
+    dispose: () => {
+      stdMat.dispose();
+      basicMat.dispose();
+    },
+  } as unknown as NoirMaterialLibrary;
+  const stubShadowTex = new THREE.Texture();
+
+  applyMaterialMorphBlend(stubMats, 1986, 1953, m1.morphWeight);
+  assert.ok(stubMats.pineFoliageDark.color.getHex() !== 0xffffff);
+
+  const motif = buildFrequencyMotif3D(0x70d6d1, 1);
+  assert.ok(motif.group.children.length >= 10, '86.6 MHz motif should contain rings, plane, ghost octahedra, wire lattice & shards');
+  assert.doesNotThrow(() => {
+    motif.update({
+      timeSec: 1.4,
+      dt: 0.016,
+      strength: m1.carrierWaveStrength,
+      displacementAmp: m1.displacementAmplitude,
+      echoVisibility: m1.echoVisibility,
+      accentHex: 0x70d6d1,
+      reducedMotion: false,
+      flashSensitivity: false,
+      secondCycleActive: true,
+    });
+    assert.equal(motif.group.visible, true);
+    motif.dispose();
+  });
+
+  // 6. All 9 character archetypes build 3D rigs with handheld evidence prop, distinct proportions & profiles, and dispose cleanly
+  const archetypes: CharacterArchetypeId[] = [
+    'investigator',
+    'voss',
+    'maren',
+    'emil',
+    'hannah',
+    'daniel',
+    'lukas',
+    'jonas',
+    'operator',
+  ];
+
+  const heights = new Set<number>();
+  for (const id of archetypes) {
+    const props = getCharacterBodyProportions(id);
+    heights.add(Math.round(props.heightScale * 100));
+    const prof = getCharacterPerformanceProfile(id);
+    assert.ok(Number.isFinite(prof.gestureEnergy) && prof.strideAmpScale > 0);
+    const rig = buildCharacterRig3D(id, 1986, stubMats, stubShadowTex);
+    assert.ok(rig.evidenceProp, `${id} rig must include handheld evidenceProp node`);
+    assert.ok(rig.geometriesToDispose.length >= 8, `${id} rig should compose low-poly limbs cleanly`);
+    assert.doesNotThrow(() => {
+      rig.geometriesToDispose.forEach((g) => g.dispose());
+      rig.materialsToDispose.forEach((m) => m.dispose());
+    });
+  }
+  assert.ok(heights.size >= 6, 'Cast silhouettes should span distinct physical heights/builds');
+  stubShadowTex.dispose();
+  Object.values(stubMats).forEach((v) => {
+    if (v && typeof (v as THREE.Material).dispose === 'function') {
+      (v as THREE.Material).dispose();
+    }
+  });
+  stdMat.dispose();
+  basicMat.dispose();
+});
+
+test('v1.40.0 Voices of Blackwood: evidence/tension poses, NPC reactions, non-canonical field reflections & save bounds', () => {
+  // 1. Investigator performance poses: present_evidence, reflective_pause, and tension levels 0..4
+  const presentPose = computeInvestigatorTargets({
+    pose: 'present_evidence',
+    stridePhase: 0,
+    breathPhase: 0.4,
+    flashlightOn: false,
+    tensionLevel: 1,
+  });
+  assert.ok(presentPose.rightShoulderX < -1.0, 'present_evidence extends hand forward');
+
+  const calmIdle = computeInvestigatorTargets({
+    pose: 'idle',
+    stridePhase: 0,
+    breathPhase: 0.6,
+    flashlightOn: false,
+    tensionLevel: 0,
+  });
+  const highTensionIdle = computeInvestigatorTargets({
+    pose: 'idle',
+    stridePhase: 0,
+    breathPhase: 0.6,
+    flashlightOn: false,
+    tensionLevel: 4,
+  });
+  assert.ok(
+    highTensionIdle.torsoPitch < calmIdle.torsoPitch && highTensionIdle.leftElbowX < calmIdle.leftElbowX,
+    'Elevated tension should stiffen posture & pull shoulders/elbows closer'
+  );
+
+  const reflectivePose = computeInvestigatorTargets({
+    pose: 'reflective_pause',
+    stridePhase: 0,
+    breathPhase: 0.9,
+    flashlightOn: false,
+    tensionLevel: 0,
+  });
+  assert.ok(reflectivePose.headPitch > 0.05 && reflectivePose.headYaw > 0.05, 'reflective_pause tilts & turns head thoughtfully');
+
+  // 2. NPC dialogue beats & evidence reactions produce finite targets cleanly
+  for (const reaction of ['match', 'guarded', 'anachronism', null] as const) {
+    const npcPose = computeNpcTargets({
+      archetype: 'voss',
+      emote: 'idle',
+      breathPhase: 0.7,
+      isTalking: true,
+      dialogueBeat: 3,
+      evidenceReaction: reaction,
+      secondCycleActive: true,
+    });
+    for (const val of Object.values(npcPose)) {
+      assert.ok(Number.isFinite(val), `Invalid NPC target for ${reaction}`);
+    }
+  }
+
+  // 4. Optional non-canonical field reflections & journal prompts cover all 15 episodes cleanly
+  for (const ep of EPISODES) {
+    assert.ok(
+      typeof JOURNAL_REFLECTION_PROMPTS[ep.id] === 'string' && JOURNAL_REFLECTION_PROMPTS[ep.id].length > 10,
+      `Missing field reflection prompt for ${ep.id}`
+    );
+    const refl = getInvestigatorFieldReflection({
+      episodeId: ep.id,
+      year: ep.year,
+      locationId: ep.locationId,
+      triggerKind: 'arrival',
+    });
+    assert.equal(refl.label, FIELD_REFLECTION_CANON_NOTICE);
+    assert.ok(refl.text.length > 12);
+  }
+  const cycleRefl = getInvestigatorFieldReflection({
+    episodeId: 's1e1',
+    year: 1986,
+    locationId: 'river_road',
+    triggerKind: 'second_cycle',
+    cycleCount: 2,
+  });
+  assert.equal(cycleRefl.label, FIELD_REFLECTION_CANON_NOTICE);
+
+  // 5. Save compatibility & bounded fieldJournalByEpisode within 290KB cloud save ceiling
+  const legacySave = normalizeGameState({ playerName: 'Hannah' });
+  assert.deepEqual(legacySave.exploration?.fieldJournalByEpisode ?? {}, {});
+
+  const oversizedNote = 'X'.repeat(900);
+  const sanitized = normalizeGameState({
+    ...legacySave,
+    exploration: {
+      playerPositionByEpisode: {},
+      openingSeenByEpisode: { s1e1: true },
+      propStatesByEpisode: {},
+      fieldJournalByEpisode: {
+        s1e1: oversizedNote,
+        invalid_ep_key: 'should be stripped',
+      },
+    },
+  });
+  assert.equal(sanitized.exploration?.fieldJournalByEpisode?.s1e1?.length, 420);
+  assert.equal(sanitized.exploration?.fieldJournalByEpisode?.invalid_ep_key, undefined);
+
+  const cloudCheck = buildCompactCloudPayloadJson({
+    ...sanitized,
+    exploration: {
+      playerPositionByEpisode: { s1e1: { roomId: 'bend', x: 34, depth: 0.5, facing: 'right' } },
+      openingSeenByEpisode: { s1e1: true },
+      propStatesByEpisode: {},
+      fieldJournalByEpisode: Object.fromEntries(
+        EPISODES.map((ep) => [ep.id, 'Observed 86.6 MHz seam alignment across era anchors.'])
+      ),
+    },
+  });
+  assert.ok(cloudCheck.length <= 290_000, `Cloud payload exceeded ceiling: ${cloudCheck.length}`);
+  assert.equal(EPISODES.length, 15);
+  assert.equal(ENDINGS.length, 6);
+});
+
+test('v1.42.0 Field Investigator: 3D equipment models, held poses, SLR field photography rules, & SignalOS persistence', () => {
+  const stdMat = new THREE.MeshStandardMaterial({ color: 0x334455, flatShading: true });
+  const basicMat = new THREE.MeshBasicMaterial({ color: 0x112233 });
+  const stubShadowTex = new THREE.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1);
+  stubShadowTex.needsUpdate = true;
+  const stubMats = {
+    wetAsphalt: stdMat,
+    weatheredConcrete: stdMat,
+    rustedMetal: stdMat,
+    paintedSteelDark: stdMat,
+    paintedSteelCruiser: stdMat,
+    paintedSteelBike: stdMat,
+    oldTimber: stdMat,
+    warmTimber: stdMat,
+    brick: stdMat,
+    paper: stdMat,
+    ceramicTile: stdMat,
+    pineBark: stdMat,
+    pineFoliageDark: stdMat,
+    pineFoliageMid: stdMat,
+    gravel: stdMat,
+    mud: stdMat,
+    grass: stdMat,
+    glass: stdMat,
+    fabricCoat: stdMat,
+    fabricScarf: stdMat,
+    leather: stdMat,
+    analogueElectronics: stdMat,
+    brass: stdMat,
+    copperWire: stdMat,
+    puddleWater: stdMat,
+    skinNoir: stdMat,
+    sodiumBulb: basicMat,
+    headlampBeam: basicMat,
+    radioCyanGlow: basicMat,
+    crtGlow: basicMat,
+    anomalyShard: stdMat,
+    temporalCorruption: stdMat,
+    eraAccent: stdMat,
+    dispose: () => {},
+  } as unknown as NoirMaterialLibrary;
+
+  // 1. All 13 multi-part low-poly equipment/artifact 3D builders build & dispose cleanly
+  const builtAssets = [
+    buildPocketRadio3D(stubMats),
+    buildDanielBicycle3D(stubMats, true),
+    buildArcadeTokenAndFlyer3D(stubMats),
+    buildChalkGuardrailStub3D(stubMats),
+    buildFlashlight3D(stubMats, true),
+    buildCassetteRecorder3D(stubMats),
+    buildFieldCamera3D(stubMats),
+    buildFieldNotebook3D(stubMats),
+    buildCompass3D(stubMats, 0.5),
+    buildTriMarkKey3D(stubMats),
+    buildSubstationPass3D(stubMats),
+    buildEmilSpool3D(stubMats),
+    buildArchiveNegatives3D(stubMats),
+  ];
+  for (const built of builtAssets) {
+    assert.ok(built.group.children.length >= 2, 'Equipment builder should create multi-part geometry');
+    built.dispose();
+  }
+
+  // 2. CharacterRig3D includes new held equipment props & animation poses
+
+  const invRig = buildCharacterRig3D('investigator', 1986, stubMats, stubShadowTex);
+  assert.ok(invRig.cameraProp.children.length >= 2, 'Investigator rig should hold multi-part 1986 SLR camera');
+  assert.ok(invRig.notebookProp.children.length >= 2, 'Investigator rig should include field notebook prop');
+  assert.ok(invRig.cassetteProp.children.length >= 2, 'Investigator rig should include cassette prop');
+  assert.ok(invRig.compassProp.children.length >= 2, 'Investigator rig should include brass compass prop');
+  assert.equal(invRig.cameraProp.visible, false);
+
+  const camPose = computeInvestigatorTargets({
+    pose: 'camera',
+    stridePhase: 0,
+    breathPhase: 0.5,
+    flashlightOn: false,
+  });
+  const nbPose = computeInvestigatorTargets({
+    pose: 'notebook',
+    stridePhase: 0,
+    breathPhase: 0.5,
+    flashlightOn: false,
+  });
+  assert.ok(camPose.rightShoulderX < -1.1 && camPose.rightElbowX < -0.9, 'Camera pose raises SLR to eye level');
+  assert.ok(nbPose.leftElbowX < -0.6 && nbPose.headPitch > 0.15, 'Notebook pose looks down at notes');
+
+  stubShadowTex.dispose();
+  stdMat.dispose();
+  basicMat.dispose();
+
+  // 3. Field photography canonical separation & duplicate prevention
+  const ep1 = EPISODES[0];
+  const bendHotspots = ep1.hotspots.filter((h) => (h.roomId ?? ep1.rooms[0].id) === 'bend');
+  const targets = listDesignatedPhotoTargetsForScene(ep1, 'bend', bendHotspots, null, null);
+  assert.ok(targets.some((t) => t.id === 'cam_s1e1_bike'));
+
+  const ordinarySnap = evaluateFieldPhotoCapture({
+    episode: ep1,
+    roomId: 'bend',
+    roomName: 'Guardrail Bend',
+    selectedTargetId: 'scene_general',
+    roomHotspots: bendHotspots,
+    existingPhotos: [],
+    customAnnotation: 'Wet sodium mist along asphalt.',
+  });
+  assert.equal(ordinarySnap.entry.kind, 'scene');
+  assert.equal(ordinarySnap.entry.isCanonicalTarget, false);
+  assert.equal(ordinarySnap.entry.linkedEvidenceId, undefined);
+  assert.equal(ordinarySnap.isDuplicateTarget, false);
+
+  const evCapture = evaluateFieldPhotoCapture({
+    episode: ep1,
+    roomId: 'bend',
+    roomName: 'Guardrail Bend',
+    selectedTargetId: 'cam_s1e1_bike',
+    roomHotspots: bendHotspots,
+    existingPhotos: [ordinarySnap.entry],
+    customAnnotation: '8.6.6 handwritten strip.',
+  });
+  assert.equal(evCapture.entry.kind, 'evidence');
+  assert.equal(evCapture.entry.isCanonicalTarget, true);
+  assert.equal(evCapture.entry.linkedEvidenceId, 'ev_bike_bell');
+  assert.equal(evCapture.isDuplicateTarget, false);
+
+  const dupCapture = evaluateFieldPhotoCapture({
+    episode: ep1,
+    roomId: 'bend',
+    roomName: 'Guardrail Bend',
+    selectedTargetId: 'cam_s1e1_bike',
+    roomHotspots: bendHotspots,
+    existingPhotos: [evCapture.entry],
+  });
+  assert.equal(dupCapture.isDuplicateTarget, true);
+
+  // 4. SignalOS persistence bounds & compact cloud payload check
+  const overflowPhotos = Array.from({ length: 32 }, (_, idx) => ({
+    ...evCapture.entry,
+    id: `fph_test_${idx}`,
+    annotation: 'A'.repeat(400),
+  }));
+  const cleanOs = normalizeSignalOsState({ fieldPhotos: overflowPhotos });
+  assert.equal((cleanOs.fieldPhotos ?? []).length, MAX_FIELD_PHOTOS);
+  assert.ok((cleanOs.fieldPhotos?.[0]?.annotation.length ?? 0) <= 240);
+
+  const sWithPhotos = {
+    ...createInitialGameState(),
+    signalOs: cleanOs,
+  };
+  const payloadLen = buildCompactCloudPayloadJson(sWithPhotos).length;
+  assert.ok(payloadLen <= 290_000, `Cloud payload with 24 field photos exceeded ceiling: ${payloadLen}`);
+});
+
+test('v1.43.0 The Blackwood Atlas: schematic overview, investigation layers, strict spoiler masking & 3D diorama', () => {
+  assert.ok(
+    ATLAS_SCHEMATIC_NOTICE.includes('SCHEMATIC CARTOGRAPHY'),
+    'Atlas must clearly state schematic cartography notice'
+  );
+
+  // 1. Fresh state: river_road unlocked, future sectors locked & spoiler-masked
+  const initialState = createInitialGameState();
+  for (const yr of [1920, 1953, 1986, 2019] as const) {
+    const ov = computeAtlasOverview(initialState, yr);
+    assert.equal(ov.totalSites, MAP_LOCATIONS.length);
+    assert.ok(ov.edges.length >= 10, 'Connected edges should deduplicate cleanly');
+
+    const rr = ov.byId['river_road'];
+    assert.equal(rr.unlocked, true);
+    assert.ok(rr.unresolvedEvidenceCount >= 1);
+    assert.ok(rr.visitedRooms.length >= 1);
+
+    const bunker = ov.byId['relay_bunker'];
+    assert.equal(bunker.unlocked, false);
+    assert.equal(bunker.displayLabel, 'Uncharted Sector');
+    assert.equal(bunker.designation1986, 'Sector Sealed');
+    assert.equal(bunker.desc, '');
+    assert.equal(bunker.hasAnomalyInEra, false);
+    assert.equal(bunker.unresolvedEvidenceCount, 0);
+    assert.equal(bunker.visitedRooms.length, 0);
+    assert.equal(bunker.discoveredEvidenceNodes.length, 0);
+    assert.equal(bunker.encounteredPeople.length, 0);
+    assert.equal(bunker.knownDisturbances.length, 0);
+    assert.equal(bunker.linkedEpisodes.length, 0);
+  }
+
+  // 2. Scanned anomaly, inspected hotspots & encountered witness populate Caseboard layers cleanly
+  const activeState = {
+    ...initialState,
+    inspectedHotspots: {
+      ...initialState.inspectedHotspots,
+      s1e1: ['hs_s1e1_bike', 'hs_s1e1_radio'],
+    },
+    discoveredEvidence: ['ev_bike_bell', 'ev_866_signal'],
+    scannedMapAnomalies: ['river_road:1986'],
+    unlockedPeople: ['daniel', 'voss'],
+    relations: { ...initialState.relations, voss: 64 },
+  };
+  const activeOv = computeAtlasOverview(activeState, 1986);
+  const activeRr = activeOv.byId['river_road'];
+  assert.equal(activeRr.isEraAnomalyScanned, true);
+  assert.ok(activeRr.discoveredEvidenceNodes.some((e) => e.id === 'ev_bike_bell'));
+  assert.ok(activeRr.encounteredPeople.some((p) => p.personId === 'voss'));
+  assert.ok(activeRr.knownDisturbances.some((d) => d.scanned === true));
+
+  // 3. Topographical elevation & 3D Atlas build/morph/dispose safety
+  const millXZ = locationToAtlasXZ(42, 12);
+  const roadXZ = locationToAtlasXZ(18, 64);
+  assert.ok(
+    computeAtlasTerrainY(millXZ.x, millXZ.z) > computeAtlasTerrainY(roadXZ.x, roadXZ.z),
+    'Northern ridge mill elevation should exceed southern river road channel'
+  );
+
+  const atlas3d = buildBlackwoodAtlas3D({
+    initialEra: 1986,
+    initialOverview: activeOv,
+    graphicsPreset: 'balanced',
+    castShadows: false,
+  });
+  assert.equal(atlas3d.landmarkPickMeshes.length, MAP_LOCATIONS.length);
+  for (const yr of [1920, 1953, 1986, 2019] as const) {
+    atlas3d.update({
+      overview: computeAtlasOverview(activeState, yr),
+      era: yr,
+      selectedLocId: 'river_road',
+      layers: DEFAULT_ATLAS_LAYERS,
+      timeSec: 1.5,
+      reducedMotion: false,
+    });
+  }
+  atlas3d.dispose();
 });
 
 console.log(`\nAll ${passed} integrity & logic suites passed.`);

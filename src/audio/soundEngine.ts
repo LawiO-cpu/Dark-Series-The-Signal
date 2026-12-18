@@ -1889,6 +1889,21 @@ class SignalSoundEngine {
       // ignore
     }
   }
+
+  public playCameraShutter(caption = '35mm SLR shutter clicks — film advances') {
+    this.emitCaption(caption);
+    if (!this.settings?.audioEnabled) return;
+    try {
+      this.playTone(1240, 0.022, 'square', 'sfx', 0.09);
+      window.setTimeout(() => this.playTone(320, 0.032, 'triangle', 'sfx', 0.085), 22);
+      window.setTimeout(() => this.playTone(860, 0.018, 'triangle', 'sfx', 0.055), 55);
+      // Soft manual thumb-lever advance click
+      window.setTimeout(() => this.playTone(620, 0.04, 'sine', 'sfx', 0.04), 190);
+      window.setTimeout(() => this.playTone(760, 0.035, 'triangle', 'sfx', 0.045), 245);
+    } catch {
+      // ignore
+    }
+  }
 }
 
 export const soundEngine = new SignalSoundEngine();

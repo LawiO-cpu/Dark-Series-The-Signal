@@ -237,6 +237,7 @@ export function createInitialGameState(playerName = ''): GameState {
     exploration: {
       playerPositionByEpisode: {},
       openingSeenByEpisode: {},
+      propStatesByEpisode: {},
     },
   };
 }
@@ -452,11 +453,15 @@ function normalizeExplorationState(raw: unknown): ExplorationSavedState {
   const result: ExplorationSavedState = {
     playerPositionByEpisode: {},
     openingSeenByEpisode: {},
+    propStatesByEpisode: {},
+    fieldJournalByEpisode: {},
   };
   if (!raw || typeof raw !== 'object') return result;
   const obj = raw as {
     playerPositionByEpisode?: Record<string, Partial<ExplorationSavedPosition>>;
     openingSeenByEpisode?: Record<string, unknown>;
+    propStatesByEpisode?: Record<string, Record<string, unknown>>;
+    fieldJournalByEpisode?: Record<string, unknown>;
   };
 
   if (obj.playerPositionByEpisode && typeof obj.playerPositionByEpisode === 'object') {
@@ -485,6 +490,33 @@ function normalizeExplorationState(raw: unknown): ExplorationSavedState {
     for (const [epId, seen] of Object.entries(obj.openingSeenByEpisode)) {
       if (typeof seen === 'boolean' && seen) {
         result.openingSeenByEpisode[epId] = true;
+      }
+    }
+  }
+
+  if (obj.propStatesByEpisode && typeof obj.propStatesByEpisode === 'object') {
+    const validEpIds = new Set(EPISODES.map((e) => e.id));
+    for (const [epId, map] of Object.entries(obj.propStatesByEpisode)) {
+      if (!validEpIds.has(epId) || !map || typeof map !== 'object') continue;
+      const cleanMap: Record<string, boolean> = {};
+      for (const [k, v] of Object.entries(map)) {
+        if (typeof k === 'string' && k.length > 0 && k.length <= 48 && typeof v === 'boolean') {
+          cleanMap[k] = v;
+        }
+      }
+      if (Object.keys(cleanMap).length > 0) {
+        result.propStatesByEpisode![epId] = cleanMap;
+      }
+    }
+  }
+
+  if (obj.fieldJournalByEpisode && typeof obj.fieldJournalByEpisode === 'object') {
+    const validEpIds = new Set(EPISODES.map((e) => e.id));
+    for (const [epId, note] of Object.entries(obj.fieldJournalByEpisode)) {
+      if (!validEpIds.has(epId) || typeof note !== 'string') continue;
+      const trimmed = note.slice(0, 420);
+      if (trimmed.length > 0) {
+        result.fieldJournalByEpisode![epId] = trimmed;
       }
     }
   }

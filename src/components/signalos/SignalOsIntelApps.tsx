@@ -355,32 +355,28 @@ export function SurveillanceCentreApp({ ctx }: { ctx: SignalOsAppContext }) {
                 highVisibility={globalSettings.highVisibility}
                 glitchEffects={globalSettings.glitchEffects ?? true}
                 accentHex={theme.accentHex}
+                compareDeltaPct={compareFrame ? (nearAnomaly ? 38 : Math.min(18, Math.round(Math.abs(sec - 2) * 0.9))) : 0}
               />
 
               {compareFrame && (
-                <div className="relative h-56 overflow-hidden border bg-black sm:h-64" style={{ borderColor: theme.borderHex }}>
-                  <img
-                    src={feed.src}
-                    alt="Baseline frame 00:00"
-                    className="h-full w-full object-cover"
-                    style={{
-                      filter: irBoost
-                        ? 'grayscale(1) contrast(1.4) brightness(1.04) sepia(0.22) hue-rotate(85deg)'
-                        : feed.altFilter,
-                      transform: zoomed ? 'scale(1.24)' : 'scale(1.03)',
-                    }}
-                  />
-                  <div className="pointer-events-none absolute inset-0 bg-[repeating-linear-gradient(0deg,rgba(0,0,0,0.22)_0px,rgba(0,0,0,0.22)_1px,transparent_1px,transparent_3px)]" />
-                  <div aria-hidden="true" className="pointer-events-none absolute inset-2">
-                    <span className="absolute top-0 left-0 h-3 w-3 border-t border-l border-[#e2e8f0]/35" />
-                    <span className="absolute top-0 right-0 h-3 w-3 border-t border-r border-[#e2e8f0]/35" />
-                    <span className="absolute bottom-0 left-0 h-3 w-3 border-b border-l border-[#e2e8f0]/35" />
-                    <span className="absolute bottom-0 right-0 h-3 w-3 border-b border-r border-[#e2e8f0]/35" />
-                  </div>
-                  <span className="absolute top-3 left-3 bg-black/82 px-2 py-0.5 font-mono text-[10px]" style={{ color: theme.secondaryHex }}>
-                    REFERENCE BASELINE · {feed.dateLabel} 00:00:00
-                  </span>
-                </div>
+                <CctvMonitorViewport
+                  feed={feed}
+                  sec={2}
+                  subFrame={0}
+                  playing={false}
+                  nearAnomaly={false}
+                  clockLabel={`${feed.dateLabel} 00:00:02`}
+                  irBoost={irBoost}
+                  zoomed={zoomed}
+                  crtIntensity={os.settings.crtIntensity}
+                  scanlinesEnabled={os.settings.scanlines}
+                  reducedMotion={globalSettings.reducedMotion}
+                  highVisibility={globalSettings.highVisibility}
+                  glitchEffects={false}
+                  accentHex={theme.secondaryHex}
+                  isReferenceBaseline
+                  compareDeltaPct={nearAnomaly ? 38 : Math.min(18, Math.round(Math.abs(sec - 2) * 0.9))}
+                />
               )}
             </div>
 

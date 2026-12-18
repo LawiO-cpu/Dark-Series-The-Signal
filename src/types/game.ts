@@ -700,6 +700,28 @@ export interface SignalOsSentMessage {
   year: YearKey;
 }
 
+export type FieldPhotoKind = 'scene' | 'evidence' | 'temporal_anomaly';
+
+export interface FieldPhotoEntry {
+  id: string;
+  episodeId: string;
+  episodeCode: string;
+  roomId: string;
+  locationId: string;
+  locationLabel: string;
+  year: YearKey;
+  compareYear?: YearKey | null;
+  kind: FieldPhotoKind;
+  targetId?: string;
+  subjectTitle: string;
+  caption: string;
+  linkedEvidenceId?: string;
+  linkedAnomalyId?: string;
+  annotation: string;
+  timestampLabel: string;
+  isCanonicalTarget: boolean;
+}
+
 export interface SignalOsState {
   bootSeen: boolean;
   unlockedClearanceCodes: string[];
@@ -718,6 +740,7 @@ export interface SignalOsState {
   audioAnalyzedIds: string[];
   photoMarkersFound: string[];
   photoAnnotations: Record<string, string>;
+  fieldPhotos?: FieldPhotoEntry[];
   surveillanceFlaggedIds: string[];
   scannerBookmarks: number[];
   recordedSignals: string[];

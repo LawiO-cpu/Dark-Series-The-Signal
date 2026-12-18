@@ -17,12 +17,14 @@ export interface CctvMonitorViewportProps {
   highVisibility: boolean;
   glitchEffects: boolean;
   accentHex: string;
+  isReferenceBaseline?: boolean;
+  compareDeltaPct?: number;
 }
 
 /**
  * Animated 1986 analog CCTV tape viewport with Canvas 2D magnetic noise,
- * rolling V-hold tracking bar, chromatic edge bleed, camera pan, and
- * signature per-feed temporal anomaly animations.
+ * rolling V-hold tracking bar, thermal IR contours, camera pan, and
+ * continuous per-feed temporal anomaly animations.
  */
 export function CctvMonitorViewport({
   feed,
@@ -39,6 +41,8 @@ export function CctvMonitorViewport({
   highVisibility,
   glitchEffects,
   accentHex,
+  isReferenceBaseline = false,
+  compareDeltaPct = 0,
 }: CctvMonitorViewportProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const propsRef = useRef({
@@ -52,6 +56,8 @@ export function CctvMonitorViewport({
     reducedMotion,
     highVisibility,
     glitchEffects,
+    isReferenceBaseline,
+    compareDeltaPct,
   });
 
   useEffect(() => {
@@ -66,6 +72,8 @@ export function CctvMonitorViewport({
       reducedMotion,
       highVisibility,
       glitchEffects,
+      isReferenceBaseline,
+      compareDeltaPct,
     };
   }, [
     feed.id,
@@ -78,6 +86,8 @@ export function CctvMonitorViewport({
     reducedMotion,
     highVisibility,
     glitchEffects,
+    isReferenceBaseline,
+    compareDeltaPct,
   ]);
 
   useEffect(() => {
@@ -135,23 +145,62 @@ export function CctvMonitorViewport({
         ctx.fillStyle = vig;
         ctx.fillRect(0, 0, w, h);
 
-        // 2. Signature Per-Camera Live Footage Event Layer (renders even on pause when scrubbed to timestamp)
-        const s = p.sec;
+        // 2. Signature Per-Camera Live Footage Event Layer (renders continuously & on pause scrub)
+        const s = p.isReferenceBaseline ? 2 : p.sec;
         const pulse = 0.5 + 0.5 * Math.sin(tapePhase * 3.8);
 
+        // Thermal IR heatmap zones when IR Phosphor enabled
+        if (p.irBoost) {
+          const hotX = p.feedId === 'cam_river' ? 0.58 : p.feedId === 'cam_arcade' ? 0.68 : 0.5;
+          const hotY = p.feedId === 'cam_river' ? 0.68 : p.feedId === 'cam_arcade' ? 0.54 : 0.52;
+          const ir = ctx.createRadialGradient(w * hotX, h * hotY, 4, w * hotX, h * hotY, w * 0.24);
+          ir.addColorStop(0, p.nearAnomaly && !p.isReferenceBaseline ? 'rgba(255, 195, 92, 0.34)' : 'rgba(91, 224, 168, 0.22)');
+          ir.addColorStop(0.55, 'rgba(64, 196, 152, 0.12)');
+          ir.addColorStop(1, 'rgba(0, 0, 0, 0)');
+          ctx.fillStyle = ir;
+          ctx.fillRect(0, 0, w, h);
+
+          // Concentric thermal contour lines
+          ctx.save();
+          ctx.strokeStyle = 'rgba(123, 227, 181, 0.32)';
+          ctx.lineWidth = 1;
+          [16, 28, 42].forEach((r) => {
+            ctx.beginPath();
+            ctx.ellipse(w * hotX, h * hotY, r * 1.35, r * 0.85, 0, 0, Math.PI * 2);
+            ctx.stroke();
+          });
+          ctx.restore();
+        }
+
+        // Camera rain / ambient airborne particles for outdoor feeds
+        if ((p.feedId === 'cam_river' || p.feedId === 'cam_tower') && !p.reducedMotion) {
+          ctx.strokeStyle = p.irBoost ? 'rgba(123, 227, 181, 0.18)' : 'rgba(175, 205, 220, 0.16)';
+          ctx.lineWidth = 1;
+          for (let r = 0; r < 14; r++) {
+            const rx = ((r * 73 + tapePhase * 90) % w);
+            const ry = ((r * 47 + tapePhase * 180) % h);
+            ctx.beginPath();
+            ctx.moveTo(rx, ry);
+            ctx.lineTo(rx - 3, ry + 11);
+            ctx.stroke();
+          }
+        }
+
         if (p.feedId === 'cam_river') {
-          // 02:11:47 headlamp glow near culvert
-          if (s >= 5 && s <= 11) {
-            const g = ctx.createRadialGradient(w * 0.22, h * 0.64, 4, w * 0.22, h * 0.64, w * 0.24);
-            g.addColorStop(0, `rgba(234, 184, 103, ${(0.24 + 0.08 * pulse).toFixed(2)})`);
+          // Moving headlamp beam approach across road bend 0..11s
+          if (s <= 11) {
+            const carProg = Math.max(0, Math.min(1, s / 11));
+            const hx = w * (0.08 + carProg * 0.22);
+            const g = ctx.createRadialGradient(hx, h * 0.62, 4, hx, h * 0.62, w * 0.26);
+            g.addColorStop(0, `rgba(234, 184, 103, ${(0.18 + carProg * 0.16).toFixed(2)})`);
             g.addColorStop(1, 'rgba(234, 184, 103, 0)');
             ctx.fillStyle = g;
             ctx.fillRect(0, 0, w, h);
           }
-          // 14s missing time jump: splice bar + 1953 wooden crossing barrier ghost silhouette
+          // 10..14s missing time jump: splice bar + 1953 wooden crossing barrier ghost silhouette
           if (s >= 10 && s <= 14) {
             ctx.save();
-            ctx.strokeStyle = `rgba(247, 207, 128, ${(0.34 + 0.24 * pulse).toFixed(2)})`;
+            ctx.strokeStyle = `rgba(247, 207, 128, ${(0.38 + 0.24 * pulse).toFixed(2)})`;
             ctx.lineWidth = 2;
             ctx.setLineDash([12, 8]);
             ctx.beginPath();
@@ -159,19 +208,19 @@ export function CctvMonitorViewport({
             ctx.lineTo(w * 0.84, h * 0.44);
             ctx.stroke();
             ctx.setLineDash([]);
-            // Splice distortion band across lower third
+            ctx.strokeRect(w * 0.22, h * 0.43, w * 0.52, h * 0.18);
             const barY = h * (0.28 + ((tapePhase * 0.4) % 0.45));
-            ctx.fillStyle = 'rgba(255, 255, 255, 0.12)';
+            ctx.fillStyle = 'rgba(255, 255, 255, 0.14)';
             ctx.fillRect(0, barY, w, 3);
-            ctx.fillStyle = 'rgba(234, 184, 103, 0.08)';
+            ctx.fillStyle = 'rgba(234, 184, 103, 0.1)';
             ctx.fillRect(0, barY + 4, w, 9);
             ctx.restore();
           }
           // Resting bicycle halo after jump
-          if (s >= 17) {
+          if (s >= 15) {
             ctx.save();
-            ctx.strokeStyle = 'rgba(112, 199, 196, 0.45)';
-            ctx.lineWidth = 1.2;
+            ctx.strokeStyle = 'rgba(112, 199, 196, 0.58)';
+            ctx.lineWidth = 1.4;
             ctx.beginPath();
             ctx.arc(w * 0.58, h * 0.72, 11, 0, Math.PI * 2);
             ctx.arc(w * 0.65, h * 0.72, 11, 0, Math.PI * 2);
@@ -183,18 +232,18 @@ export function CctvMonitorViewport({
           }
         } else if (p.feedId === 'cam_tower') {
           // Pre-entry elongated shadow sweeps gate BEFORE hooded figure walks in
-          if (s >= 8 && s <= 13) {
-            const prog = Math.max(0, Math.min(1, (s - 8) / 4.5));
-            const sx = w * (0.18 + prog * 0.52);
+          if (s >= 6 && s <= 13) {
+            const prog = Math.max(0, Math.min(1, (s - 6) / 6.5));
+            const sx = w * (0.16 + prog * 0.54);
             ctx.save();
             const shadowGrad = ctx.createLinearGradient(sx - 18, h * 0.86, sx + 48, h * 0.58);
-            shadowGrad.addColorStop(0, 'rgba(3, 5, 9, 0.84)');
+            shadowGrad.addColorStop(0, 'rgba(3, 5, 9, 0.86)');
             shadowGrad.addColorStop(1, 'rgba(3, 5, 9, 0)');
             ctx.fillStyle = shadowGrad;
             ctx.beginPath();
             ctx.ellipse(sx, h * 0.77, 14, 42, 0.55, 0, Math.PI * 2);
             ctx.fill();
-            ctx.strokeStyle = 'rgba(227, 141, 102, 0.48)';
+            ctx.strokeStyle = 'rgba(227, 141, 102, 0.55)';
             ctx.lineWidth = 1;
             ctx.strokeRect(sx - 24, h * 0.56, 48, 56);
             ctx.restore();
@@ -202,7 +251,7 @@ export function CctvMonitorViewport({
           if (s >= 14 && s <= 18) {
             const fx = w * (0.72 - ((s - 14) / 4) * 0.14);
             ctx.save();
-            ctx.fillStyle = 'rgba(8, 12, 16, 0.85)';
+            ctx.fillStyle = 'rgba(8, 12, 16, 0.88)';
             ctx.beginPath();
             ctx.ellipse(fx, h * 0.68, 12, 30, 0, 0, Math.PI * 2);
             ctx.fill();
@@ -210,25 +259,26 @@ export function CctvMonitorViewport({
           }
           if (s >= 19) {
             const flare = ctx.createRadialGradient(w * 0.78, h * 0.22, 4, w * 0.78, h * 0.22, w * 0.42);
-            flare.addColorStop(0, `rgba(220, 245, 238, ${(0.3 + 0.12 * pulse).toFixed(2)})`);
+            flare.addColorStop(0, `rgba(220, 245, 238, ${(0.34 + 0.12 * pulse).toFixed(2)})`);
             flare.addColorStop(1, 'rgba(180, 230, 210, 0)');
             ctx.fillStyle = flare;
             ctx.fillRect(0, 0, w, h);
           }
         } else if (p.feedId === 'cam_arcade') {
-          // Unplugged Cabinet 09 emits triangular 86.6 carrier phosphor glow
-          if (s >= 13 && s <= 18) {
-            const cx = w * 0.68;
-            const cy = h * 0.54;
-            const glow = ctx.createRadialGradient(cx, cy, 3, cx, cy, w * 0.22);
-            glow.addColorStop(0, `rgba(234, 184, 103, ${(0.38 + 0.18 * pulse).toFixed(2)})`);
-            glow.addColorStop(0.55, 'rgba(91, 164, 164, 0.14)');
-            glow.addColorStop(1, 'rgba(0, 0, 0, 0)');
-            ctx.fillStyle = glow;
-            ctx.fillRect(0, 0, w, h);
+          // Cabinet 09 unplugged CRT emits phosphor glow triangle
+          const glowStrength = s >= 12 && s <= 18 ? 0.42 : 0.12;
+          const cx = w * 0.68;
+          const cy = h * 0.54;
+          const glow = ctx.createRadialGradient(cx, cy, 3, cx, cy, w * 0.22);
+          glow.addColorStop(0, `rgba(234, 184, 103, ${(glowStrength + 0.16 * pulse).toFixed(2)})`);
+          glow.addColorStop(0.55, 'rgba(91, 164, 164, 0.14)');
+          glow.addColorStop(1, 'rgba(0, 0, 0, 0)');
+          ctx.fillStyle = glow;
+          ctx.fillRect(0, 0, w, h);
 
+          if (s >= 12 && s <= 18) {
             ctx.save();
-            ctx.strokeStyle = `rgba(247, 207, 128, ${(0.55 + 0.3 * pulse).toFixed(2)})`;
+            ctx.strokeStyle = `rgba(247, 207, 128, ${(0.6 + 0.3 * pulse).toFixed(2)})`;
             ctx.lineWidth = 1.6;
             const triR = 14 + pulse * 4;
             ctx.beginPath();
@@ -240,38 +290,46 @@ export function CctvMonitorViewport({
             ctx.restore();
           }
         } else if (p.feedId === 'cam_room') {
-          // 1953 oil-lantern bleed & corner clock ghost
-          if (s >= 11 && s <= 16) {
+          if (s >= 10 && s <= 17) {
             const bleed = ctx.createRadialGradient(w * 0.34, h * 0.45, 8, w * 0.34, h * 0.45, w * 0.48);
-            bleed.addColorStop(0, `rgba(217, 132, 67, ${(0.24 + 0.12 * pulse).toFixed(2)})`);
+            bleed.addColorStop(0, `rgba(217, 132, 67, ${(0.28 + 0.12 * pulse).toFixed(2)})`);
             bleed.addColorStop(1, 'rgba(0, 0, 0, 0)');
             ctx.fillStyle = bleed;
             ctx.fillRect(0, 0, w, h);
             ctx.save();
             ctx.font = '600 11px ui-monospace, monospace';
-            ctx.fillStyle = `rgba(255, 224, 166, ${(0.32 + 0.2 * pulse).toFixed(2)})`;
+            ctx.fillStyle = `rgba(255, 224, 166, ${(0.38 + 0.22 * pulse).toFixed(2)})`;
             ctx.fillText('FRAME BLEED // 1953-11-07', 12, h - 22);
             ctx.restore();
           }
         } else if (p.feedId === 'cam_chamber') {
-          // Twin counter-rotating harmonic convergence rings
-          if (s >= 13 && s <= 19) {
-            const cx = w * 0.5;
-            const cy = h * 0.52;
+          const cx = w * 0.5;
+          const cy = h * 0.52;
+          if (s >= 11 && s <= 20) {
             ctx.save();
-            ctx.strokeStyle = `rgba(234, 184, 103, ${(0.48 + 0.25 * pulse).toFixed(2)})`;
+            ctx.strokeStyle = `rgba(234, 184, 103, ${(0.52 + 0.25 * pulse).toFixed(2)})`;
             ctx.lineWidth = 1.5;
             ctx.setLineDash([8, 6]);
             ctx.beginPath();
             ctx.arc(cx - 12 + pulse * 12, cy, 34, tapePhase, tapePhase + Math.PI * 1.65);
             ctx.stroke();
 
-            ctx.strokeStyle = `rgba(112, 199, 196, ${(0.48 + 0.25 * pulse).toFixed(2)})`;
+            ctx.strokeStyle = `rgba(112, 199, 196, ${(0.52 + 0.25 * pulse).toFixed(2)})`;
             ctx.beginPath();
             ctx.arc(cx + 12 - pulse * 12, cy, 34, -tapePhase, -tapePhase + Math.PI * 1.65);
             ctx.stroke();
             ctx.restore();
           }
+        }
+
+        // Reference comparison ROI delta reticle
+        if (!p.isReferenceBaseline && p.compareDeltaPct > 12) {
+          ctx.save();
+          ctx.strokeStyle = 'rgba(247, 207, 128, 0.72)';
+          ctx.lineWidth = 1;
+          ctx.setLineDash([5, 4]);
+          ctx.strokeRect(w * 0.16, h * 0.24, w * 0.68, h * 0.54);
+          ctx.restore();
         }
 
         // 3. Magnetic Snow & Static Specks (subtle CRT texture)
@@ -422,7 +480,11 @@ export function CctvMonitorViewport({
       {/* Bottom Overlay: Anomaly Tag + View Optics Flags */}
       <div className="pointer-events-none absolute inset-x-3 bottom-3 flex items-center justify-between gap-2 font-mono text-[10px]">
         <div>
-          {nearAnomaly ? (
+          {isReferenceBaseline ? (
+            <span className="border border-[#5ba4a4]/60 bg-black/82 px-2 py-0.5 text-[#7cc2be]">
+              BASELINE REF · 00:02 · Δ {compareDeltaPct}%
+            </span>
+          ) : nearAnomaly ? (
             <span className="inline-block border border-[#e38d66] bg-[#240e0b]/92 px-2 py-0.5 text-[#f7cf80]">
               SIGNAL ANOMALY · {feed.anomalyType}
             </span>

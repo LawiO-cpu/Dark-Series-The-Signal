@@ -255,6 +255,7 @@ export function buildInstrumentUnit3D(
     g.add(marquee);
 
     const screen = new THREE.Mesh(tr.geo(new THREE.PlaneGeometry(0.68, 0.52)), mats.crtGlow);
+    screen.name = 'arcade_screen';
     screen.position.set(0, 1.32, 0.425);
     screen.rotation.x = -0.22;
     g.add(screen);
@@ -278,10 +279,12 @@ export function buildInstrumentUnit3D(
 
     const reelGeo = tr.geo(new THREE.CylinderGeometry(0.18, 0.18, 0.05, 8));
     const lReel = new THREE.Mesh(reelGeo, mats.brass);
+    lReel.name = 'reel_l';
     lReel.rotation.x = Math.PI / 2;
     lReel.position.set(-0.26, 0.48, 0.28);
     g.add(lReel);
     const rReel = new THREE.Mesh(reelGeo, mats.brass);
+    rReel.name = 'reel_r';
     rReel.rotation.x = Math.PI / 2;
     rReel.position.set(0.26, 0.48, 0.28);
     g.add(rReel);
@@ -298,6 +301,7 @@ export function buildInstrumentUnit3D(
     g.add(frame);
     const screenMat = tr.mat(new THREE.MeshBasicMaterial({ color: 0xc2e6e4 }));
     const screen = new THREE.Mesh(tr.geo(new THREE.PlaneGeometry(1.08, 0.7)), screenMat);
+    screen.name = 'xray_screen';
     screen.position.set(0, 0.44, 0.085);
     g.add(screen);
     const skullSilhouette = new THREE.Mesh(tr.geo(new THREE.DodecahedronGeometry(0.14, 0)), mats.analogueElectronics);
@@ -360,18 +364,24 @@ export function buildBreakerRack3D(
   cabinet.receiveShadow = true;
   g.add(cabinet);
 
-  const doorL = new THREE.Mesh(tr.geo(new THREE.BoxGeometry(0.64, 2.05, 0.06)), mats.rustedMetal);
-  doorL.position.set(-0.34, 1.18, 0.4);
+  const doorLGeo = tr.geo(new THREE.BoxGeometry(0.64, 2.05, 0.06));
+  doorLGeo.translate(0.32, 0, 0);
+  const doorL = new THREE.Mesh(doorLGeo, mats.rustedMetal);
+  doorL.name = 'breaker_door_l';
+  doorL.position.set(-0.66, 1.18, 0.4);
   g.add(doorL);
 
-  const doorR = new THREE.Mesh(tr.geo(new THREE.BoxGeometry(0.64, 2.05, 0.06)), mats.rustedMetal);
-  doorR.position.set(0.34, 1.18, 0.4);
+  const doorRGeo = tr.geo(new THREE.BoxGeometry(0.64, 2.05, 0.06));
+  doorRGeo.translate(-0.32, 0, 0);
+  const doorR = new THREE.Mesh(doorRGeo, mats.rustedMetal);
+  doorR.name = 'breaker_door_r';
+  doorR.position.set(0.66, 1.18, 0.4);
   g.add(doorR);
 
-  // Brass Warning Plate + Ceramic Insulators on top
+  // Brass Warning Plate swings with right door + Ceramic Insulators on top
   const plate = new THREE.Mesh(tr.geo(new THREE.BoxGeometry(0.38, 0.22, 0.04)), mats.brass);
-  plate.position.set(0.34, 1.48, 0.44);
-  g.add(plate);
+  plate.position.set(-0.32, 0.3, 0.04);
+  doorR.add(plate);
 
   for (let i = -1; i <= 1; i++) {
     const ins = new THREE.Mesh(tr.geo(new THREE.CylinderGeometry(0.06, 0.09, 0.38, 6)), mats.glass);
@@ -439,6 +449,14 @@ export function buildStoneHearth3D(
   const firebox = new THREE.Mesh(tr.geo(new THREE.BoxGeometry(1.35, 0.92, 0.56)), mats.leather);
   firebox.position.set(0, 0.46, 0.08);
   g.add(firebox);
+
+  const emberMat = tr.mat(
+    new THREE.MeshBasicMaterial({ color: 0x8b3a1f, transparent: true, opacity: 0.42 })
+  );
+  const embers = new THREE.Mesh(tr.geo(new THREE.BoxGeometry(0.84, 0.08, 0.3)), emberMat);
+  embers.name = 'hearth_embers';
+  embers.position.set(0, 0.08, 0.16);
+  g.add(embers);
 
   const chimney = new THREE.Mesh(tr.geo(new THREE.BoxGeometry(1.65, 2.4, 0.64)), mats.brick);
   chimney.position.set(0, 2.85, -0.1);
@@ -524,6 +542,7 @@ export function buildBulkheadDoor3D(
   g.add(plate);
 
   const wheel = new THREE.Mesh(tr.geo(new THREE.TorusGeometry(0.34, 0.045, 6, 10)), mats.brass);
+  wheel.name = 'bulkhead_wheel';
   wheel.position.set(0, 1.52, 0.22);
   g.add(wheel);
 

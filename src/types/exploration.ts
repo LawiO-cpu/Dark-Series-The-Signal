@@ -9,9 +9,23 @@ export type CharacterPose =
   | 'turn'
   | 'flashlight'
   | 'radio'
+  | 'camera'
+  | 'notebook'
   | 'inspect'
   | 'crouch'
-  | 'pickup';
+  | 'pickup'
+  | 'present_evidence'
+  | 'reflective_pause'
+  | 'nervous';
+
+export type HeldEquipmentId =
+  | 'none'
+  | 'flashlight'
+  | 'radio'
+  | 'camera'
+  | 'notebook'
+  | 'cassette'
+  | 'compass';
 
 export type NpcEmoteState = 'idle' | 'watch_check' | 'tense' | 'guarded' | 'shaken';
 
@@ -186,6 +200,15 @@ export interface CameraDirectorState {
   distortion: number;
 }
 
+export type NpcIdleActivity =
+  | 'stand'
+  | 'watch_check'
+  | 'inspect_board'
+  | 'desk_work'
+  | 'counter_lean'
+  | 'fidget'
+  | 'echo_float';
+
 export interface ExplorationSavedPosition {
   x: number;
   depth: number;
@@ -196,4 +219,6 @@ export interface ExplorationSavedPosition {
 export interface ExplorationSavedState {
   playerPositionByEpisode: Record<string, ExplorationSavedPosition>;
   openingSeenByEpisode: Record<string, boolean>;
+  propStatesByEpisode?: Record<string, Record<string, boolean>>;
+  fieldJournalByEpisode?: Record<string, string>;
 }

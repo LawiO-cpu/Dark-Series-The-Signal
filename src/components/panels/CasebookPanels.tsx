@@ -53,6 +53,7 @@ import {
 import { soundEngine } from '../../audio/soundEngine';
 import { CharacterPortrait } from '../visuals/CharacterPortraits';
 import { BranchingFlowchart } from '../screens/BranchingFlowchart';
+import { EvidenceThreeViewer, type Evidence3DKind } from '../exploration/EvidenceThreeViewer';
 import {
   ArrowUpRight,
   Check,
@@ -87,6 +88,20 @@ function ItemGlyph({ iconKey }: { iconKey: string }) {
     case 'badge': return <BadgeCheck className={cls} />;
     case 'photo': return <FileImage className={cls} />;
     default: return <Cpu className={cls} />;
+  }
+}
+
+function resolveInventory3DKind(itemId: string): Evidence3DKind | null {
+  switch (itemId) {
+    case 'item_flashlight': return 'flashlight';
+    case 'item_radio': return 'radio';
+    case 'item_tape_a': return 'cassette';
+    case 'item_token': return 'token';
+    case 'item_shed_key': return 'key';
+    case 'item_tunnel_badge': return 'pass';
+    case 'item_photo_pair': return 'negatives';
+    case 'item_emil_spool': return 'spool';
+    default: return null;
   }
 }
 
@@ -346,6 +361,25 @@ export function InventoryPanel({
               </div>
 
               <h3 className="font-display text-2xl font-semibold text-[#f0f4f8]">{selected.name}</h3>
+
+              {(() => {
+                const threeKind = resolveInventory3DKind(selected.id);
+                if (!threeKind) return null;
+                return (
+                  <div className="h-44 w-full overflow-hidden border border-[#1f2937] bg-[#060a0f]">
+                    <EvidenceThreeViewer
+                      kind={threeKind}
+                      year={selected.yearOrigin}
+                      clueCallout={showReverse && selectedInspection ? selectedInspection.clueStamp : undefined}
+                      fallback={
+                        <div className="flex h-full items-center justify-center p-4 font-mono text-[11px] text-[#7c8c9e]">
+                          {selected.shortDesc}
+                        </div>
+                      }
+                    />
+                  </div>
+                );
+              })()}
 
               {showReverse && selectedInspection ? (
                 <div className="border border-[#5ba4a4]/55 bg-[#071316] p-3.5 space-y-2">
