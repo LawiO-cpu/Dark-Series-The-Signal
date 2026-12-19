@@ -21,6 +21,7 @@ import {
   type ProceduralAsset3D,
 } from '../../assets/3d/equipment/investigationEquipment3D';
 import { RotateCcw, Sun, ZoomIn, ZoomOut } from 'lucide-react';
+import { isSoftwareWebGL } from '../../utils/webglLifecycle';
 
 export type Evidence3DKind =
   | 'radio'
@@ -54,22 +55,6 @@ interface EvidenceThreeViewerProps {
   className?: string;
 }
 
-const SOFTWARE_GPU_REGEX = /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i;
-
-function isSoftwareWebGl(): boolean {
-  try {
-    const c = document.createElement('canvas');
-    const gl = c.getContext('webgl2') || c.getContext('webgl');
-    if (!gl) return false;
-    const ext = gl.getExtension('WEBGL_debug_renderer_info');
-    if (ext) {
-      return SOFTWARE_GPU_REGEX.test(String(gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) ?? ''));
-    }
-    return SOFTWARE_GPU_REGEX.test(String(gl.getParameter(gl.RENDERER) ?? ''));
-  } catch {
-    return false;
-  }
-}
 
 export function EvidenceThreeViewer({
   kind,
@@ -115,7 +100,7 @@ export function EvidenceThreeViewer({
 
     let disposed = false;
     let renderer: THREE.WebGLRenderer;
-    const swGl = isSoftwareWebGl();
+    const swGl = isSoftwareWebGL();
 
     try {
       renderer = new THREE.WebGLRenderer({ antialias: !swGl, alpha: true, powerPreference: 'high-performance' });

@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" fill="none">
+  <title>DARK SERIES: SIGNAL 1986 — Geometric Emblem</title>
+  <polygon points="256,34 448,145 448,367 256,478 64,367 64,145" stroke="#e8aa4f" stroke-opacity="0.45" stroke-width="5" fill="#070c14"/>
+  <circle cx="256" cy="256" r="158" stroke="#6bc4be" stroke-opacity="0.42" stroke-width="3" stroke-dasharray="10 10"/>
+  <circle cx="256" cy="256" r="118" stroke="#e8aa4f" stroke-width="5"/>
+  <polygon points="256,120 374,324 138,324" stroke="#e8aa4f" stroke-opacity="0.82" stroke-width="4" fill="#142c2f" fill-opacity="0.34"/>
+  <line x1="256" y1="120" x2="256" y2="324" stroke="#6bc4be" stroke-opacity="0.4" stroke-width="2"/>
+  <path d="M90 256 C126 256, 138 228, 162 228 C186 228, 198 292, 222 292 C236 292, 244 190, 256 190 C268 190, 276 322, 290 322 C314 322, 326 228, 350 228 C374 228, 386 256, 422 256" stroke="#e8aa4f" stroke-width="11" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+  <path d="M110 256 C148 256, 174 214, 206 214 C228 214, 242 284, 256 284 C270 284, 284 214, 306 214 C338 214, 364 256, 402 256" stroke="#6bc4be" stroke-opacity="0.82" stroke-width="4" stroke-linecap="round" fill="none"/>
+  <circle cx="256" cy="256" r="10" fill="#f8fafc"/>
+  <text x="256" y="408" text-anchor="middle" fill="#e8aa4f" font-family="'IBM Plex Mono', ui-monospace, monospace" font-size="30" font-weight="600" letter-spacing="8">86.6</text>
+</svg>

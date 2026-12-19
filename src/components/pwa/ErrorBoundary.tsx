@@ -20,8 +20,10 @@ export class ErrorBoundary extends Component<Props, State> {
     };
   }
 
-  componentDidCatch(_error: Error, _info: ErrorInfo) {
-    // Kept quiet in production UI; fallback offers safe reload & local save rescue
+  componentDidCatch(error: Error, info: ErrorInfo) {
+    if (import.meta.env.DEV) {
+      console.error('[SIGNAL 1986 ErrorBoundary]', error, info.componentStack);
+    }
   }
 
   handleExportRescueSave = () => {
@@ -98,6 +100,69 @@ export class ErrorBoundary extends Component<Props, State> {
             )}
           </div>
         </div>
+      </div>
+    );
+  }
+}
+
+interface SectionBoundaryProps {
+  children: ReactNode;
+  label?: string;
+  fallback?: ReactNode;
+  resetKey?: string | number;
+}
+
+interface SectionBoundaryState {
+  hasError: boolean;
+  message: string;
+}
+
+/**
+ * Lightweight boundary for isolating WebGL viewports, lazy modals, and mini-games
+ * so a single rendering failure degrades gracefully instead of blank-screening the app.
+ */
+export class SectionErrorBoundary extends Component<SectionBoundaryProps, SectionBoundaryState> {
+  state: SectionBoundaryState = { hasError: false, message: '' };
+
+  static getDerivedStateFromError(error: Error): SectionBoundaryState {
+    return {
+      hasError: true,
+      message: error?.message || 'Unable to display this module.',
+    };
+  }
+
+  componentDidCatch(error: Error, info: ErrorInfo) {
+    if (import.meta.env.DEV) {
+      console.error(
+        `[SIGNAL 1986 SectionErrorBoundary: ${this.props.label ?? 'section'}]`,
+        error,
+        info.componentStack
+      );
+    }
+  }
+
+  componentDidUpdate(prevProps: SectionBoundaryProps) {
+    if (this.state.hasError && prevProps.resetKey !== this.props.resetKey) {
+      this.setState({ hasError: false, message: '' });
+    }
+  }
+
+  render() {
+    if (!this.state.hasError) return this.props.children;
+    if (this.props.fallback) return this.props.fallback;
+    return (
+      <div className="flex h-full min-h-[120px] w-full flex-col items-center justify-center gap-2 border border-[#273244] bg-[#080c12]/90 px-4 py-6 text-center">
+        <p className="font-mono text-[10px] tracking-[0.18em] text-[#e8ac4e] uppercase">
+          {this.props.label ?? 'Display'} Interrupted
+        </p>
+        <p className="max-w-sm text-xs text-[#9fb0c2]">{this.state.message}</p>
+        <button
+          type="button"
+          onClick={() => this.setState({ hasError: false, message: '' })}
+          className="mt-1 border border-[#3d4d64] bg-[#161f2b] px-3 py-1.5 font-mono text-[10px] tracking-wider text-[#e2eaf4] uppercase hover:border-[#e8ac4e]"
+        >
+          Retry
+        </button>
       </div>
     );
   }

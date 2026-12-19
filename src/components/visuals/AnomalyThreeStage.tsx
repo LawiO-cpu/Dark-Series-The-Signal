@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import type { PsychologicalEventKind } from '../../types/game';
 import { createAnomalyFieldMaterial } from './anomalyShaders';
+import { isSoftwareWebGLContext } from '../../utils/webglLifecycle';
 
 export type AnomalyStageMode =
   | PsychologicalEventKind
@@ -90,16 +91,6 @@ function resolveModeTheme(mode: AnomalyStageMode): ModeTheme {
   }
 }
 
-function detectSoftwareWebGL(gl: WebGLRenderingContext | WebGL2RenderingContext): boolean {
-  try {
-    const ext = gl.getExtension('WEBGL_debug_renderer_info');
-    if (!ext) return false;
-    const rendererStr = String(gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) || '').toLowerCase();
-    return /swiftshader|llvmpipe|software|mesa offscreen/i.test(rendererStr);
-  } catch {
-    return false;
-  }
-}
 
 export function AnomalyThreeStage({
   mode,
@@ -135,7 +126,7 @@ export function AnomalyThreeStage({
     }
 
     const glCtx = renderer.getContext();
-    const isSoftware = glCtx ? detectSoftwareWebGL(glCtx) : false;
+    const isSoftware = glCtx ? isSoftwareWebGLContext(glCtx) : false;
     const cappedDpr = isSoftware ? 1 : Math.min(window.devicePixelRatio || 1, 1.75);
 
     renderer.setPixelRatio(cappedDpr);

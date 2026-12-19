@@ -1,11 +1,13 @@
 import { useState } from 'react';
 import {
+  Aperture,
   BookOpen,
   Briefcase,
   Camera,
   Compass,
   Disc,
   FileSearch,
+  Film,
   Flashlight,
   Gamepad2,
   HelpCircle,
@@ -67,6 +69,8 @@ interface ExplorationHUDProps {
   onOpenArcade?: () => void;
   onOpenAssist: () => void;
   onOpenShareModal: () => void;
+  onOpenPhotoMode?: () => void;
+  onOpenReplayGallery?: () => void;
   onChangeLayoutMode?: (mode: LayoutMode) => void;
   onPrimaryAction: () => void;
 }
@@ -110,6 +114,8 @@ export function ExplorationHUD({
   onOpenArcade,
   onOpenAssist,
   onOpenShareModal,
+  onOpenPhotoMode,
+  onOpenReplayGallery,
   onChangeLayoutMode,
   onPrimaryAction,
 }: ExplorationHUDProps) {
@@ -456,8 +462,38 @@ export function ExplorationHUD({
                 className="flex items-center gap-1.5 border border-[#253040] bg-[#0e141d] px-2.5 py-2 text-[#cbd5e1] hover:border-[#eab867]"
               >
                 <Share2 className="h-3.5 w-3.5 text-[#9fb0c2]" />
-                Share Card
+                Share Studio
               </button>
+
+              {onOpenPhotoMode && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundEngine.playClick();
+                    onOpenPhotoMode();
+                    setToolsOpen(false);
+                  }}
+                  className="flex items-center gap-1.5 border border-[#2f4556] bg-[#0b151e] px-2.5 py-2 text-[#cde3f5] hover:border-[#eab867]"
+                >
+                  <Aperture className="h-3.5 w-3.5 text-[#e8aa4f]" />
+                  Photo Mode
+                </button>
+              )}
+
+              {onOpenReplayGallery && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundEngine.playClick();
+                    onOpenReplayGallery();
+                    setToolsOpen(false);
+                  }}
+                  className="flex items-center gap-1.5 border border-[#2d4a49] bg-[#0a1819] px-2.5 py-2 text-[#b8e6e2] hover:border-[#6bc4be]"
+                >
+                  <Film className="h-3.5 w-3.5 text-[#6bc4be]" />
+                  Replays
+                </button>
+              )}
             </div>
 
             {onChangeLayoutMode && (

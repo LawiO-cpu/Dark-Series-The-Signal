@@ -10,6 +10,7 @@ import {
 import type { AtlasLayerFlags, AtlasOverview } from '../../logic/atlasEngine';
 import type { GraphicsPreset, YearKey } from '../../types/game';
 import { Compass, RotateCcw, ZoomIn, ZoomOut } from 'lucide-react';
+import { isSoftwareWebGL } from '../../utils/webglLifecycle';
 
 export interface BlackwoodAtlas3DViewportProps {
   overview: AtlasOverview;
@@ -22,26 +23,6 @@ export interface BlackwoodAtlas3DViewportProps {
   fallback: ReactNode;
 }
 
-const SOFTWARE_GPU_REGEX = /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i;
-
-function detectSoftwareGl(): boolean {
-  try {
-    const c = document.createElement('canvas');
-    const gl = c.getContext('webgl2') || c.getContext('webgl');
-    if (!gl) return false;
-    let sw = false;
-    const ext = gl.getExtension('WEBGL_debug_renderer_info');
-    if (ext) {
-      sw = SOFTWARE_GPU_REGEX.test(String(gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) ?? ''));
-    } else {
-      sw = SOFTWARE_GPU_REGEX.test(String(gl.getParameter(gl.RENDERER) ?? ''));
-    }
-    gl.getExtension('WEBGL_lose_context')?.loseContext();
-    return sw;
-  } catch {
-    return false;
-  }
-}
 
 const _raycaster = new THREE.Raycaster();
 const _ndc = new THREE.Vector2();
@@ -117,7 +98,7 @@ export function BlackwoodAtlas3DViewport({
 
     let disposed = false;
     let renderer: THREE.WebGLRenderer;
-    const isSoftwareGl = detectSoftwareGl();
+    const isSoftwareGl = isSoftwareWebGL();
 
     try {
       renderer = new THREE.WebGLRenderer({

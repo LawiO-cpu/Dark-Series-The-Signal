@@ -40,6 +40,7 @@ const AnomalyThreeStage = lazy(() =>
   import('../visuals/AnomalyThreeStage').then((m) => ({ default: m.AnomalyThreeStage }))
 );
 import { PWAInstallButton } from '../pwa/PWAControls';
+import { SectionErrorBoundary } from '../pwa/ErrorBoundary';
 import { BranchingFlowchart } from './BranchingFlowchart';
 import {
   ArrowRight,
@@ -80,6 +81,7 @@ export function LandingScreen({
   onOpenGallery,
   onOpenSettings,
   onOpenGlobalMap,
+  onOpenSignalRunTeaser,
 }: {
   state: GameState;
   hasSave: boolean;
@@ -95,6 +97,7 @@ export function LandingScreen({
   onOpenGallery: () => void;
   onOpenSettings: () => void;
   onOpenGlobalMap?: () => void;
+  onOpenSignalRunTeaser?: () => void;
 }) {
   const ep = EPISODES[state.currentEpisodeIndex] ?? EPISODES[0];
   const route = computeRoute(state);
@@ -260,15 +263,17 @@ export function LandingScreen({
           {previewActive && (
             <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-[#06090f]/60">
               {!settingsReducedMotion && (
-                <Suspense fallback={null}>
-                  <div className="pointer-events-none absolute inset-0 opacity-72 mix-blend-screen">
-                    <AnomalyThreeStage
-                      mode="carrier_hero"
-                      intensity01={0.78}
-                      reducedMotion={false}
-                    />
-                  </div>
-                </Suspense>
+                <SectionErrorBoundary label="Signal Field" fallback={null}>
+                  <Suspense fallback={null}>
+                    <div className="pointer-events-none absolute inset-0 opacity-72 mix-blend-screen">
+                      <AnomalyThreeStage
+                        mode="carrier_hero"
+                        intensity01={0.78}
+                        reducedMotion={false}
+                      />
+                    </div>
+                  </Suspense>
+                </SectionErrorBoundary>
               )}
               <AsciiMagicStage
                 preset={previewPhase === 'clock' ? 'clock_0212' : 'carrier_wave'}
@@ -483,6 +488,18 @@ export function LandingScreen({
             <button type="button" onClick={onOpenGallery} className="inline-flex min-h-[40px] items-center underline-offset-4 hover:text-[#eab867] hover:underline sm:min-h-0">
               Ending Gallery
             </button>
+            {onOpenSignalRunTeaser && (
+              <>
+                <span aria-hidden="true">·</span>
+                <button
+                  type="button"
+                  onClick={onOpenSignalRunTeaser}
+                  className="inline-flex min-h-[40px] items-center text-[#70c7c4] underline-offset-4 hover:text-[#eab867] hover:underline sm:min-h-0"
+                >
+                  Play 3-Round Signal Run
+                </button>
+              </>
+            )}
             <span className="hidden text-[#4e5968] sm:inline" aria-hidden="true">|</span>
             <span className="font-mono text-[10px] text-[#7c8a9b]">
               {hasSave

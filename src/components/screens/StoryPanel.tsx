@@ -427,6 +427,13 @@ export function StoryPanel({
   const [activeTab, setActiveTab] = useState<CockpitTab>('scene');
   const [hudPopover, setHudPopover] = useState<HudPopover>(null);
   const [shareModalOpen, setShareModalOpen] = useState(false);
+  const [shareInitialTab, setShareInitialTab] = useState<'studio' | 'replay'>('studio');
+  const [shareCapturedPhoto, setShareCapturedPhoto] = useState<{
+    dataUrl: string;
+    label?: string;
+    roomName?: string;
+    colorGrade?: import('../../logic/shareStudioEngine').ShareColorGradeId;
+  } | null>(null);
   const [tagPickerOpen, setTagPickerOpen] = useState(false);
   const [evidenceDrawerOpen, setEvidenceDrawerOpen] = useState(false);
   const [conversationPaused, setConversationPaused] = useState(false);
@@ -3400,7 +3407,21 @@ export function StoryPanel({
           onOpenTerminal={onOpenTerminal}
           onOpenArcade={onOpenArcade}
           onOpenAssist={onOpenAssist}
-          onOpenShareModal={() => setShareModalOpen(true)}
+          onOpenShareModal={() => {
+            setShareCapturedPhoto(null);
+            setShareInitialTab('studio');
+            setShareModalOpen(true);
+          }}
+          onOpenPhotoStudio={(capture) => {
+            setShareCapturedPhoto(capture);
+            setShareInitialTab('studio');
+            setShareModalOpen(true);
+          }}
+          onOpenReplayGallery={() => {
+            setShareCapturedPhoto(null);
+            setShareInitialTab('replay');
+            setShareModalOpen(true);
+          }}
           onChangeLayoutMode={onChangeLayoutMode}
           onContinueNextEpisode={onContinueNextEpisode}
           milestoneSequence={milestoneSequence}
@@ -3501,7 +3522,15 @@ export function StoryPanel({
               totalAchievements={ACHIEVEMENTS.length}
               cycleCount={state.cycleCount ?? 1}
               currentRoomName={episode.rooms.find((r) => r.id === activeRoomKey)?.name}
-              onClose={() => setShareModalOpen(false)}
+              gameState={state}
+              initialTab={shareInitialTab}
+              initialTemplate={shareCapturedPhoto ? 'photo_mode' : undefined}
+              capturedPhoto={shareCapturedPhoto}
+              onClose={() => {
+                setShareModalOpen(false);
+                setShareCapturedPhoto(null);
+                setShareInitialTab('studio');
+              }}
               onRecordShare={({ aspect, method, spoilerShield }) => {
                 trackTelemetryEvent('episode_share', {
                   episodeId: episode.id,
@@ -4475,7 +4504,15 @@ export function StoryPanel({
               totalAchievements={ACHIEVEMENTS.length}
               cycleCount={state.cycleCount ?? 1}
               currentRoomName={episode.rooms.find((r) => r.id === activeRoomKey)?.name}
-              onClose={() => setShareModalOpen(false)}
+              gameState={state}
+              initialTab={shareInitialTab}
+              initialTemplate={shareCapturedPhoto ? 'photo_mode' : undefined}
+              capturedPhoto={shareCapturedPhoto}
+              onClose={() => {
+                setShareModalOpen(false);
+                setShareCapturedPhoto(null);
+                setShareInitialTab('studio');
+              }}
               onRecordShare={({ aspect, method, spoilerShield }) => {
                 trackTelemetryEvent('episode_share', {
                   episodeId: episode.id,
@@ -5042,7 +5079,15 @@ export function StoryPanel({
             totalAchievements={ACHIEVEMENTS.length}
             cycleCount={state.cycleCount ?? 1}
             currentRoomName={episode.rooms.find((r) => r.id === activeRoomKey)?.name}
-            onClose={() => setShareModalOpen(false)}
+            gameState={state}
+            initialTab={shareInitialTab}
+            initialTemplate={shareCapturedPhoto ? 'photo_mode' : undefined}
+            capturedPhoto={shareCapturedPhoto}
+            onClose={() => {
+              setShareModalOpen(false);
+              setShareCapturedPhoto(null);
+              setShareInitialTab('studio');
+            }}
             onRecordShare={({ aspect, method, spoilerShield }) => {
               trackTelemetryEvent('episode_share', {
                 episodeId: episode.id,

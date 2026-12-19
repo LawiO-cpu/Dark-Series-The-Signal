@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { forwardRef, useEffect, useImperativeHandle, useRef } from 'react';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import type { GraphicsPreset, PsychologicalEventKind, TimelineEraKey, YearKey } from '../../types/game';
@@ -23,6 +23,32 @@ import {
   ERA_VISUAL_CONDITIONS,
 } from '../../assets/3d/environments/temporalMorph3D';
 import { threeDToWorldPct, worldPctTo3D } from '../../assets/3d/environments/worldCoords3D';
+import { isSoftwareWebGL } from '../../utils/webglLifecycle';
+
+export interface PhotoModeCameraConfig {
+  active: boolean;
+  /** Strictly clamped [-2.2, 2.2] so players cannot peek behind unfinished geometry */
+  panX: number;
+  /** Strictly clamped [-0.5, 0.9] */
+  panY: number;
+  /** Strictly clamped [0.85, 1.85] */
+  zoom: number;
+  /** Renderer tone-mapping exposure [0.6, 1.5] */
+  exposure: number;
+}
+
+export interface Temporal3DViewportHandle {
+  /**
+   * Captures the live 3D scene using a transient WebGLRenderTarget
+   * so we never need permanent preserveDrawingBuffer on the main canvas.
+   */
+  capturePhotoFrame: (opts?: {
+    maxWidth?: number;
+    cssFilter?: string;
+    tintRgba?: string;
+    cropRatio?: number | null;
+  }) => string | null;
+}
 
 export interface ProjectedStageAnchors {
   playerHead: { xPct: number; yPct: number } | null;
@@ -82,33 +108,13 @@ export interface Temporal3DViewportProps {
   reducedMotion: boolean;
   flashSensitivity: boolean;
   paused: boolean;
+  photoMode?: PhotoModeCameraConfig | null;
   onWebGlStatusChange: (active: boolean) => void;
   onProjectedAnchors?: (anchors: ProjectedStageAnchors) => void;
   onGroundClick?: (xPct: number, depth: number, isDoubleClick: boolean) => void;
   onAimWorldChange?: (xPct: number, viewYPct: number) => void;
 }
 
-const SOFTWARE_GPU_REGEX = /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i;
-
-function detectSoftwareGlAndRelease(): boolean {
-  try {
-    const probeCanvas = document.createElement('canvas');
-    const gl = probeCanvas.getContext('webgl2') || probeCanvas.getContext('webgl');
-    if (!gl) return false;
-    let isSw = false;
-    const ext = gl.getExtension('WEBGL_debug_renderer_info');
-    if (ext) {
-      const renderer = String(gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) ?? '');
-      isSw = SOFTWARE_GPU_REGEX.test(renderer);
-    } else {
-      isSw = SOFTWARE_GPU_REGEX.test(String(gl.getParameter(gl.RENDERER) ?? ''));
-    }
-    gl.getExtension('WEBGL_lose_context')?.loseContext();
-    return isSw;
-  } catch {
-    return false;
-  }
-}
 
 const _projVec = new THREE.Vector3();
 const _raycaster = new THREE.Raycaster();
@@ -150,16 +156,118 @@ function resolveArchetype(id: string | null): CharacterArchetypeId {
   return 'voss';
 }
 
-export function Temporal3DViewport(props: Temporal3DViewportProps) {
-  const containerRef = useRef<HTMLDivElement | null>(null);
-  const latestPropsRef = useRef<Temporal3DViewportProps>(props);
-  latestPropsRef.current = props;
+export const Temporal3DViewport = forwardRef<Temporal3DViewportHandle, Temporal3DViewportProps>(
+  function Temporal3DViewport(props, ref) {
+    const containerRef = useRef<HTMLDivElement | null>(null);
+    const latestPropsRef = useRef<Temporal3DViewportProps>(props);
+    latestPropsRef.current = props;
 
-  const sceneBundleRef = useRef<{
-    camera: THREE.PerspectiveCamera;
-    canvas: HTMLCanvasElement;
-    roomId: string;
-  } | null>(null);
+    const sceneBundleRef = useRef<{
+      scene: THREE.Scene;
+      renderer: THREE.WebGLRenderer;
+      camera: THREE.PerspectiveCamera;
+      canvas: HTMLCanvasElement;
+      roomId: string;
+    } | null>(null);
+
+    useImperativeHandle(ref, () => ({
+      capturePhotoFrame: (opts) => {
+        const bundle = sceneBundleRef.current;
+        if (!bundle) return null;
+        const { scene, renderer, camera } = bundle;
+        const srcW = Math.max(1, renderer.domElement.width || 960);
+        const srcH = Math.max(1, renderer.domElement.height || 540);
+        const capW = Math.min(srcW, opts?.maxWidth ?? 1920);
+        const capH = Math.max(1, Math.round((capW * srcH) / srcW));
+
+        let rt: THREE.WebGLRenderTarget | null = null;
+        try {
+          // Transient offscreen render target (zero permanent preserveDrawingBuffer!)
+          rt = new THREE.WebGLRenderTarget(capW, capH, {
+            format: THREE.RGBAFormat,
+            type: THREE.UnsignedByteType,
+            minFilter: THREE.LinearFilter,
+            magFilter: THREE.LinearFilter,
+          });
+          const prevTarget = renderer.getRenderTarget();
+          const prevExposure = renderer.toneMappingExposure;
+          if (latestPropsRef.current.photoMode?.active) {
+            renderer.toneMappingExposure = THREE.MathUtils.clamp(
+              latestPropsRef.current.photoMode.exposure,
+              0.6,
+              1.5
+            );
+          }
+          renderer.setRenderTarget(rt);
+          renderer.render(scene, camera);
+          const pixels = new Uint8Array(capW * capH * 4);
+          renderer.readRenderTargetPixels(rt, 0, 0, capW, capH, pixels);
+          renderer.setRenderTarget(prevTarget);
+          renderer.toneMappingExposure = prevExposure;
+
+          // Flip Y into offscreen 2D canvas
+          const rawCanvas = document.createElement('canvas');
+          rawCanvas.width = capW;
+          rawCanvas.height = capH;
+          const rCtx = rawCanvas.getContext('2d');
+          if (!rCtx) return null;
+          const imgData = rCtx.createImageData(capW, capH);
+          for (let y = 0; y < capH; y++) {
+            const srcRow = (capH - 1 - y) * capW * 4;
+            const dstRow = y * capW * 4;
+            imgData.data.set(pixels.subarray(srcRow, srcRow + capW * 4), dstRow);
+          }
+          rCtx.putImageData(imgData, 0, 0);
+
+          // Apply optional crop + colour grading
+          const ratio = opts?.cropRatio ?? null;
+          let sx = 0;
+          let sy = 0;
+          let sw = capW;
+          let sh = capH;
+          if (ratio && ratio > 0) {
+            const curRatio = capW / capH;
+            if (curRatio > ratio) {
+              sw = Math.round(capH * ratio);
+              sx = Math.round((capW - sw) / 2);
+            } else {
+              sh = Math.round(capW / ratio);
+              sy = Math.round((capH - sh) / 2);
+            }
+          }
+
+          const outCanvas = document.createElement('canvas');
+          outCanvas.width = sw;
+          outCanvas.height = sh;
+          const oCtx = outCanvas.getContext('2d');
+          if (!oCtx) return null;
+          if (opts?.cssFilter) {
+            try {
+              oCtx.filter = opts.cssFilter;
+            } catch {
+              // Filter fallback
+            }
+          }
+          oCtx.drawImage(rawCanvas, sx, sy, sw, sh, 0, 0, sw, sh);
+          oCtx.filter = 'none';
+          if (opts?.tintRgba) {
+            oCtx.fillStyle = opts.tintRgba;
+            oCtx.fillRect(0, 0, sw, sh);
+          }
+
+          const dataUrl = outCanvas.toDataURL('image/png');
+          rawCanvas.width = 0;
+          rawCanvas.height = 0;
+          outCanvas.width = 0;
+          outCanvas.height = 0;
+          return dataUrl;
+        } catch {
+          return null;
+        } finally {
+          if (rt) rt.dispose();
+        }
+      },
+    }), []);
 
   const lastGroundClickRef = useRef<{ time: number; xPct: number }>({ time: 0, xPct: 0 });
 
@@ -169,7 +277,7 @@ export function Temporal3DViewport(props: Temporal3DViewportProps) {
 
     let disposed = false;
     let renderer: THREE.WebGLRenderer;
-    const isSoftwareGl = detectSoftwareGlAndRelease();
+    const isSoftwareGl = isSoftwareWebGL();
 
     try {
       renderer = new THREE.WebGLRenderer({
@@ -318,7 +426,7 @@ export function Temporal3DViewport(props: Temporal3DViewportProps) {
     goalRingMesh.visible = false;
     scene.add(goalRingMesh);
 
-    sceneBundleRef.current = { camera, canvas: renderer.domElement, roomId: initRoom };
+    sceneBundleRef.current = { scene, renderer, camera, canvas: renderer.domElement, roomId: initRoom };
 
     const startCamX = (latestPropsRef.current.cameraDirector.x - 50) * 0.28;
     const baseCamY = scene3D.cameraHint?.camY ?? 2.15;
@@ -387,11 +495,14 @@ export function Temporal3DViewport(props: Temporal3DViewportProps) {
       lastNow = now;
 
       const p = latestPropsRef.current;
-      if (p.paused) {
+      const photoActive = Boolean(p.photoMode?.active);
+      if (p.paused && !photoActive) {
         afterDraw(tick);
         return;
       }
-      elapsed += dt;
+      if (!photoActive) {
+        elapsed += dt;
+      }
 
       // 1. Investigator Rig
       const p3 = worldPctTo3D(p.kinematics.x, p.kinematics.depth, p.roomId);
@@ -575,22 +686,39 @@ export function Temporal3DViewport(props: Temporal3DViewportProps) {
         activeAnomalyKind: p.activeAnomalyKind ?? null,
       });
 
-      // 5. Damped Camera (with Two-Shot Dialogue Framing above Bottom Ribbon)
-      const baseTargetX = (p.cameraDirector.x - 50) * 0.28;
-      const twoShotCenterX =
-        p.dialogueOpen && p.npcAnchor && npcRig.root.visible
-          ? THREE.MathUtils.lerp(baseTargetX, (playerRig.root.position.x + npcWorldX) * 0.5, 0.72)
-          : baseTargetX;
-      const swayX = p.reducedMotion ? 0 : Math.sin(elapsed * 0.45) * 0.055;
-      const swayY = p.reducedMotion ? 0 : Math.cos(elapsed * 0.38) * 0.032;
-      const zDist = (p.dialogueOpen ? Math.min(8.6, baseZDist - 1.6) : baseZDist) / Math.max(0.88, p.cameraDirector.zoom);
-      const camY = p.dialogueOpen ? baseCamY - 0.18 : baseCamY;
-      const lookY = p.dialogueOpen ? baseLookY + 0.12 : baseLookY;
+      // 5. Damped Camera (with Two-Shot Dialogue Framing OR clamped Photo Mode overrides)
+      if (photoActive && p.photoMode) {
+        const pmPanX = THREE.MathUtils.clamp(p.photoMode.panX, -2.2, 2.2);
+        const pmPanY = THREE.MathUtils.clamp(p.photoMode.panY, -0.5, 0.9);
+        const pmZoom = THREE.MathUtils.clamp(p.photoMode.zoom, 0.85, 1.85);
+        const pmExp = THREE.MathUtils.clamp(p.photoMode.exposure, 0.6, 1.5);
+        renderer.toneMappingExposure = pmExp;
+        const baseTargetX = (p.cameraDirector.x - 50) * 0.28 + pmPanX;
+        const zDist = baseZDist / pmZoom;
+        camera.position.x = THREE.MathUtils.damp(camera.position.x, baseTargetX, 12, dt);
+        camera.position.y = THREE.MathUtils.damp(camera.position.y, baseCamY + pmPanY, 12, dt);
+        camera.position.z = THREE.MathUtils.damp(camera.position.z, zDist, 12, dt);
+        camera.lookAt(camera.position.x, baseLookY + pmPanY * 0.45, -0.35);
+      } else {
+        renderer.toneMappingExposure = 1.08;
+        const baseTargetX = (p.cameraDirector.x - 50) * 0.28;
+        const twoShotCenterX =
+          p.dialogueOpen && p.npcAnchor && npcRig.root.visible
+            ? THREE.MathUtils.lerp(baseTargetX, (playerRig.root.position.x + npcWorldX) * 0.5, 0.72)
+            : baseTargetX;
+        const swayX = p.reducedMotion ? 0 : Math.sin(elapsed * 0.45) * 0.055;
+        const swayY = p.reducedMotion ? 0 : Math.cos(elapsed * 0.38) * 0.032;
+        const zDist =
+          (p.dialogueOpen ? Math.min(8.6, baseZDist - 1.6) : baseZDist) /
+          Math.max(0.88, p.cameraDirector.zoom);
+        const camY = p.dialogueOpen ? baseCamY - 0.18 : baseCamY;
+        const lookY = p.dialogueOpen ? baseLookY + 0.12 : baseLookY;
 
-      camera.position.x = THREE.MathUtils.damp(camera.position.x, twoShotCenterX + swayX, 6.5, dt);
-      camera.position.y = THREE.MathUtils.damp(camera.position.y, camY + swayY, 6.5, dt);
-      camera.position.z = THREE.MathUtils.damp(camera.position.z, zDist, 6.5, dt);
-      camera.lookAt(camera.position.x, lookY, -0.35);
+        camera.position.x = THREE.MathUtils.damp(camera.position.x, twoShotCenterX + swayX, 6.5, dt);
+        camera.position.y = THREE.MathUtils.damp(camera.position.y, camY + swayY, 6.5, dt);
+        camera.position.z = THREE.MathUtils.damp(camera.position.z, zDist, 6.5, dt);
+        camera.lookAt(camera.position.x, lookY, -0.35);
+      }
       camera.updateMatrixWorld();
 
       renderer.render(scene, camera);
@@ -723,4 +851,4 @@ export function Temporal3DViewport(props: Temporal3DViewportProps) {
       aria-label={`Low-Poly Temporal Noir 3D viewport (${props.episodeId})`}
     />
   );
-}
+});

@@ -84,6 +84,8 @@ import {
   persistSaveSlots,
   persistSettings,
   persistState,
+  STORAGE_KEY_SLOTS,
+  STORAGE_KEY_STATE,
 } from './state/gameReducer';
 import {
   appendCycleArchiveEntry,
@@ -153,6 +155,7 @@ import {
   type RadioStationDef,
 } from './data/immersiveSystems';
 import { OfflineIndicator, PWAUpdateToast } from './components/pwa/PWAControls';
+import { SectionErrorBoundary } from './components/pwa/ErrorBoundary';
 import { AchievementUnlockToast } from './components/overlays/AchievementToast';
 
 import { MiniSignalBars, OscilloscopeCanvas } from './components/visuals/SignalVisualizers';
@@ -238,6 +241,16 @@ const AtmosphereDebugPanel = lazy(() =>
     default: m.AtmosphereDebugPanel,
   }))
 );
+const DeveloperMediaStudioModal = lazy(() =>
+  import('./components/modals/DeveloperMediaStudioModal').then((m) => ({
+    default: m.DeveloperMediaStudioModal,
+  }))
+);
+const SignalRunTeaserModal = lazy(() =>
+  import('./components/arcade/SignalRunTeaserModal').then((m) => ({
+    default: m.SignalRunTeaserModal,
+  }))
+);
 
 const loadDetectiveTools = () => import('./components/overlays/DetectiveTools');
 const GlobalSearchModal = lazy(() => loadDetectiveTools().then((m) => ({ default: m.GlobalSearchModal })));
@@ -297,6 +310,8 @@ export default function App() {
     previewOnly: boolean;
   } | null>(null);
   const [psychDebugOpen, setPsychDebugOpen] = useState(false);
+  const [mediaStudioOpen, setMediaStudioOpen] = useState(false);
+  const [signalRunTeaserOpen, setSignalRunTeaserOpen] = useState(false);
   const [psychPreviewEvent, setPsychPreviewEvent] = useState<
     | { kind: 'anomaly'; anomaly: EnvironmentalAnomalyDef }
     | { kind: 'echo'; echo: TemporalEchoDef }
@@ -866,6 +881,8 @@ export default function App() {
     ownerConsoleOpen ||
     globalMapOpen ||
     psychDebugOpen ||
+    mediaStudioOpen ||
+    signalRunTeaserOpen ||
     puzzleFocus ||
     mobileMoreOpen ||
     Boolean(activeDreamSeq);
@@ -926,6 +943,12 @@ export default function App() {
         return;
       }
 
+      if (import.meta.env.DEV && (e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'm') {
+        e.preventDefault();
+        setMediaStudioOpen((o) => !o);
+        return;
+      }
+
       if (
         e.target instanceof HTMLInputElement ||
         e.target instanceof HTMLTextAreaElement ||
@@ -964,6 +987,8 @@ export default function App() {
         else if (scratchpadOpen) setScratchpadOpen(false);
         else if (shortcutsOpen) setShortcutsOpen(false);
         else if (psychDebugOpen) setPsychDebugOpen(false);
+        else if (mediaStudioOpen) setMediaStudioOpen(false);
+        else if (signalRunTeaserOpen) setSignalRunTeaserOpen(false);
         else if (puzzleFocus) setPuzzleFocus(false);
         else if (terminalOpen) setTerminalOpen(false);
         else if (assistOpen) setAssistOpen(false);
@@ -1010,6 +1035,8 @@ export default function App() {
     scratchpadOpen,
     shortcutsOpen,
     psychDebugOpen,
+    mediaStudioOpen,
+    signalRunTeaserOpen,
     terminalOpen,
     assistOpen,
     moreOpen,
@@ -3187,8 +3214,8 @@ export default function App() {
 
   const handleResetTimeline = () => {
     try {
-      localStorage.removeItem('signal1986_state_v1');
-      localStorage.removeItem('signal1986_slots_v1');
+      localStorage.removeItem(STORAGE_KEY_STATE);
+      localStorage.removeItem(STORAGE_KEY_SLOTS);
     } catch {
       // Ignore storage access restrictions (e.g. private browsing / sandboxed iframe)
     }
@@ -3365,6 +3392,7 @@ export default function App() {
             onOpenGallery={() => setScreen('gallery')}
             onOpenSettings={() => setLandingSettingsOpen(true)}
             onOpenGlobalMap={() => setGlobalMapOpen(true)}
+            onOpenSignalRunTeaser={() => setSignalRunTeaserOpen(true)}
           />
         )}
 
@@ -4706,6 +4734,45 @@ export default function App() {
           }
           onClose={() => setPsychDebugOpen(false)}
         />
+      )}
+
+      {import.meta.env.DEV && !mediaStudioOpen && (
+        <button
+          type="button"
+          onClick={() => setMediaStudioOpen(true)}
+          title="Developer Media Studio (Ctrl/Cmd+Shift+M)"
+          className="fixed bottom-3 right-3 z-[60] hidden border border-amber-400/35 bg-[#070c14]/90 px-2.5 py-1 font-mono text-[10px] tracking-[0.16em] text-amber-300/90 uppercase backdrop-blur-sm transition hover:border-amber-400 hover:text-amber-100 md:inline-flex"
+        >
+          Media Studio (Dev)
+        </button>
+      )}
+
+      {import.meta.env.DEV && mediaStudioOpen && (
+        <SectionErrorBoundary label="Media Studio">
+          <Suspense fallback={null}>
+            <DeveloperMediaStudioModal
+              isOpen={mediaStudioOpen}
+              onClose={() => setMediaStudioOpen(false)}
+            />
+          </Suspense>
+        </SectionErrorBoundary>
+      )}
+
+      {signalRunTeaserOpen && (
+        <SectionErrorBoundary label="Signal Run Preview">
+          <Suspense fallback={null}>
+            <SignalRunTeaserModal
+              isOpen={signalRunTeaserOpen}
+              audioEnabled={settings.audioEnabled}
+              reducedMotion={settings.reducedMotion}
+              onClose={() => setSignalRunTeaserOpen(false)}
+              onStartEpisodeOne={() => {
+                setSignalRunTeaserOpen(false);
+                handleInstantPlay();
+              }}
+            />
+          </Suspense>
+        </SectionErrorBoundary>
       )}
 
       {searchOpen && (

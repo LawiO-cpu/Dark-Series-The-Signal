@@ -5,6 +5,10 @@ import {
   GLOBE_ATMOSPHERE_FRAGMENT,
   GLOBE_ATMOSPHERE_VERTEX,
 } from './anomalyShaders';
+import {
+  attachWebGLContextHandlers,
+  isSoftwareWebGLContext,
+} from '../../utils/webglLifecycle';
 
 function latLngToVec3(lat: number, lng: number, radius: number): THREE.Vector3 {
   const phi = (90 - lat) * (Math.PI / 180);
@@ -15,16 +19,6 @@ function latLngToVec3(lat: number, lng: number, radius: number): THREE.Vector3 {
   return new THREE.Vector3(x, y, z);
 }
 
-function detectSoftwareWebGL(gl: WebGLRenderingContext | WebGL2RenderingContext): boolean {
-  try {
-    const ext = gl.getExtension('WEBGL_debug_renderer_info');
-    if (!ext) return false;
-    const rendererStr = String(gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) || '').toLowerCase();
-    return /swiftshader|llvmpipe|software|mesa offscreen/i.test(rendererStr);
-  } catch {
-    return false;
-  }
-}
 
 export function ThreeSignalGlobe({
   nodes,
@@ -72,7 +66,7 @@ export function ThreeSignalGlobe({
     }
 
     const glCtx = renderer.getContext();
-    const isSoftware = glCtx ? detectSoftwareWebGL(glCtx) : false;
+    const isSoftware = glCtx ? isSoftwareWebGLContext(glCtx) : false;
     renderer.setPixelRatio(isSoftware ? 1 : Math.min(window.devicePixelRatio || 1, 1.75));
     renderer.setSize(width, height, false);
     renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -296,11 +290,35 @@ export function ThreeSignalGlobe({
         : null;
     ro?.observe(container);
 
+    let contextLost = false;
+    const detachContextHandlers = attachWebGLContextHandlers(canvas, {
+      onLost: () => {
+        contextLost = true;
+        setWebglFailed(true);
+      },
+      onRestored: () => {
+        contextLost = false;
+        setWebglFailed(false);
+      },
+    });
+
+    let inView = true;
+    const io =
+      typeof IntersectionObserver !== 'undefined'
+        ? new IntersectionObserver(
+            (entries) => {
+              inView = entries.some((entry) => entry.isIntersecting);
+            },
+            { threshold: 0.05 }
+          )
+        : null;
+    io?.observe(container);
+
     let rafId = 0;
     const clock = new THREE.Clock();
     const renderLoop = () => {
       rafId = requestAnimationFrame(renderLoop);
-      if (document.hidden || !renderer) return;
+      if (document.hidden || !inView || contextLost || !renderer) return;
       const dt = clock.getDelta();
       if (!dragging && !reducedMotion) {
         globeGroup.rotation.y += dt * 0.14;
@@ -318,7 +336,9 @@ export function ThreeSignalGlobe({
 
     return () => {
       if (rafId) cancelAnimationFrame(rafId);
+      io?.disconnect();
       ro?.disconnect();
+      detachContextHandlers();
       canvas.removeEventListener('pointerdown', onPointerDown);
       canvas.removeEventListener('pointermove', onPointerMove);
       canvas.removeEventListener('pointerup', onPointerUp);

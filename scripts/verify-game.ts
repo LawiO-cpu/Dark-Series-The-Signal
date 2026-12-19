@@ -85,6 +85,19 @@ import {
   getTerminalAutocomplete,
 } from '../src/logic/terminalCommands';
 import {
+  buildApprovedShareUrl,
+  buildExportFilename,
+  buildShareCardViewModel,
+  listShareTemplates,
+  SHARE_FORMATS,
+  validatePngBytes,
+} from '../src/logic/shareStudioEngine';
+import {
+  collectUnlockedCinematicReplays,
+  createIsolatedReplaySession,
+  verifyReplayIsolationUnchanged,
+} from '../src/logic/cinematicReplayEngine';
+import {
   ANOMALY_REGISTRY,
   CHARACTER_PSYCH_MOMENTS,
   LOCATION_MEMORY_SHIFTS,
@@ -237,6 +250,21 @@ import {
   stepCharacterKinematics,
 } from '../src/logic/explorationEngine';
 import type { ArcadeGameId, LayoutMode, PuzzleType } from '../src/types/game';
+import {
+  ASSET_MANIFEST,
+  BRAND_ICONOGRAPHY,
+  BRAND_LOGOS,
+  BRAND_PALETTE,
+  BRAND_TYPOGRAPHY,
+  CAMPAIGN_CONCEPTS,
+  EPISODE_COVERS,
+  OFFICIAL_KEY_ART,
+  PRESS_KIT,
+  SEASON_POSTERS,
+  SOCIAL_CREATIVE_TEMPLATES,
+  buildAssetManifestJson,
+  buildPressKitMarkdown,
+} from '../src/data/brandKitData';
 
 let passed = 0;
 function test(name: string, fn: () => void) {
@@ -3066,6 +3094,276 @@ test('v1.43.0 The Blackwood Atlas: schematic overview, investigation layers, str
     });
   }
   atlas3d.dispose();
+});
+
+test('v1.44.0 Director\'s Lens: 10 templates, 7 formats, spoiler-free default, PNG validation & isolated replay gallery', () => {
+  // 1. Exact 7 purpose-built export dimensions
+  assert.equal(SHARE_FORMATS.length, 7);
+  const expectedDims = [
+    '1080x1080',
+    '1080x1350',
+    '1080x1920',
+    '1200x675',
+    '1200x630',
+    '1920x1080',
+    '3840x2160',
+  ];
+  for (const dim of expectedDims) {
+    assert.ok(
+      SHARE_FORMATS.some((f) => `${f.width}x${f.height}` === dim),
+      `Missing required Share Studio export format ${dim}`
+    );
+  }
+
+  // 2. Approved public URL policy never leaks private dev origins when unconfigured
+  assert.equal(buildApprovedShareUrl('s1e1'), '');
+  assert.equal(
+    buildApprovedShareUrl('s1e2', 'https://signal1986.example/'),
+    'https://signal1986.example/?ep=s1e2&ref=share'
+  );
+
+  // 3. PNG header signature + IHDR dimension validation
+  const validPng = new Uint8Array(32);
+  validPng.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], 0);
+  const dv = new DataView(validPng.buffer);
+  dv.setUint32(16, 1200, false);
+  dv.setUint32(20, 630, false);
+  const okCheck = validatePngBytes(validPng);
+  assert.equal(okCheck.valid, true);
+  assert.equal(okCheck.width, 1200);
+  assert.equal(okCheck.height, 630);
+  assert.equal(validatePngBytes(new Uint8Array([1, 2, 3])).valid, false);
+
+  // 4. Fresh state strictly gates unearned templates (zero fabricated achievements/endings/scores)
+  const freshState = createInitialGameState();
+  const freshTemplates = listShareTemplates(freshState, false);
+  assert.equal(freshTemplates.length, 10);
+  assert.equal(freshTemplates.find((t) => t.id === 'episode')?.available, true);
+  assert.equal(freshTemplates.find((t) => t.id === 'profile')?.available, true);
+  assert.equal(freshTemplates.find((t) => t.id === 'dossier')?.available, true);
+  assert.equal(freshTemplates.find((t) => t.id === 'season')?.available, false);
+  assert.equal(freshTemplates.find((t) => t.id === 'ending')?.available, false);
+  assert.equal(freshTemplates.find((t) => t.id === 'second_cycle')?.available, false);
+  assert.equal(freshTemplates.find((t) => t.id === 'arcade')?.available, false);
+  assert.equal(freshTemplates.find((t) => t.id === 'photo_mode')?.available, false);
+
+  // 5. Spoiler-free defaults hide canonical ending titles, evidence descriptions & secret achievements
+  const ep1 = EPISODES[0];
+  const richState = normalizeGameState({
+    ...freshState,
+    playerName: 'Maren Test',
+    highestEpisodeIndex: 4,
+    completedEpisodes: ['s1e1', 's1e2', 's1e3', 's1e4', 's1e5'],
+    discoveredEvidence: ['ev_bike_bell'],
+    unlockedAchievements: [ACHIEVEMENTS[0].id],
+    unlockedEndings: [ENDINGS[0].id],
+    cycleCount: 2,
+    cycleHistory: [
+      {
+        cycleNumber: 1,
+        playerName: 'Maren Test',
+        endingId: ENDINGS[0].id,
+        endingCode: ENDINGS[0].code,
+        endingTitle: ENDINGS[0].title,
+        route: 'TRUTHSEEKER',
+        casePct: 72,
+        paradox: 30,
+        trust: 65,
+        completedAt: '2026-12-18T00:00:00Z',
+      },
+    ],
+    arcade: {
+      ...freshState.arcade,
+      scores: { ...freshState.arcade.scores, runner: 1450 },
+      gamesPlayed: 3,
+    },
+  });
+
+  const richTemplates = listShareTemplates(richState, true);
+  assert.equal(richTemplates.every((t) => t.available), true, 'All 10 templates unlock cleanly with real progress');
+
+  const shieldedEnding = buildShareCardViewModel({
+    template: 'ending',
+    format: 'og_1200x630',
+    state: richState,
+    episode: ep1,
+    includeSpoilers: false,
+    includeStats: false,
+    includeBranding: true,
+    showLabels: true,
+    colorGrade: 'noir_original',
+    fieldNote: '',
+  });
+  assert.equal(shieldedEnding.title, 'Final Transmission Logged');
+  assert.ok(!shieldedEnding.title.includes(ENDINGS[0].title));
+  assert.equal(shieldedEnding.stats.length, 0, 'Personal stats hidden until opted in');
+
+  const openEnding = buildShareCardViewModel({
+    template: 'ending',
+    format: 'og_1200x630',
+    state: richState,
+    episode: ep1,
+    includeSpoilers: true,
+    includeStats: true,
+    includeBranding: true,
+    showLabels: true,
+    colorGrade: 'sodium_amber',
+    fieldNote: 'Unforgettable finale.',
+  });
+  assert.equal(openEnding.title, ENDINGS[0].title);
+  assert.ok(openEnding.stats.length === 4);
+
+  const fn = buildExportFilename('episode', 's1e1', SHARE_FORMATS[4]);
+  assert.equal(fn, 'signal-1986-episode-s1e1-1200x630.png');
+
+  // 6. Isolated Cinematic Replay Gallery exposes strictly unlocked moments & never mutates state
+  const replays = collectUnlockedCinematicReplays(richState);
+  assert.ok(replays.some((r) => r.category === 'introduction' && r.episodeId === 's1e1'));
+  assert.ok(replays.some((r) => r.category === 'ending' && r.endingId === ENDINGS[0].id));
+  assert.ok(
+    !replays.some((r) => r.episodeId === 's3e4'),
+    'Locked future episodes must never appear in Cinematic Replay Gallery'
+  );
+  const session = createIsolatedReplaySession(replays[0], richState);
+  assert.equal(verifyReplayIsolationUnchanged(session, richState), true);
+});
+
+test('v1.45.0 Beyond the Signal — Brand identity, 4 key art files, 15 covers, 15 social templates, 6 campaigns & honest press kit', () => {
+
+  // 1. Original SVG brand logos exist on disk and declare clean vector roots
+  assert.equal(BRAND_LOGOS.length, 4);
+  for (const logo of BRAND_LOGOS) {
+    const abs = path.join(process.cwd(), 'public', logo.svgPath.replace(/^\//, ''));
+    assert.ok(fs.existsSync(abs), `Missing SVG brand asset: ${abs}`);
+    const content = fs.readFileSync(abs, 'utf8');
+    assert.ok(content.includes('<svg'), `${logo.svgPath} must be valid SVG`);
+  }
+  assert.ok(BRAND_PALETTE.length >= 6);
+  assert.ok(BRAND_TYPOGRAPHY.length >= 4);
+  assert.ok(BRAND_ICONOGRAPHY.length >= 6);
+
+  // 2. All 4 official text-free key art files exist on disk and are labeled concept_key_art
+  assert.equal(OFFICIAL_KEY_ART.length, 4);
+  for (const art of OFFICIAL_KEY_ART) {
+    assert.equal(art.textFree, true);
+    assert.equal(art.classification, 'concept_key_art');
+    const abs = path.join(process.cwd(), art.filePath);
+    assert.ok(fs.existsSync(abs), `Missing key art image: ${abs}`);
+    const stat = fs.statSync(abs);
+    assert.ok(stat.size > 10_000, `Key art image unexpectedly small: ${art.filePath}`);
+  }
+
+  // 3. Coordinated 15 canonical episode covers + 3 season posters
+  assert.equal(EPISODE_COVERS.length, EPISODES.length);
+  for (const ep of EPISODES) {
+    const cov = EPISODE_COVERS.find((c) => c.episodeId === ep.id);
+    assert.ok(cov, `Missing episode cover for ${ep.id}`);
+    assert.equal(cov!.title, ep.title, `Cover title must match canonical title for ${ep.id}`);
+    assert.equal(cov!.code, ep.code);
+  }
+  assert.equal(SEASON_POSTERS.length, 3);
+
+  // 4. All 15 reusable social creative template categories with captions
+  assert.equal(SOCIAL_CREATIVE_TEMPLATES.length, 15);
+  for (const tpl of SOCIAL_CREATIVE_TEMPLATES) {
+    assert.ok(tpl.caption.trim().length > 20, `Template ${tpl.id} must include a ready-to-post caption`);
+    assert.ok(tpl.headline.trim().length > 4);
+  }
+
+  // 5. All 6 coordinated campaign concepts present
+  const requiredCampaigns = [
+    'The Signal Is Still Broadcasting',
+    'What Happened at 02:12?',
+    'Blackwood Across Time',
+    'The People of Blackwood',
+    'Inside the Investigation',
+    'Building Blackwood',
+  ];
+  assert.equal(CAMPAIGN_CONCEPTS.length, 6);
+  for (const title of requiredCampaigns) {
+    assert.ok(
+      CAMPAIGN_CONCEPTS.some((c) => c.title === title),
+      `Missing campaign concept: ${title}`
+    );
+  }
+
+  // 6. Press kit uses developer placeholders and distinguishes concept art vs gameplay
+  assert.ok(PRESS_KIT.releaseDateStatus.includes('[DEVELOPER'));
+  assert.ok(PRESS_KIT.developerPlaceholder.includes('[DEVELOPER'));
+  assert.ok(PRESS_KIT.contactEmailPlaceholder.includes('[DEVELOPER'));
+  assert.ok(PRESS_KIT.mediaNote.toLowerCase().includes('concept'));
+  const md = buildPressKitMarkdown();
+  assert.ok(md.includes('DARK SERIES: SIGNAL 1986'));
+  assert.ok(!/\b(?:IGN|Metacritic|Game of the Year|Award[- ]Winning|10\/10)\b/i.test(md), 'No invented scores/awards');
+
+  // 7. Every asset manifest path exists on disk
+  assert.ok(ASSET_MANIFEST.length >= 20);
+  for (const entry of ASSET_MANIFEST) {
+    const abs = path.join(process.cwd(), entry.path.replace(/^\//, ''));
+    assert.ok(fs.existsSync(abs), `Asset manifest entry missing on disk: ${entry.path}`);
+  }
+  const json = JSON.parse(buildAssetManifestJson());
+  assert.equal(json.assets.length, ASSET_MANIFEST.length);
+  assert.equal(json.version, '1.45.0');
+});
+
+test('v1.46.1 Operation Stability — Shared WebGL lifecycle, CSS tokens, storage keys, boundaries, Signal Run teaser & architecture docs', () => {
+  // 1. Shared WebGL lifecycle module used by all 5 Three.js renderers
+  const lifecycleSrc = fs.readFileSync(path.join(process.cwd(), 'src/utils/webglLifecycle.ts'), 'utf8');
+  assert.ok(lifecycleSrc.includes('isSoftwareWebGL'));
+  assert.ok(lifecycleSrc.includes('attachWebGLContextHandlers'));
+  assert.ok(lifecycleSrc.includes('disposeThreeObjectTree'));
+
+  const webglFiles = [
+    'src/components/exploration/Temporal3DViewport.tsx',
+    'src/components/exploration/EvidenceThreeViewer.tsx',
+    'src/components/panels/BlackwoodAtlas3DViewport.tsx',
+    'src/components/visuals/AnomalyThreeStage.tsx',
+    'src/components/visuals/ThreeSignalGlobe.tsx',
+  ];
+  for (const rel of webglFiles) {
+    const src = fs.readFileSync(path.join(process.cwd(), rel), 'utf8');
+    assert.ok(src.includes('webglLifecycle'), `${rel} must reuse shared webglLifecycle helper`);
+    assert.ok(!src.includes('SOFTWARE_GPU_REGEX'), `${rel} must not keep duplicate SOFTWARE_GPU_REGEX`);
+  }
+
+  // 2. ThreeSignalGlobe now guards WebGL context loss & offscreen frames
+  const globeSrc = fs.readFileSync(path.join(process.cwd(), 'src/components/visuals/ThreeSignalGlobe.tsx'), 'utf8');
+  assert.ok(globeSrc.includes('attachWebGLContextHandlers'));
+  assert.ok(globeSrc.includes('IntersectionObserver'));
+
+  // 3. App.tsx uses STORAGE_KEY constants (no hardcoded localStorage keys)
+  const appSrc = fs.readFileSync(path.join(process.cwd(), 'src/App.tsx'), 'utf8');
+  assert.ok(!appSrc.includes("localStorage.removeItem('signal1986_state_v1')"));
+  assert.ok(!appSrc.includes("localStorage.removeItem('signal1986_slots_v1')"));
+  assert.ok(appSrc.includes('STORAGE_KEY_STATE'));
+  assert.ok(appSrc.includes('STORAGE_KEY_SLOTS'));
+  assert.ok(appSrc.includes('SectionErrorBoundary'));
+
+  // 4. ErrorBoundary exposes SectionErrorBoundary
+  const ebSrc = fs.readFileSync(path.join(process.cwd(), 'src/components/pwa/ErrorBoundary.tsx'), 'utf8');
+  assert.ok(ebSrc.includes('export class SectionErrorBoundary'));
+
+  // 5. CSS defines semantic --z-* scale & single consolidated prefers-reduced-motion block
+  const cssSrc = fs.readFileSync(path.join(process.cwd(), 'src/index.css'), 'utf8');
+  assert.ok(cssSrc.includes('--z-modal:'));
+  assert.ok(cssSrc.includes('--z-media-studio:'));
+  const rmMatches = cssSrc.match(/@media\s*\(prefers-reduced-motion:\s*reduce\)/g) ?? [];
+  assert.equal(rmMatches.length, 1, 'Duplicate prefers-reduced-motion media queries must be consolidated');
+
+  // 6. 3-Round Signal Run homepage teaser exists and connects cleanly to S1 E1
+  const teaserSrc = fs.readFileSync(path.join(process.cwd(), 'src/components/arcade/SignalRunTeaserModal.tsx'), 'utf8');
+  assert.ok(teaserSrc.includes('onStartEpisodeOne'));
+  assert.ok(teaserSrc.includes('86.6 FM'));
+  assert.ok(teaserSrc.includes('Enter S1 E1: The Dead Frequency'));
+  assert.ok(appSrc.includes('SignalRunTeaserModal'));
+
+  // 7. Architecture & Technical Debt register exists
+  const archPath = path.join(process.cwd(), 'docs/ARCHITECTURE.md');
+  assert.ok(fs.existsSync(archPath), 'docs/ARCHITECTURE.md must exist');
+  const archSrc = fs.readFileSync(archPath, 'utf8');
+  assert.ok(archSrc.includes('Technical Debt Register'));
+  assert.ok(archSrc.includes('durableStorage.ts'));
 });
 
 console.log(`\nAll ${passed} integrity & logic suites passed.`);

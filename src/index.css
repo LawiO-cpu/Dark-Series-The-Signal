@@ -22,6 +22,18 @@
 :root {
   --reading-scale: 1;
   --border-alpha: 1;
+  /* Semantic layering scale (v1.46.1 Operation Stability) */
+  --z-scene-overlay: 5;
+  --z-atmosphere: 39;
+  --z-grain: 40;
+  --z-toast-low: 55;
+  --z-toast: 60;
+  --z-modal: 70;
+  --z-transition: 75;
+  --z-signalos: 80;
+  --z-media-studio: 88;
+  --z-debug: 92;
+  --z-skip-link: 100;
 }
 
 html {
@@ -326,8 +338,37 @@ html[data-reduced-motion="true"] *::after {
   .freq-bar,
   .pulse-ring,
   .scene-beacon,
-  .scene-rain {
+  .scene-rain,
+  .stage-reticle-spin,
+  .stage-fog-drift,
+  .stage-breath,
+  .loader-coil-cw,
+  .loader-coil-ccw,
+  .loader-dial-needle,
+  .loader-led-seg,
+  .loader-scan-beam,
+  .loader-line-in,
+  .loader-cursor,
+  .arcade-coin-drop,
+  .arcade-coin-flash,
+  .cab09-scan-roll,
+  .anom-reticle-drift,
+  .cin-establish-active,
+  .cin-micro-shake,
+  .cin-quick-fade,
+  .cin-exposure-fade,
+  .cin-room-wipe,
+  .cin-mist-sweep,
+  .cin-crt-beam,
+  .cin-slate-in,
+  .arcade-neon-breath {
     animation: none !important;
+  }
+  .loader-dial-needle {
+    left: 60%;
+  }
+  .loader-led-seg {
+    opacity: 0.65;
   }
 }
 
@@ -337,7 +378,7 @@ html[data-reduced-motion="true"] *::after {
   inset: 0;
   pointer-events: none;
   contain: strict;
-  z-index: 40;
+  z-index: var(--z-grain);
   opacity: 0.032;
   background-image:
     radial-gradient(rgba(255, 255, 255, 0.45) 0.55px, transparent 0.55px),
@@ -351,7 +392,7 @@ html[data-reduced-motion="true"] *::after {
   inset: 0;
   pointer-events: none;
   contain: strict;
-  z-index: 39;
+  z-index: var(--z-atmosphere);
   opacity: 0.055;
   background: repeating-linear-gradient(
     to bottom,
@@ -697,36 +738,6 @@ html[data-high-visibility="true"] .loader-scan-beam {
   animation: anomReticleBreath 6.5s ease-in-out infinite;
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .loader-coil-cw,
-  .loader-coil-ccw,
-  .loader-dial-needle,
-  .loader-led-seg,
-  .loader-scan-beam,
-  .loader-line-in,
-  .loader-cursor,
-  .arcade-coin-drop,
-  .arcade-coin-flash,
-  .cab09-scan-roll,
-  .anom-reticle-drift,
-  .cin-establish-active,
-  .cin-micro-shake,
-  .cin-quick-fade,
-  .cin-exposure-fade,
-  .cin-room-wipe,
-  .cin-mist-sweep,
-  .cin-crt-beam,
-  .cin-slate-in,
-  .arcade-neon-breath {
-    animation: none !important;
-  }
-  .loader-dial-needle {
-    left: 60%;
-  }
-  .loader-led-seg {
-    opacity: 0.65;
-  }
-}
 
 /* Custom sleek range slider for analog radio & volume controls */
 input[type="range"].signal-slider {
@@ -967,13 +978,5 @@ summary:focus-visible,
 
 .stage-breath {
   animation: stageBreath 3.4s ease-in-out infinite;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .stage-reticle-spin,
-  .stage-fog-drift,
-  .stage-breath {
-    animation: none !important;
-  }
 }
 

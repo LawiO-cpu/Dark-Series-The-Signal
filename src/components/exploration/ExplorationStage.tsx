@@ -68,7 +68,18 @@ import { AmbientPropBeacon, HotspotMarker, SceneExitMarker } from './Interaction
 import { ExplorationHUD } from './ExplorationHUD';
 import { TouchControls } from './TouchControls';
 import { RiverRoadWorld } from './RiverRoadWorld';
-import { Temporal3DViewport, type ProjectedStageAnchors } from './Temporal3DViewport';
+import {
+  Temporal3DViewport,
+  type ProjectedStageAnchors,
+  type Temporal3DViewportHandle,
+} from './Temporal3DViewport';
+import {
+  DEFAULT_PHOTO_MODE_STATE,
+  getPhotoCropRatio,
+  PhotoModeOverlay,
+  type PhotoModeState,
+} from './PhotoModeOverlay';
+import { SHARE_COLOR_GRADES, type ShareColorGradeId } from '../../logic/shareStudioEngine';
 import {
   ERA_VISUAL_CONDITIONS,
   resolveLocationTemporalSpec,
@@ -173,6 +184,13 @@ interface ExplorationStageProps {
   onOpenArcade?: () => void;
   onOpenAssist: () => void;
   onOpenShareModal: () => void;
+  onOpenPhotoStudio?: (capture: {
+    dataUrl: string;
+    label: string;
+    roomName: string;
+    colorGrade: ShareColorGradeId;
+  }) => void;
+  onOpenReplayGallery?: () => void;
   onChangeLayoutMode?: (mode: LayoutMode) => void;
   onContinueNextEpisode: () => void;
   milestoneSequence: PsychSequenceDef | null;
@@ -274,6 +292,8 @@ export function ExplorationStage({
   onOpenArcade,
   onOpenAssist,
   onOpenShareModal,
+  onOpenPhotoStudio,
+  onOpenReplayGallery,
   onChangeLayoutMode,
   onContinueNextEpisode,
   milestoneSequence,
@@ -366,12 +386,15 @@ export function ExplorationStage({
   const [selectedPhotoTargetId, setSelectedPhotoTargetId] = useState<string>('scene_general');
   const [photoNoteDraft, setPhotoNoteDraft] = useState('');
   const [shutterFlashActive, setShutterFlashActive] = useState(false);
+  const [photoModeOpen, setPhotoModeOpen] = useState(false);
+  const [photoModeState, setPhotoModeState] = useState<PhotoModeState>(DEFAULT_PHOTO_MODE_STATE);
   const [lastPhotoFeedback, setLastPhotoFeedback] = useState<{
     notice: string;
     entry: FieldPhotoEntry;
   } | null>(null);
 
   const stageOuterRef = useRef<HTMLDivElement | null>(null);
+  const viewport3DRef = useRef<Temporal3DViewportHandle | null>(null);
   const beamRef = useRef<{ x: number; y: number }>({ x: 46, y: 54 });
   const aimWorldRef = useRef<{ x: number; y: number }>({ x: 46, y: 54 });
   const flashlightOnRef = useRef<boolean>(flashlightOn);
@@ -1343,6 +1366,13 @@ export function ExplorationStage({
       }
 
       if (e.key === 'Escape') {
+        if (photoModeOpen) {
+          e.preventDefault();
+          e.stopPropagation();
+          e.stopImmediatePropagation();
+          setPhotoModeOpen(false);
+          return;
+        }
         if (cameraMode) {
           e.preventDefault();
           e.stopPropagation();
@@ -1383,6 +1413,14 @@ export function ExplorationStage({
         }
         return;
       }
+
+      if (photoModeOpen && (e.key === 'h' || e.key === 'H')) {
+        e.preventDefault();
+        setPhotoModeState((prev) => ({ ...prev, hideHud: !prev.hideHud }));
+        return;
+      }
+
+      if (photoModeOpen) return;
 
       if ((e.key === 'p' || e.key === 'P') && overlay === 'none') {
         e.preventDefault();
@@ -1855,6 +1893,7 @@ export function ExplorationStage({
     >
       {/* UNIFIED HYBRID LOW-POLY 3D + PAINTERLY STAGE (S1 E1 -> S3 E5) */}
       <Temporal3DViewport
+        ref={viewport3DRef}
         episodeId={episode.id}
         roomId={currentRoomId}
         locationId={episode.locationId}
@@ -1900,7 +1939,8 @@ export function ExplorationStage({
         reflectivePauseActive={reflectivePauseActive}
         reducedMotion={reducedMotion}
         flashSensitivity={flashSensitivity}
-        paused={modalBlocked || tabHidden || openingActive}
+        paused={modalBlocked || tabHidden || openingActive || photoModeOpen}
+        photoMode={photoModeOpen ? photoModeState : null}
         onWebGlStatusChange={setWebGlActive}
         onProjectedAnchors={setProjectedAnchors}
         onGroundClick={handleGroundNavClick}
@@ -2051,6 +2091,16 @@ export function ExplorationStage({
         onOpenArcade={onOpenArcade}
         onOpenAssist={onOpenAssist}
         onOpenShareModal={onOpenShareModal}
+        onOpenPhotoMode={
+          isHybrid3D
+            ? () => {
+                setCameraMode(false);
+                setPhotoModeState(DEFAULT_PHOTO_MODE_STATE);
+                setPhotoModeOpen(true);
+              }
+            : undefined
+        }
+        onOpenReplayGallery={onOpenReplayGallery}
         onChangeLayoutMode={onChangeLayoutMode}
         onPrimaryAction={() => {
           if (pendingOutcome) onContinueNextEpisode();
@@ -2316,8 +2366,45 @@ export function ExplorationStage({
         </div>
       )}
 
+      {/* DIRECTOR'S LENS PHOTO MODE (v1.44.0) */}
+      {photoModeOpen && (
+        <PhotoModeOverlay
+          episodeCode={episode.code}
+          episodeTitle={episode.title}
+          locationLabel={episode.locationLabel}
+          roomName={scene.title}
+          year={episode.year}
+          photoState={photoModeState}
+          onChange={setPhotoModeState}
+          onClose={() => setPhotoModeOpen(false)}
+          onCaptureToStudio={() => {
+            const grade =
+              SHARE_COLOR_GRADES.find((g) => g.id === photoModeState.colorGrade) ??
+              SHARE_COLOR_GRADES[0];
+            const dataUrl = viewport3DRef.current?.capturePhotoFrame({
+              maxWidth: 1920,
+              cssFilter: grade.cssFilter,
+              tintRgba: grade.tintRgba,
+              cropRatio: getPhotoCropRatio(photoModeState.crop),
+            });
+            soundEngine.playCameraShutter();
+            setPhotoModeOpen(false);
+            if (dataUrl && onOpenPhotoStudio) {
+              onOpenPhotoStudio({
+                dataUrl,
+                label: `${episode.code} · ${scene.title}`,
+                roomName: scene.title,
+                colorGrade: photoModeState.colorGrade,
+              });
+            } else {
+              onOpenShareModal();
+            }
+          }}
+        />
+      )}
+
       {/* 1986 SLR FIELD PHOTOGRAPHY VIEWFINDER (v1.42.0) */}
-      {cameraMode && overlay === 'none' && !openingActive && !closeUpHotspot && (
+      {!photoModeOpen && cameraMode && overlay === 'none' && !openingActive && !closeUpHotspot && (
         <div
           data-stage-ui="true"
           role="region"
