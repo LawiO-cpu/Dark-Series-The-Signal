@@ -13,7 +13,10 @@ import {
   HelpCircle,
   History,
   List,
+  Maximize2,
+  Minimize2,
   MoreHorizontal,
+  Pause,
   Radar,
   Radio,
   RotateCcw,
@@ -24,6 +27,11 @@ import {
 import type { EpisodeDef, LayoutMode, TimelineEraKey, YearKey } from '../../types/game';
 import { EPISODES } from '../../data/episodes';
 import { soundEngine } from '../../audio/soundEngine';
+import {
+  getInputPromptSpec,
+  type InputDeviceMode,
+  type KeyBindingsMap,
+} from '../../logic/desktopInput';
 
 interface ExplorationHUDProps {
   episode: EpisodeDef;
@@ -73,6 +81,11 @@ interface ExplorationHUDProps {
   onOpenReplayGallery?: () => void;
   onChangeLayoutMode?: (mode: LayoutMode) => void;
   onPrimaryAction: () => void;
+  inputMode?: InputDeviceMode;
+  keyBindings?: Partial<KeyBindingsMap>;
+  isFullscreen?: boolean;
+  onToggleFullscreen?: () => void;
+  onOpenPause?: () => void;
 }
 
 export function ExplorationHUD({
@@ -118,9 +131,15 @@ export function ExplorationHUD({
   onOpenReplayGallery,
   onChangeLayoutMode,
   onPrimaryAction,
+  inputMode = 'keyboard',
+  keyBindings,
+  isFullscreen = false,
+  onToggleFullscreen,
+  onOpenPause,
 }: ExplorationHUDProps) {
   const [toolsOpen, setToolsOpen] = useState(false);
   const [objectiveExpanded, setObjectiveExpanded] = useState(false);
+  const prompts = getInputPromptSpec(inputMode, keyBindings);
 
   const primaryLabel = pendingOutcome
     ? episode.index === EPISODES.length - 1
@@ -139,6 +158,7 @@ export function ExplorationHUD({
   return (
     <header
       data-stage-ui="true"
+      data-hud-chrome="true"
       className="pointer-events-none absolute inset-x-0 top-0 z-30 flex flex-wrap items-start justify-between gap-2 bg-gradient-to-b from-[#05070b]/84 via-[#05070b]/35 to-transparent p-2.5 sm:p-3.5"
     >
       {/* Top-Left: Quiet Typographic Location Slate & Subtle Current Objective */}
@@ -200,7 +220,7 @@ export function ExplorationHUD({
             soundEngine.playClick();
             onToggleFlashlight();
           }}
-          title="Toggle Brass Flashlight (F)"
+          title={`Toggle Brass Flashlight (${prompts.flashlight})`}
           className={`inline-flex min-h-[32px] items-center gap-1.5 whitespace-nowrap shrink-0 border px-2.5 py-1.5 font-mono text-[11px] backdrop-blur-none transition-colors ${
             flashlightOn
               ? 'border-[#eab867] bg-[#21190b]/92 text-[#f7dfad]'
@@ -218,7 +238,7 @@ export function ExplorationHUD({
             soundEngine.playClick();
             onToggleRadio(!radioOpen);
           }}
-          title="Toggle Pocket Radio (R)"
+          title={`Toggle Pocket Radio (${prompts.radio})`}
           className={`inline-flex min-h-[32px] items-center gap-1.5 whitespace-nowrap shrink-0 border px-2.5 py-1.5 font-mono text-[11px] backdrop-blur-none transition-colors ${
             radioOpen
               ? 'border-[#5ba4a4] bg-[#0d2226]/92 text-[#9ee0d8]'
@@ -232,7 +252,7 @@ export function ExplorationHUD({
         <button
           type="button"
           onClick={onTriggerPulse}
-          title="Pulse nearby clues (V)"
+          title={`Pulse nearby clues (${prompts.pulse})`}
           className="inline-flex min-h-[32px] items-center gap-1.5 whitespace-nowrap shrink-0 border border-[#253040] bg-[#080c12]/88 px-2.5 py-1.5 font-mono text-[11px] text-[#cbd5e1] backdrop-blur-none hover:border-[#5ba4a4]"
         >
           <Radar className="h-3.5 w-3.5 text-[#5ba4a4]" />
@@ -325,6 +345,37 @@ export function ExplorationHUD({
           {toolsOpen ? <X className="h-3.5 w-3.5" /> : <MoreHorizontal className="h-3.5 w-3.5" />}
           <span className="hidden sm:inline">Dock</span>
         </button>
+
+        {onToggleFullscreen && (
+          <button
+            type="button"
+            aria-pressed={isFullscreen}
+            onClick={() => {
+              soundEngine.playClick();
+              onToggleFullscreen();
+            }}
+            title={isFullscreen ? 'Exit Fullscreen (Esc)' : 'Enter Fullscreen'}
+            aria-label={isFullscreen ? 'Exit Fullscreen' : 'Enter Fullscreen'}
+            className="hidden sm:inline-flex min-h-[32px] items-center gap-1 whitespace-nowrap shrink-0 border border-[#253040] bg-[#080c12]/88 px-2 py-1.5 font-mono text-[11px] text-[#cbd5e1] backdrop-blur-none hover:border-[#eab867]"
+          >
+            {isFullscreen ? <Minimize2 className="h-3.5 w-3.5 text-[#eab867]" /> : <Maximize2 className="h-3.5 w-3.5 text-[#cbd5e1]" />}
+          </button>
+        )}
+
+        {onOpenPause && (
+          <button
+            type="button"
+            onClick={() => {
+              soundEngine.playClick();
+              onOpenPause();
+            }}
+            title={`Pause (${prompts.pause})`}
+            aria-label="Pause"
+            className="hidden sm:inline-flex min-h-[32px] items-center gap-1 whitespace-nowrap shrink-0 border border-[#253040] bg-[#080c12]/88 px-2 py-1.5 font-mono text-[11px] text-[#cbd5e1] backdrop-blur-none hover:border-[#eab867]"
+          >
+            <Pause className="h-3.5 w-3.5" />
+          </button>
+        )}
 
         <button
           type="button"

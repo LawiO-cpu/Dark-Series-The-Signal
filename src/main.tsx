@@ -17,6 +17,32 @@ window.addEventListener('vite:preloadError', (event) => {
   }
 });
 
+// Keep canonical URL, OpenGraph URL, and structured data aligned with the active deployment origin
+try {
+  const canonicalUrl = `${window.location.origin}${window.location.pathname}`;
+  let canonicalEl = document.getElementById('canonical-link') as HTMLLinkElement | null;
+  if (!canonicalEl) {
+    canonicalEl = document.createElement('link');
+    canonicalEl.id = 'canonical-link';
+    canonicalEl.rel = 'canonical';
+    document.head.appendChild(canonicalEl);
+  }
+  canonicalEl.setAttribute('href', canonicalUrl);
+  const ogUrlEl = document.getElementById('og-url-meta');
+  if (ogUrlEl) ogUrlEl.setAttribute('content', canonicalUrl);
+  const schemaEl = document.getElementById('schema-ld-json');
+  if (schemaEl?.textContent) {
+    const parsed = JSON.parse(schemaEl.textContent) as Record<string, unknown>;
+    parsed.url = canonicalUrl;
+    if (typeof parsed.image === 'string' && parsed.image.startsWith('/')) {
+      parsed.image = `${window.location.origin}${parsed.image}`;
+    }
+    schemaEl.textContent = JSON.stringify(parsed);
+  }
+} catch {
+  // leave static relative metadata intact
+}
+
 createRoot(document.getElementById('root')!).render(
   <ErrorBoundary>
     <App />

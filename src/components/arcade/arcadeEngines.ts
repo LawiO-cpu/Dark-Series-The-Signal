@@ -213,12 +213,17 @@ function createJuiceSystem() {
   };
 
   const drawOverlay = (ctx: CanvasRenderingContext2D) => {
-    // Particles
+    const reduced = isReducedMotion();
+    // Particles with subtle CRT phosphor bloom
     for (const p of particles) {
       const a = Math.max(0, Math.min(1, p.life / p.maxLife));
       ctx.save();
       ctx.globalAlpha = a;
       ctx.fillStyle = p.color;
+      if (!reduced && p.size >= 3) {
+        ctx.shadowColor = p.color;
+        ctx.shadowBlur = 7;
+      }
       if (p.char) {
         ctx.font = 'bold 13px monospace';
         ctx.textAlign = 'center';
@@ -229,15 +234,19 @@ function createJuiceSystem() {
       ctx.restore();
     }
 
-    // Floating score popups
+    // Floating score popups with phosphor halo
     for (const pop of popups) {
       const a = Math.max(0, Math.min(1, pop.life / pop.maxLife));
       ctx.save();
       ctx.globalAlpha = a;
       ctx.font = pop.big ? 'bold 15px monospace' : 'bold 12px monospace';
       ctx.textAlign = 'center';
-      ctx.fillStyle = 'rgba(7,9,13,0.8)';
+      ctx.fillStyle = 'rgba(7,9,13,0.85)';
       ctx.fillText(pop.text, pop.x + 1, pop.y + 1);
+      if (!reduced) {
+        ctx.shadowColor = pop.color;
+        ctx.shadowBlur = pop.big ? 12 : 7;
+      }
       ctx.fillStyle = pop.color;
       ctx.fillText(pop.text, pop.x, pop.y);
       ctx.restore();

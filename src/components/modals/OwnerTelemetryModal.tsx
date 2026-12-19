@@ -20,6 +20,11 @@ import {
 } from 'firebase/firestore';
 import { auth, db, googleProvider } from '../../firebase';
 import { OperationType, handleFirestoreError } from '../../firestoreErrors';
+import {
+  getRelayDiagnosticsState,
+  retryPendingWorldSignal,
+  type RelayDiagnosticsSnapshot,
+} from '../../telemetry/telemetryClient';
 import { OscilloscopeCanvas } from '../visuals/SignalVisualizers';
 import {
   aggregateCloudTelemetry,
@@ -276,6 +281,11 @@ export function OwnerTelemetryModal({ onClose }: { onClose: () => void }) {
   const [cloudRows, setCloudRows] = useState<FirestoreTelemetryRow[]>([]);
   const [hasMoreCloud, setHasMoreCloud] = useState(false);
   const [worldSignalRows, setWorldSignalRows] = useState<FirestoreWorldSignalRow[]>([]);
+  const [worldSignalsTotalCount, setWorldSignalsTotalCount] = useState<number | null>(null);
+  const [worldSignalsReadError, setWorldSignalsReadError] = useState<string | null>(null);
+  const [relayDiag, setRelayDiag] = useState<RelayDiagnosticsSnapshot>(() =>
+    getRelayDiagnosticsState()
+  );
   const [ownerConfig, setOwnerConfig] = useState<OwnerConfigDoc>({
     trackingEnabled: true,
     retentionDays: 90,
@@ -462,9 +472,19 @@ export function OwnerTelemetryModal({ onClose }: { onClose: () => void }) {
           };
         });
         setWorldSignalRows(wRows);
-      } catch {
-        // Non-fatal fallback: geo still populates from Express telemetry
+        setWorldSignalsReadError(null);
+        try {
+          const wCountSnap = await getCountFromServer(collection(db, 'world_signals'));
+          setWorldSignalsTotalCount(wCountSnap.data().count);
+        } catch {
+          setWorldSignalsTotalCount(null);
+        }
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        setWorldSignalsReadError(msg.slice(0, 180));
+        setWorldSignalsTotalCount(null);
       }
+      setRelayDiag(getRelayDiagnosticsState());
 
       try {
         const cfgSnap = await getDoc(doc(db, 'owner_settings', 'telemetry_config'));
@@ -1987,6 +2007,99 @@ export function OwnerTelemetryModal({ onClose }: { onClose: () => void }) {
                         <Trash2 className="h-3.5 w-3.5" />
                         Reset Live Buffer
                       </button>
+                    </div>
+                  </div>
+                  <div className="space-y-3 border border-[#1e2937] bg-[#0b1017] p-4 sm:p-5 lg:col-span-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <h4 className="font-display text-base font-semibold text-[#f0f4f8] sm:text-lg">
+                          Global Signal Network Diagnostics
+                        </h4>
+                        <p className="mt-0.5 text-xs text-[#939fae]">
+                          Owner-only health readout for Firestore <span className="font-mono">world_signals</span> persistence, archive reads, and retry state.
+                        </p>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setRelayDiag(getRelayDiagnosticsState());
+                            void loadAllTelemetry();
+                          }}
+                          className="inline-flex min-h-[34px] items-center gap-1.5 border border-[#253244] bg-[#0e1520] px-3 py-1 font-mono text-xs text-[#dce3ec] hover:border-[#5ce1d4]"
+                        >
+                          <RefreshCw className="h-3.5 w-3.5 text-[#5ce1d4]" />
+                          Refresh Check
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            void retryPendingWorldSignal().finally(() => {
+                              setRelayDiag(getRelayDiagnosticsState());
+                            });
+                          }}
+                          className="inline-flex min-h-[34px] items-center gap-1.5 border border-[#d99b43]/60 bg-[#171209] px-3 py-1 font-mono text-xs text-[#eab867] hover:bg-[#d99b43] hover:text-[#07090d]"
+                        >
+                          Retry Pending Beacon
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="grid gap-2 border-t border-[#161f2b] pt-3 font-mono text-[11px] sm:grid-cols-2 lg:grid-cols-4">
+                      <div className="border border-[#192330] bg-[#070b11] p-2.5">
+                        <span className="block text-[10px] text-[#8f9cab]">BEACON WRITE STATE</span>
+                        <strong className="mt-0.5 block text-[#eab867]">{relayDiag.beaconStatus}</strong>
+                        <span className="block text-[10px] text-[#939fae]">
+                          Pending: {relayDiag.pendingWrites} · Failed: {relayDiag.failedWrites}
+                        </span>
+                      </div>
+                      <div className="border border-[#192330] bg-[#070b11] p-2.5">
+                        <span className="block text-[10px] text-[#8f9cab]">ARCHIVE / LIVE STATUS</span>
+                        <strong className="mt-0.5 block text-[#70c7c4]">
+                          {relayDiag.archiveStatus} · live:{relayDiag.liveStatus}
+                        </strong>
+                        <span className="block text-[10px] text-[#939fae]">
+                          {relayDiag.paginationTruncated || relayDiag.hasMoreArchive
+                            ? 'Pagination active (more docs)'
+                            : 'Complete window loaded'}
+                        </span>
+                      </div>
+                      <div className="border border-[#192330] bg-[#070b11] p-2.5">
+                        <span className="block text-[10px] text-[#8f9cab]">WORLD_SIGNALS DOCS</span>
+                        <strong className="mt-0.5 block text-[#f0f4f8] tabular-nums">
+                          {worldSignalsTotalCount !== null ? worldSignalsTotalCount : 'Unavailable'}
+                        </strong>
+                        <span className="block text-[10px] text-[#939fae] tabular-nums">
+                          Sampled: {worldSignalRows.length} · Map fetched: {relayDiag.totalFetchedDocs}
+                        </span>
+                      </div>
+                      <div className="border border-[#192330] bg-[#070b11] p-2.5">
+                        <span className="block text-[10px] text-[#8f9cab]">LAST READ / WRITE</span>
+                        <strong className="mt-0.5 block truncate text-[#dce3ec]">
+                          R: {relayDiag.lastReadAt ? new Date(relayDiag.lastReadAt).toLocaleTimeString() : '—'}
+                        </strong>
+                        <span className="block truncate text-[10px] text-[#939fae]">
+                          W: {relayDiag.lastWriteAt ? new Date(relayDiag.lastWriteAt).toLocaleTimeString() : '—'}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="space-y-1 font-mono text-[11px] text-[#9aa7b8]">
+                      <p>
+                        Coverage:{' '}
+                        <span className="text-[#dce3ec]">
+                          {relayDiag.earliestSignalAt ? new Date(relayDiag.earliestSignalAt).toLocaleDateString() : '—'}
+                          {' → '}
+                          {relayDiag.latestSignalAt ? new Date(relayDiag.latestSignalAt).toLocaleDateString() : '—'}
+                        </span>
+                      </p>
+                      {(worldSignalsReadError || relayDiag.lastReadError || relayDiag.lastWriteError) && (
+                        <div className="border border-red-500/35 bg-red-950/25 p-2 text-red-200">
+                          {worldSignalsReadError && <p>Owner archive read error: {worldSignalsReadError}</p>}
+                          {relayDiag.lastReadError && <p>Map archive read error: {relayDiag.lastReadError}</p>}
+                          {relayDiag.lastWriteError && <p>Last beacon write error: {relayDiag.lastWriteError}</p>}
+                        </div>
+                      )}
                     </div>
                   </div>
                 </div>

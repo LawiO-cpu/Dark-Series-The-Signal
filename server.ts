@@ -86,8 +86,9 @@ interface RecentGeoBucket {
   city: string;
   lat: number;
   lng: number;
-  recentSessionIds: Set<string>;
+  recentSessionLastSeen: Map<string, number>;
   episodeCounts: Record<string, number>;
+  firstSeenAt: number;
   lastSeenAt: number;
 }
 
@@ -375,7 +376,12 @@ function pruneExpiredSessions(now = Date.now()): void {
     }
   }
   for (const [bucketId, bucket] of recentGeoBuckets.entries()) {
-    if (now - bucket.lastSeenAt > GEO_RECENT_TTL_MS) {
+    for (const [sid, seenAt] of bucket.recentSessionLastSeen.entries()) {
+      if (now - seenAt > GEO_RECENT_TTL_MS) {
+        bucket.recentSessionLastSeen.delete(sid);
+      }
+    }
+    if (bucket.recentSessionLastSeen.size === 0 || now - bucket.lastSeenAt > GEO_RECENT_TTL_MS) {
       recentGeoBuckets.delete(bucketId);
     }
   }
@@ -711,15 +717,17 @@ async function startServer(): Promise<void> {
           city: session.geo.city,
           lat: session.geo.lat,
           lng: session.geo.lng,
-          recentSessionIds: new Set<string>(),
+          recentSessionLastSeen: new Map<string, number>(),
           episodeCounts: {},
+          firstSeenAt: now,
           lastSeenAt: now,
         };
         recentGeoBuckets.set(bucketId, bucket);
       }
       bucket.lastSeenAt = now;
-      if (bucket.recentSessionIds.size < 500) {
-        bucket.recentSessionIds.add(sessionId);
+      if (bucket.firstSeenAt > now) bucket.firstSeenAt = now;
+      if (bucket.recentSessionLastSeen.has(sessionId) || bucket.recentSessionLastSeen.size < 500) {
+        bucket.recentSessionLastSeen.set(sessionId, now);
       }
       if (episodeId) {
         incrementCounter(bucket.episodeCounts, episodeId, 24);
@@ -909,6 +917,7 @@ async function startServer(): Promise<void> {
         liveCount: number;
         recentCount: number;
         episodeCounts: Record<string, number>;
+        firstSeenAtMs: number;
         lastSeenAtMs: number;
       }
     >();
@@ -923,8 +932,9 @@ async function startServer(): Promise<void> {
         lat: bucket.lat,
         lng: bucket.lng,
         liveCount: 0,
-        recentCount: bucket.recentSessionIds.size,
+        recentCount: bucket.recentSessionLastSeen.size,
         episodeCounts: { ...bucket.episodeCounts },
+        firstSeenAtMs: bucket.firstSeenAt,
         lastSeenAtMs: bucket.lastSeenAt,
       });
     }
@@ -945,11 +955,15 @@ async function startServer(): Promise<void> {
           liveCount: 0,
           recentCount: 0,
           episodeCounts: {},
+          firstSeenAtMs: session.startedAt || session.lastSeenAt,
           lastSeenAtMs: session.lastSeenAt,
         };
         nodeMap.set(id, node);
-      } else if (!node.region && session.geo.region) {
-        node.region = session.geo.region;
+      } else {
+        if (!node.region && session.geo.region) {
+          node.region = session.geo.region;
+        }
+        node.firstSeenAtMs = Math.min(node.firstSeenAtMs, session.startedAt || session.lastSeenAt);
       }
       node.liveCount += 1;
       node.recentCount = Math.max(node.recentCount, node.liveCount);
@@ -963,7 +977,7 @@ async function startServer(): Promise<void> {
     let liveTotal = 0;
     let recentTotal = 0;
 
-    const nodes = Array.from(nodeMap.values())
+    const allSorted = Array.from(nodeMap.values())
       .map((n) => {
         countries.add(n.countryCode);
         liveTotal += n.liveCount;
@@ -979,20 +993,27 @@ async function startServer(): Promise<void> {
           lng: n.lng,
           liveCount: n.liveCount,
           recentCount: n.recentCount,
-          historicalCount: n.recentCount,
+          historicalCount: Math.max(n.recentCount, n.liveCount),
           topEpisode: topEpEntry?.[0] || 's1e1',
+          firstSeenAt: new Date(n.firstSeenAtMs).toISOString(),
           lastSeenAt: new Date(n.lastSeenAtMs).toISOString(),
         };
       })
-      .sort((a, b) => b.liveCount - a.liveCount || b.recentCount - a.recentCount)
-      .slice(0, 180);
+      .sort((a, b) => b.liveCount - a.liveCount || b.recentCount - a.recentCount);
+
+    const maxExpressNodes = 450;
+    const nodes = allSorted.slice(0, maxExpressNodes);
 
     res.setHeader('Cache-Control', 'no-store, max-age=0');
     res.json({
       generatedAt: new Date(now).toISOString(),
+      serverStartedAt: new Date(SERVER_STARTED_AT).toISOString(),
       liveCount: liveTotal,
       recentCount: recentTotal,
       countriesCount: countries.size,
+      totalBuckets: allSorted.length,
+      displayedBuckets: nodes.length,
+      truncated: allSorted.length > nodes.length,
       nodes,
     });
   });

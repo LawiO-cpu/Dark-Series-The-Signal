@@ -25,6 +25,13 @@ import {
 import { RELEASE_VERSION } from '../../data/environmentConfig';
 import { soundEngine } from '../../audio/soundEngine';
 import {
+  BINDABLE_ACTION_LABELS,
+  formatKeyLabel,
+  resolveKeyBindings,
+  type BindableActionId,
+} from '../../logic/desktopInput';
+import { useGamepad } from '../../hooks/useGamepad';
+import {
   X,
   Volume2,
   VolumeX,
@@ -403,11 +410,169 @@ function GraphicsCinematicBlock({
             <option value="cinematic">Cinematic</option>
           </select>
         </div>
+        <DesktopControllerSettingsBlock settings={settings} onUpdate={onUpdate} />
         <PsychologicalSettingsBlock
           settings={settings}
           onUpdate={onUpdate}
           onOpenDebugInspector={onOpenDebugInspector}
         />
+      </div>
+    </div>
+  );
+}
+
+const REBINDABLE_ORDER: BindableActionId[] = [
+  'moveUp',
+  'moveDown',
+  'moveLeft',
+  'moveRight',
+  'interact',
+  'flashlight',
+  'radio',
+];
+
+function DesktopControllerSettingsBlock({
+  settings,
+  onUpdate,
+}: {
+  settings: AccessibilitySettings;
+  onUpdate: (patch: Partial<AccessibilitySettings>) => void;
+}) {
+  const { connected, controllerName, inputMode } = useGamepad({
+    enabled: true,
+    deadZone: settings.gamepadDeadZone ?? 0.18,
+    sensitivity: settings.gamepadSensitivity ?? 1,
+  });
+  const [rebinding, setRebinding] = useState<BindableActionId | null>(null);
+  const bindings = resolveKeyBindings(settings.keyBindings);
+  const hudScale = settings.hudScale ?? 1;
+  const deadZone = settings.gamepadDeadZone ?? 0.18;
+  const sensitivity = settings.gamepadSensitivity ?? 1;
+
+  useEffect(() => {
+    if (!rebinding) return;
+    const onCapture = (e: KeyboardEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.key === 'Escape') {
+        setRebinding(null);
+        return;
+      }
+      onUpdate({
+        keyBindings: {
+          ...(settings.keyBindings ?? {}),
+          [rebinding]: e.key,
+        },
+      });
+      setRebinding(null);
+    };
+    window.addEventListener('keydown', onCapture, true);
+    return () => window.removeEventListener('keydown', onCapture, true);
+  }, [rebinding, settings.keyBindings, onUpdate]);
+
+  return (
+    <div className="mt-3 space-y-2.5 border border-[#233244] bg-[#070b11] p-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <strong className="block font-mono text-[11px] tracking-[0.18em] text-[#eab867]">
+            DESKTOP HUD &amp; CONTROLLER
+          </strong>
+          <small className="text-xs text-[#939fae]">
+            Active input: {inputMode.toUpperCase()}
+            {connected && controllerName ? ` · ${controllerName.slice(0, 32)}` : ' · No controller detected'}
+          </small>
+        </div>
+      </div>
+
+      <SettingToggle
+        label="Immersive HUD"
+        desc="Gently dims stage UI bars when idle; full opacity on hover or focus"
+        on={Boolean(settings.immersiveHud ?? false)}
+        onToggle={() => onUpdate({ immersiveHud: !settings.immersiveHud })}
+      />
+
+      <div className="space-y-1 border-b border-[#1a222d] py-2">
+        <div className="flex items-center justify-between text-xs text-[#cbd5e1]">
+          <span>HUD Scale</span>
+          <span className="font-mono text-[11px] text-[#eab867]">{Math.round(hudScale * 100)}%</span>
+        </div>
+        <input
+          type="range"
+          min={85}
+          max={125}
+          step={5}
+          value={Math.round(hudScale * 100)}
+          aria-label="HUD scale percentage"
+          onChange={(e) => onUpdate({ hudScale: Number(e.target.value) / 100 })}
+          className="signal-slider w-full"
+        />
+      </div>
+
+      <div className="grid grid-cols-1 gap-2 border-b border-[#1a222d] py-2 sm:grid-cols-2">
+        <div className="space-y-1">
+          <div className="flex items-center justify-between text-xs text-[#cbd5e1]">
+            <span>Stick Dead Zone</span>
+            <span className="font-mono text-[11px] text-[#70c7c4]">{Math.round(deadZone * 100)}%</span>
+          </div>
+          <input
+            type="range"
+            min={8}
+            max={40}
+            step={2}
+            value={Math.round(deadZone * 100)}
+            aria-label="Controller stick dead zone"
+            onChange={(e) => onUpdate({ gamepadDeadZone: Number(e.target.value) / 100 })}
+            className="signal-slider w-full"
+          />
+        </div>
+        <div className="space-y-1">
+          <div className="flex items-center justify-between text-xs text-[#cbd5e1]">
+            <span>Stick Sensitivity</span>
+            <span className="font-mono text-[11px] text-[#70c7c4]">{sensitivity.toFixed(1)}×</span>
+          </div>
+          <input
+            type="range"
+            min={6}
+            max={16}
+            step={1}
+            value={Math.round(sensitivity * 10)}
+            aria-label="Controller stick sensitivity"
+            onChange={(e) => onUpdate({ gamepadSensitivity: Number(e.target.value) / 10 })}
+            className="signal-slider w-full"
+          />
+        </div>
+      </div>
+
+      <div className="pt-1">
+        <div className="mb-1.5 flex items-center justify-between">
+          <span className="font-mono text-[10px] tracking-[0.14em] text-[#9fb0c2]">KEY BINDINGS</span>
+          <button
+            type="button"
+            onClick={() => onUpdate({ keyBindings: undefined })}
+            className="font-mono text-[10px] text-[#70c7c4] underline-offset-2 hover:underline"
+          >
+            Reset Defaults
+          </button>
+        </div>
+        <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+          {REBINDABLE_ORDER.map((action) => (
+            <button
+              key={action}
+              type="button"
+              onClick={() => setRebinding(rebinding === action ? null : action)}
+              className={`flex min-h-[34px] items-center justify-between border px-2.5 py-1.5 text-left text-xs transition-colors ${
+                rebinding === action
+                  ? 'border-[#eab867] bg-[#21190b] text-[#f7dfad]'
+                  : 'border-[#253040] bg-[#0b1017] text-[#cbd5e1] hover:border-[#5ba4a4]'
+              }`}
+            >
+              <span className="truncate">{BINDABLE_ACTION_LABELS[action]}</span>
+              <span className="ml-2 shrink-0 font-mono text-[11px] text-[#eab867]">
+                {rebinding === action ? 'Press key…' : formatKeyLabel(bindings[action])}
+              </span>
+            </button>
+          ))}
+        </div>
       </div>
     </div>
   );

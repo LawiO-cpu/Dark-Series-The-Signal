@@ -225,16 +225,16 @@ export function Cabinet09Modal({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="relative flex max-h-[92dvh] w-full max-w-3xl flex-col overflow-hidden border border-[#5ba4a4]/65 bg-[#080d14] shadow-[0_0_50px_rgba(91,164,164,0.18)]">
+      <div className="arcade-cabinet-shell relative flex max-h-[92dvh] w-full max-w-3xl flex-col overflow-hidden rounded-[10px]">
         {/* Top hazard/signal stripe */}
         <div
           className="h-[3px] w-full bg-gradient-to-r from-[#c75a4a] via-[#d99b43] to-[#70c7c4]"
           aria-hidden="true"
         />
 
-        {/* Header */}
-        <header className="flex shrink-0 items-start justify-between gap-3 border-b border-[#1f2a38] bg-[#0b111a] px-4 py-3 sm:px-5">
-          <div className="min-w-0">
+        {/* Backlit Marquee Header */}
+        <header className="arcade-marquee-lightbox flex shrink-0 items-start justify-between gap-3 px-4 py-3 sm:px-5">
+          <div className="relative z-10 min-w-0">
             <div className="flex flex-wrap items-center gap-2 font-mono text-[10px] tracking-[0.18em]">
               <span className="border border-[#c75a4a]/70 bg-[#26110e] px-1.5 py-0.5 font-bold text-[#ffaba0]">
                 CABINET 09 · UNPLUGGED
@@ -243,7 +243,7 @@ export function Cabinet09Modal({
             </div>
             <h2
               id="cab09-modal-title"
-              className="mt-1 font-display text-2xl font-semibold text-[#f4f7fb]"
+              className="arcade-marquee-title mt-1 font-display text-2xl font-semibold text-[#f4f7fb]"
             >
               Unsealed Relay Dossier
             </h2>
@@ -429,42 +429,45 @@ export function Cabinet09Modal({
               </span>
             </div>
 
-            {/* Live Oscilloscope Alignment Display */}
-            <div className="relative overflow-hidden border border-[#243447] bg-[#04070c] p-2">
-              <svg
-                viewBox="0 0 320 58"
-                className="h-14 w-full"
-                aria-label="Live carrier frequency oscilloscope waveform"
-              >
-                <line x1="0" y1="29" x2="320" y2="29" stroke="#1b2634" strokeWidth="1" />
-                <line x1="80" y1="0" x2="80" y2="58" stroke="#131c27" strokeWidth="1" />
-                <line x1="160" y1="0" x2="160" y2="58" stroke="#1b2634" strokeWidth="1" />
-                <line x1="240" y1="0" x2="240" y2="58" stroke="#131c27" strokeWidth="1" />
-                <path
-                  d={targetWavePath}
-                  fill="none"
-                  stroke="#5ba4a4"
-                  strokeWidth="1.5"
-                  strokeDasharray="4 3"
-                  opacity="0.55"
-                />
-                <path
-                  d={liveWavePath}
-                  fill="none"
-                  stroke={freqLocked && phaseLocked ? '#8ad9a7' : '#eab867'}
-                  strokeWidth="2.1"
-                />
-              </svg>
-              <div className="mt-1 flex flex-wrap items-center justify-between gap-2 font-mono text-[10px]">
-                <span className={freqLocked ? 'text-[#8ad9a7]' : 'text-[#9fb0c2]'}>
-                  FM {freq.toFixed(1)} MHz {freqLocked ? '✓ LOCKED' : '(align dashed wave)'}
-                </span>
-                <span className={phaseLocked ? 'text-[#8ad9a7]' : 'text-[#9fb0c2]'}>
-                  PHASE {String(phase).padStart(2, '0')}° {phaseLocked ? '✓ LOCKED' : ''}
-                </span>
-                <span className={seqLocked ? 'text-[#8ad9a7]' : 'text-[#9fb0c2]'}>
-                  MARK: {sequence.length > 0 ? sequence.join(' · ') : '— · — · —'} {seqLocked ? '✓' : ''}
-                </span>
+            {/* Live Oscilloscope Alignment Display inside Recessed CRT Optics */}
+            <div className="arcade-crt-well !rounded-[12px] !p-1.5">
+              <div className="arcade-crt-screen relative !rounded-[8px] border border-[#243447] bg-[#04070c] p-2.5">
+                <div aria-hidden="true" className="arcade-crt-glass pointer-events-none absolute inset-0" />
+                <svg
+                  viewBox="0 0 320 58"
+                  className="relative z-10 h-14 w-full"
+                  aria-label="Live carrier frequency oscilloscope waveform"
+                >
+                  <line x1="0" y1="29" x2="320" y2="29" stroke="#1b2634" strokeWidth="1" />
+                  <line x1="80" y1="0" x2="80" y2="58" stroke="#131c27" strokeWidth="1" />
+                  <line x1="160" y1="0" x2="160" y2="58" stroke="#1b2634" strokeWidth="1" />
+                  <line x1="240" y1="0" x2="240" y2="58" stroke="#131c27" strokeWidth="1" />
+                  <path
+                    d={targetWavePath}
+                    fill="none"
+                    stroke="#5ba4a4"
+                    strokeWidth="1.5"
+                    strokeDasharray="4 3"
+                    opacity="0.55"
+                  />
+                  <path
+                    d={liveWavePath}
+                    fill="none"
+                    stroke={freqLocked && phaseLocked ? '#8ad9a7' : '#eab867'}
+                    strokeWidth="2.1"
+                  />
+                </svg>
+                <div className="relative z-10 mt-1 flex flex-wrap items-center justify-between gap-2 font-mono text-[10px]">
+                  <span className={freqLocked ? 'text-[#8ad9a7]' : 'text-[#9fb0c2]'}>
+                    FM {freq.toFixed(1)} MHz {freqLocked ? '✓ LOCKED' : '(align dashed wave)'}
+                  </span>
+                  <span className={phaseLocked ? 'text-[#8ad9a7]' : 'text-[#9fb0c2]'}>
+                    PHASE {String(phase).padStart(2, '0')}° {phaseLocked ? '✓ LOCKED' : ''}
+                  </span>
+                  <span className={seqLocked ? 'text-[#8ad9a7]' : 'text-[#9fb0c2]'}>
+                    MARK: {sequence.length > 0 ? sequence.join(' · ') : '— · — · —'} {seqLocked ? '✓' : ''}
+                  </span>
+                </div>
               </div>
             </div>
 
@@ -634,7 +637,7 @@ export function Cabinet09Modal({
         </div>
 
         {/* Footer Actions */}
-        <footer className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-[#1f2a38] bg-[#0b111a] px-4 py-3 sm:px-5">
+        <footer className="arcade-control-deck flex shrink-0 flex-wrap items-center justify-between gap-2 px-4 py-3 sm:px-5">
           {!(symbolsReady && txReady) ? (
             <button
               type="button"
@@ -674,10 +677,10 @@ export function Cabinet09Modal({
               type="button"
               disabled={poweringUp}
               onClick={handleEngage}
-              className={`inline-flex items-center gap-1.5 border px-4 py-2 font-mono text-[11px] font-bold tracking-wider transition-colors ${
+              className={`inline-flex items-center gap-1.5 px-4 py-2 font-mono text-[11px] font-bold tracking-wider transition-colors ${
                 canPowerCabinet && puzzleSolved
-                  ? 'border-[#f7dfad] bg-[#d99b43] text-[#07090d] shadow-[0_0_18px_rgba(234,184,103,0.45)] hover:bg-[#f0c06c]'
-                  : 'border-[#3a495e] bg-[#141d29] text-[#cbd5e1] hover:border-[#eab867]'
+                  ? 'arcade-dome-btn-amber rounded-[6px]'
+                  : 'border border-[#3a495e] bg-[#141d29] text-[#cbd5e1] hover:border-[#eab867]'
               }`}
             >
               {poweringUp ? (

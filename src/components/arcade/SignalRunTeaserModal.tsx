@@ -6,11 +6,23 @@ import {
   Play,
   Radio,
   RotateCcw,
+  Share2,
+  Trophy,
   Volume2,
   VolumeX,
   X,
 } from 'lucide-react';
 import { useGamepad } from '../../hooks/useGamepad';
+import { soundEngine } from '../../audio/soundEngine';
+import {
+  fetchArcadeLeaderboard,
+  loadArcadeInitials,
+  sanitizeArcadeInitials,
+  saveArcadeInitials,
+  shareOrDownloadScoreCard,
+  submitArcadeLeaderboardScore,
+  type ArcadeLeaderboardEntry,
+} from './arcadeSocial';
 
 interface SignalRunTeaserModalProps {
   isOpen: boolean;
@@ -104,6 +116,15 @@ interface RainDrop {
   spd: number;
 }
 
+interface ScorePopup {
+  x: number;
+  y: number;
+  text: string;
+  color: string;
+  life: number;
+  max: number;
+}
+
 const AMBER = '#d99b43';
 const AMBER_HI = '#f4cf8b';
 const TEAL_HI = '#9ee0d8';
@@ -120,6 +141,35 @@ const GRAVITY = 1780;
 const JUMP_VY = -660;
 const COYOTE_WINDOW = 0.1;
 const JUMP_BUFFER_WINDOW = 0.12;
+
+const BEST_SCORE_KEY = 's86_signal_run_teaser_best_v1';
+const RIVAL_NAME = 'DANIEL.L';
+const RIVAL_SCORE = 620;
+
+function readBestScore(): number {
+  try {
+    const raw = window.localStorage.getItem(BEST_SCORE_KEY);
+    const n = raw ? Number(raw) : 0;
+    return Number.isFinite(n) && n > 0 ? Math.floor(n) : 0;
+  } catch {
+    return 0;
+  }
+}
+
+function writeBestScore(score: number): void {
+  try {
+    window.localStorage.setItem(BEST_SCORE_KEY, String(Math.max(0, Math.floor(score))));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+function getArcadeGrade(score: number, fragments: number): { grade: 'S' | 'A' | 'B' | 'C'; color: string } {
+  if (score >= 4200 || fragments >= 10) return { grade: 'S', color: '#f7cf80' };
+  if (score >= 2400 || fragments >= 6) return { grade: 'A', color: '#5ce1d4' };
+  if (score >= 1000 || fragments >= 3) return { grade: 'B', color: '#e2e8f0' };
+  return { grade: 'C', color: '#94a3b8' };
+}
 
 export const SignalRunTeaserModal: React.FC<SignalRunTeaserModalProps> = ({
   isOpen,
@@ -140,7 +190,26 @@ export const SignalRunTeaserModal: React.FC<SignalRunTeaserModalProps> = ({
   const [hudFragments, setHudFragments] = useState(0);
   const [hudIntegrity, setHudIntegrity] = useState(3);
   const [hudTimeLeft, setHudTimeLeft] = useState(ROUNDS[0].durationSec);
+  const [bestScore, setBestScore] = useState(0);
+  const [isNewBest, setIsNewBest] = useState(false);
   const [roundFlash, setRoundFlash] = useState<string | null>(null);
+  const [stickPose, setStickPose] = useState<'neutral' | 'up' | 'down'>('neutral');
+  const [initials, setInitials] = useState(() => (typeof window !== 'undefined' ? loadArcadeInitials() : 'OBS'));
+  const [shareMsg, setShareMsg] = useState<string | null>(null);
+  const [postState, setPostState] = useState<'idle' | 'posting' | 'posted' | 'error'>('idle');
+  const [postMsg, setPostMsg] = useState<string | null>(null);
+  const [showGlobal, setShowGlobal] = useState(false);
+  const [globalRows, setGlobalRows] = useState<ArcadeLeaderboardEntry[]>([]);
+  const [globalError, setGlobalError] = useState<string | null>(null);
+  const [globalLoading, setGlobalLoading] = useState(false);
+
+  useEffect(() => {
+    if (typeof window !== 'undefined' && isOpen) {
+      setBestScore(readBestScore());
+      setInitials(loadArcadeInitials());
+      setMuted(!audioEnabled && !soundEngine.isEnabled());
+    }
+  }, [isOpen, audioEnabled]);
 
   // Ref-driven simulation keeps 60fps completely free of per-frame React renders
   const simRef = useRef({
@@ -152,6 +221,8 @@ export const SignalRunTeaserModal: React.FC<SignalRunTeaserModalProps> = ({
     jumpBuffer: 0,
     landSquash: 0,
     invulnTimer: 0,
+    hitstopTimer: 0,
+    rivalPassed: false,
     shake: 0,
     speed: ROUNDS[0].baseSpeed,
     roundIdx: 0,
@@ -168,6 +239,7 @@ export const SignalRunTeaserModal: React.FC<SignalRunTeaserModalProps> = ({
     hazards: [] as Hazard[],
     pickups: [] as Fragment[],
     dust: [] as DustPuff[],
+    popups: [] as ScorePopup[],
     trail: [] as { y: number; h: number }[],
     lastHudSec: ROUNDS[0].durationSec,
     playing: false,
@@ -201,6 +273,11 @@ export const SignalRunTeaserModal: React.FC<SignalRunTeaserModalProps> = ({
   const playTone = useCallback(
     (freq: number, dur: number, type: OscillatorType = 'triangle', gainPeak = 0.075) => {
       if (muted || typeof window === 'undefined') return;
+      if (soundEngine.isEnabled()) {
+        soundEngine.playTone(freq, dur, type, 'sfx', gainPeak * 1.1);
+        return;
+      }
+      // Graceful fallback if visitor unmutes inside the landing teaser before enabling main-app audio
       try {
         const AudioCtor =
           window.AudioContext ||
@@ -227,21 +304,75 @@ export const SignalRunTeaserModal: React.FC<SignalRunTeaserModalProps> = ({
     [muted]
   );
 
+  const playSfx = useCallback(
+    (
+      kind: 'click' | 'coin' | 'jump' | 'slam' | 'hit' | 'round' | 'newBest' | 'pickup',
+      arg = 1
+    ) => {
+      if (muted) return;
+      if (soundEngine.isEnabled()) {
+        if (kind === 'click') soundEngine.playArcadeClick();
+        else if (kind === 'coin') soundEngine.playArcadeCoin();
+        else if (kind === 'jump') soundEngine.playArcadeJump();
+        else if (kind === 'slam') soundEngine.playArcadeSlam();
+        else if (kind === 'hit') soundEngine.playArcadeHit();
+        else if (kind === 'round') soundEngine.playArcadeRoundClear(arg);
+        else if (kind === 'newBest') soundEngine.playArcadeNewBest();
+        else if (kind === 'pickup') soundEngine.playArcadePickup(arg);
+        return;
+      }
+      if (kind === 'click') playTone(920, 0.022, 'square', 0.045);
+      else if (kind === 'coin') {
+        playTone(987.77, 0.075, 'square', 0.055);
+        window.setTimeout(() => playTone(1318.51, 0.16, 'triangle', 0.07), 65);
+      } else if (kind === 'jump') playTone(520, 0.07, 'triangle', 0.06);
+      else if (kind === 'slam') playTone(160, 0.055, 'triangle', 0.06);
+      else if (kind === 'hit') playTone(115, 0.22, 'sawtooth', 0.065);
+      else if (kind === 'round') playTone(440 + arg * 95, 0.2, 'triangle', 0.075);
+      else if (kind === 'newBest') {
+        [523.25, 659.25, 783.99, 1046.5].forEach((hz, i) => {
+          window.setTimeout(() => playTone(hz, i === 3 ? 0.3 : 0.1, 'triangle', 0.075), i * 70);
+        });
+      } else if (kind === 'pickup') playTone(540 + arg * 55, 0.11, 'triangle', 0.07);
+    },
+    [muted, playTone]
+  );
+
   const playTransmissionChord = useCallback(() => {
+    if (muted) return;
+    if (soundEngine.isEnabled()) {
+      soundEngine.playArcadeChord([220, 329.63, 440]);
+      return;
+    }
     playTone(220, 0.85, 'sine', 0.065);
     window.setTimeout(() => playTone(329.63, 0.85, 'triangle', 0.055), 140);
     window.setTimeout(() => playTone(440, 1.1, 'sine', 0.055), 310);
-  }, [playTone]);
+  }, [muted, playTone]);
+
+  const loadTeaserLeaderboard = useCallback(async () => {
+    setGlobalLoading(true);
+    setGlobalError(null);
+    const res = await fetchArcadeLeaderboard('teaser', 10);
+    setGlobalLoading(false);
+    if (res.ok) setGlobalRows(res.entries);
+    else setGlobalError('Global board unavailable right now — local best saved.');
+  }, []);
+
+  const stickTimerRef = useRef<number | null>(null);
 
   const queueJump = useCallback(() => {
     const s = simRef.current;
     if (!s.playing) return;
     s.jumpBuffer = JUMP_BUFFER_WINDOW;
+    setStickPose('up');
+    if (stickTimerRef.current !== null) window.clearTimeout(stickTimerRef.current);
+    stickTimerRef.current = window.setTimeout(() => setStickPose('neutral'), 220);
   }, []);
 
   const setDuckState = useCallback((down: boolean) => {
     const s = simRef.current;
     s.ducking = down;
+    setStickPose(down ? 'down' : 'neutral');
   }, []);
 
   const startRun = useCallback(() => {
@@ -253,6 +384,8 @@ export const SignalRunTeaserModal: React.FC<SignalRunTeaserModalProps> = ({
     s.jumpBuffer = 0;
     s.landSquash = 0;
     s.invulnTimer = 0;
+    s.hitstopTimer = 0;
+    s.rivalPassed = false;
     s.shake = 0;
     s.speed = ROUNDS[0].baseSpeed;
     s.roundIdx = 0;
@@ -269,9 +402,15 @@ export const SignalRunTeaserModal: React.FC<SignalRunTeaserModalProps> = ({
     s.hazards = [];
     s.pickups = [];
     s.dust = [];
+    s.popups = [];
     s.trail = [];
     s.lastHudSec = ROUNDS[0].durationSec;
     s.playing = true;
+    setStickPose('neutral');
+    setShareMsg(null);
+    setPostState('idle');
+    setPostMsg(null);
+    setShowGlobal(false);
 
     setHudRound(1);
     setHudScore(0);
@@ -279,11 +418,12 @@ export const SignalRunTeaserModal: React.FC<SignalRunTeaserModalProps> = ({
     setHudFragments(0);
     setHudIntegrity(3);
     setHudTimeLeft(ROUNDS[0].durationSec);
+    setIsNewBest(false);
     setRoundFlash(`ROUND 1 · ${ROUNDS[0].timeLabel} · ${ROUNDS[0].location}`);
     setPhase('playing');
-    playTone(330, 0.14, 'triangle', 0.07);
+    playSfx('coin');
     window.setTimeout(() => setRoundFlash(null), 1600);
-  }, [playTone]);
+  }, [playSfx]);
 
   const { inputMode } = useGamepad({
     enabled: isOpen,
@@ -426,6 +566,12 @@ export const SignalRunTeaserModal: React.FC<SignalRunTeaserModalProps> = ({
       if (!s.playing) return;
       const spec = ROUNDS[s.roundIdx];
 
+      // Brief arcade hitstop freeze frames for crisp impact weight
+      if (s.hitstopTimer > 0 && !reducedMotion) {
+        s.hitstopTimer = Math.max(0, s.hitstopTimer - dt);
+        return;
+      }
+
       s.roundElapsed += dt;
       s.totalElapsed += dt;
       s.speed = spec.baseSpeed + Math.min(48, s.roundElapsed * 3.8);
@@ -455,12 +601,23 @@ export const SignalRunTeaserModal: React.FC<SignalRunTeaserModalProps> = ({
           setHudRound(next.round);
           setHudTimeLeft(next.durationSec);
           setRoundFlash(`ROUND ${next.round} · ${next.timeLabel} · ${next.location}`);
-          playTone(440 + s.roundIdx * 95, 0.22, 'triangle', 0.08);
+          playSfx('round', s.roundIdx);
           window.setTimeout(() => setRoundFlash(null), 1600);
         } else {
           s.playing = false;
+          let beatBest = false;
+          setBestScore((prev) => {
+            if (s.score > prev) {
+              beatBest = true;
+              writeBestScore(s.score);
+              setIsNewBest(true);
+              return s.score;
+            }
+            return prev;
+          });
           setPhase('transmission');
-          playTransmissionChord();
+          if (beatBest) playSfx('newBest');
+          else playTransmissionChord();
           return;
         }
       }
@@ -478,7 +635,7 @@ export const SignalRunTeaserModal: React.FC<SignalRunTeaserModalProps> = ({
           s.jumpBuffer = 0;
           s.ducking = false;
           s.landSquash = -0.32;
-          playTone(520, 0.07, 'triangle', 0.06);
+          playSfx('jump');
           spawnDust(RUNNER_X, GROUND_Y - 2, 7, TEAL_HI, -145);
         }
       }
@@ -495,7 +652,7 @@ export const SignalRunTeaserModal: React.FC<SignalRunTeaserModalProps> = ({
         if (wasAirborne) {
           s.landSquash = Math.min(0.95, Math.max(0.32, s.vy / 850));
           spawnDust(RUNNER_X, GROUND_Y - 2, s.vy > 680 ? 9 : 5, s.vy > 680 ? AMBER_HI : MUTED, -110);
-          if (s.vy > 680) playTone(160, 0.05, 'triangle', 0.055);
+          if (s.vy > 680) playSfx('slam');
         }
         s.py = GROUND_Y;
         s.vy = 0;
@@ -566,8 +723,17 @@ export const SignalRunTeaserModal: React.FC<SignalRunTeaserModalProps> = ({
 
         if (!hz.cleared && hx2 < RUNNER_X - 14) {
           hz.cleared = true;
-          s.score += 25 * s.combo;
+          const bonus = 25 * s.combo;
+          s.score += bonus;
           setHudScore(s.score);
+          s.popups.push({
+            x: RUNNER_X + 18,
+            y: GROUND_Y - 68,
+            text: `+${bonus}`,
+            color: TEAL_HI,
+            life: 0.65,
+            max: 0.65,
+          });
         }
 
         const hit = pRight > hx1 + 4 && pLeft < hx2 - 4 && pBot > hy1 + 3 && pTop < hy2 - 3;
@@ -575,15 +741,35 @@ export const SignalRunTeaserModal: React.FC<SignalRunTeaserModalProps> = ({
           s.integrity = Math.max(0, s.integrity - 1);
           s.combo = 1;
           s.invulnTimer = 1.05;
+          s.hitstopTimer = reducedMotion ? 0 : 0.055;
           s.shake = reducedMotion ? 0 : 8;
           setHudIntegrity(s.integrity);
           setHudCombo(1);
-          playTone(115, 0.22, 'sawtooth', 0.065);
+          playSfx('hit');
           spawnDust(RUNNER_X, s.py - ph * 0.5, 10, RUST, -60);
+          s.popups.push({
+            x: RUNNER_X,
+            y: s.py - ph - 10,
+            text: 'STATIC HIT',
+            color: '#ff9685',
+            life: 0.72,
+            max: 0.72,
+          });
           if (s.integrity <= 0) {
             s.playing = false;
+            let beatBest = false;
+            setBestScore((prev) => {
+              if (s.score > prev) {
+                beatBest = true;
+                writeBestScore(s.score);
+                setIsNewBest(true);
+                return s.score;
+              }
+              return prev;
+            });
             setPhase('transmission');
-            playTransmissionChord();
+            if (beatBest) playSfx('newBest');
+            else playTransmissionChord();
             return;
           }
         }
@@ -604,23 +790,53 @@ export const SignalRunTeaserModal: React.FC<SignalRunTeaserModalProps> = ({
           s.fragments += 1;
           s.combo = Math.min(8, s.combo + 1);
           if (s.combo > s.maxCombo) s.maxCombo = s.combo;
-          s.score += 100 * s.combo;
+          if (s.fragments % 3 === 0 && !reducedMotion) s.hitstopTimer = 0.03;
+          const gain = 100 * s.combo;
+          s.score += gain;
           setHudFragments(s.fragments);
           setHudCombo(s.combo);
           setHudScore(s.score);
-          playTone(540 + s.combo * 55, 0.11, 'triangle', 0.07);
+          playSfx('pickup', s.combo);
           spawnDust(pk.x, pyShard, 8, AMBER_HI, -40);
+          s.popups.push({
+            x: pk.x,
+            y: pyShard - 10,
+            text: s.combo >= 3 ? `+${gain} x${s.combo}!` : `+${gain}`,
+            color: s.combo >= 4 ? TEAL_HI : AMBER_HI,
+            life: 0.78,
+            max: 0.78,
+          });
         }
       }
       s.pickups = s.pickups.filter((pk) => !pk.taken && pk.x > -40);
 
-      // Update dust particles
+      // Check in-lane rival milestone
+      if (!s.rivalPassed && s.score >= RIVAL_SCORE) {
+        s.rivalPassed = true;
+        playSfx('round', 2);
+        s.popups.push({
+          x: RUNNER_X + 60,
+          y: GROUND_Y - 110,
+          text: `★ PASSED ${RIVAL_NAME}!`,
+          color: '#7ae6db',
+          life: 1.25,
+          max: 1.25,
+        });
+      }
+
+      // Update dust particles & floating score popups
       for (let i = s.dust.length - 1; i >= 0; i--) {
         const dp = s.dust[i];
         dp.x += dp.vx * dt;
         dp.y += dp.vy * dt;
         dp.life -= dt;
         if (dp.life <= 0) s.dust.splice(i, 1);
+      }
+      for (let i = s.popups.length - 1; i >= 0; i--) {
+        const pop = s.popups[i];
+        pop.y -= 42 * dt;
+        pop.life -= dt;
+        if (pop.life <= 0) s.popups.splice(i, 1);
       }
 
       // --- Render SIGNAL RUNNER Noir Scene ---
@@ -767,10 +983,13 @@ export const SignalRunTeaserModal: React.FC<SignalRunTeaserModalProps> = ({
         ctx.fillRect(dx, GROUND_Y + 28, 34, 3);
       }
 
-      // Live oscilloscope horizon rail grows with combo
+      // Live oscilloscope horizon rail grows & blooms with combo
       const waveAmp = reducedMotion ? 1.4 : 1.4 + Math.min(5.5, (s.combo - 1) * 0.72);
-      ctx.strokeStyle = s.combo >= 4 ? 'rgba(158, 224, 216, 0.8)' : 'rgba(217, 155, 67, 0.72)';
-      ctx.lineWidth = 2;
+      ctx.save();
+      ctx.shadowColor = s.combo >= 4 ? TEAL_HI : AMBER_HI;
+      ctx.shadowBlur = s.combo >= 4 ? 12 : 6;
+      ctx.strokeStyle = s.combo >= 4 ? 'rgba(158, 224, 216, 0.92)' : 'rgba(244, 207, 139, 0.8)';
+      ctx.lineWidth = s.combo >= 4 ? 2.4 : 2;
       ctx.beginPath();
       for (let wx = 0; wx <= LOGICAL_W; wx += 12) {
         const wy =
@@ -782,36 +1001,40 @@ export const SignalRunTeaserModal: React.FC<SignalRunTeaserModalProps> = ({
         else ctx.lineTo(wx, wy);
       }
       ctx.stroke();
+      ctx.restore();
 
-      // 6. Collectible Amber 86.6 Fragments
+      // 6. Collectible Amber 86.6 Fragments with phosphor bloom
       for (const pk of s.pickups) {
         if (pk.taken) continue;
         const bob = reducedMotion ? 0 : Math.sin(t * 7 + pk.x * 0.04) * 3.5;
         const pyShard = GROUND_Y - pk.yOffset + bob;
 
         // Wet reflection
-        ctx.fillStyle = 'rgba(244, 207, 139, 0.12)';
+        ctx.fillStyle = 'rgba(244, 207, 139, 0.14)';
         ctx.beginPath();
-        ctx.ellipse(pk.x, GROUND_Y + 12, 10, 2.8, 0, 0, Math.PI * 2);
+        ctx.ellipse(pk.x, GROUND_Y + 12, 11, 3, 0, 0, Math.PI * 2);
         ctx.fill();
 
         // Resonance ring
         const rp = (t * 1.8 + pk.x * 0.01) % 1;
-        ctx.strokeStyle = `rgba(158, 224, 216, ${((1 - rp) * 0.48).toFixed(3)})`;
+        ctx.strokeStyle = `rgba(158, 224, 216, ${((1 - rp) * 0.55).toFixed(3)})`;
         ctx.lineWidth = 1.4;
         ctx.beginPath();
-        ctx.arc(pk.x, pyShard, 9 + rp * 13, 0, Math.PI * 2);
+        ctx.arc(pk.x, pyShard, 9 + rp * 14, 0, Math.PI * 2);
         ctx.stroke();
 
         // Glow + diamond prism
         ctx.save();
         ctx.translate(pk.x, pyShard);
         ctx.rotate(Math.PI / 4 + (reducedMotion ? 0 : Math.sin(t * 3 + pk.x * 0.02) * 0.12));
+        ctx.shadowColor = AMBER_HI;
+        ctx.shadowBlur = 14;
         ctx.fillStyle = AMBER_HI;
-        ctx.fillRect(-7, -7, 14, 14);
+        ctx.fillRect(-7.5, -7.5, 15, 15);
         ctx.strokeStyle = '#ffffff';
         ctx.lineWidth = 1.2;
-        ctx.strokeRect(-7, -7, 14, 14);
+        ctx.strokeRect(-7.5, -7.5, 15, 15);
+        ctx.shadowBlur = 0;
         ctx.fillStyle = TEAL_HI;
         ctx.fillRect(-3, -3, 6, 6);
         ctx.restore();
@@ -1066,20 +1289,85 @@ export const SignalRunTeaserModal: React.FC<SignalRunTeaserModalProps> = ({
         ctx.fillStyle = 'rgba(10, 15, 22, 0.78)';
       }
 
+      // High-combo / Round 3 overdrive speed streaks
+      if (!reducedMotion && (s.combo >= 4 || s.roundIdx === 2)) {
+        const streakColor = s.combo >= 4 ? 'rgba(92, 225, 212, 0.22)' : 'rgba(244, 207, 139, 0.16)';
+        ctx.strokeStyle = streakColor;
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        for (let si = 0; si < 7; si++) {
+          const sy = 44 + ((si * 43 + s.roundIdx * 17) % (GROUND_Y - 70));
+          const sx = LOGICAL_W - (((t * 920 + si * 183) % (LOGICAL_W + 140)) - 70);
+          ctx.moveTo(sx, sy);
+          ctx.lineTo(sx + 48 + (si % 3) * 18, sy);
+        }
+        ctx.stroke();
+      }
+
+      // Floating arcade score popups (+100, +400 x4!, STATIC HIT)
+      ctx.textAlign = 'center';
+      ctx.font = 'bold 13px monospace';
+      for (const pop of s.popups) {
+        const alpha = Math.max(0, Math.min(1, pop.life / pop.max));
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.shadowColor = pop.color;
+        ctx.shadowBlur = 8;
+        ctx.fillStyle = pop.color;
+        ctx.fillText(pop.text, pop.x, pop.y);
+        ctx.restore();
+      }
+
+      // In-lane Rival Marker Beacon approaching on the highway before player passes DANIEL.L · 620
+      if (!s.rivalPassed && s.score < RIVAL_SCORE) {
+        const delta = RIVAL_SCORE - s.score;
+        if (delta <= 420) {
+          const rx = RUNNER_X + 60 + delta * 1.45;
+          if (rx > RUNNER_X + 18 && rx < LOGICAL_W - 24) {
+            ctx.save();
+            ctx.setLineDash([5, 5]);
+            ctx.strokeStyle = 'rgba(122, 230, 219, 0.7)';
+            ctx.lineWidth = 1.6;
+            ctx.beginPath();
+            ctx.moveTo(rx, 46);
+            ctx.lineTo(rx, GROUND_Y + 4);
+            ctx.stroke();
+            ctx.setLineDash([]);
+            ctx.fillStyle = 'rgba(5, 16, 22, 0.88)';
+            ctx.fillRect(rx - 52, 42, 104, 18);
+            ctx.strokeStyle = '#7ae6db';
+            ctx.lineWidth = 1;
+            ctx.strokeRect(rx - 52, 42, 104, 18);
+            ctx.font = 'bold 9px monospace';
+            ctx.fillStyle = '#9ee0d8';
+            ctx.textAlign = 'center';
+            ctx.fillText(`${RIVAL_NAME} · ${RIVAL_SCORE}`, rx, 54);
+            ctx.restore();
+          }
+        }
+      }
+
       // Diegetic top strip inside canvas
       ctx.font = '10px monospace';
-      ctx.fillStyle = 'rgba(147, 159, 174, 0.85)';
+      ctx.fillStyle = 'rgba(190, 206, 222, 0.85)';
       ctx.textAlign = 'left';
       ctx.fillText(`BLACKWOOD HIGHWAY · ${spec.timeLabel} · ${spec.location.toUpperCase()}`, 18, 22);
       ctx.textAlign = 'right';
       ctx.fillText('UP / SPACE: JUMP · DOWN: DUCK / SLAM', LOGICAL_W - 18, 22);
+
+      // Phosphor round progress bar along bottom edge of glass
+      const rProg = Math.max(0, Math.min(1, s.roundElapsed / Math.max(0.1, spec.durationSec)));
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.08)';
+      ctx.fillRect(0, LOGICAL_H - 4, LOGICAL_W, 4);
+      ctx.fillStyle = s.combo >= 4 ? TEAL_HI : AMBER_HI;
+      ctx.fillRect(0, LOGICAL_H - 4, LOGICAL_W * rProg, 4);
 
       ctx.restore();
     };
 
     rafId = requestAnimationFrame(step);
     return () => cancelAnimationFrame(rafId);
-  }, [isOpen, phase, reducedMotion, playTone, playTransmissionChord]);
+  }, [isOpen, phase, reducedMotion, playSfx, playTransmissionChord]);
 
   if (!isOpen) return null;
 
@@ -1098,200 +1386,592 @@ export const SignalRunTeaserModal: React.FC<SignalRunTeaserModalProps> = ({
     setDuckState(false);
   };
 
+  const gradeInfo = getArcadeGrade(hudScore, hudFragments);
+  const comboPct = Math.round((Math.max(1, Math.min(8, hudCombo)) / 8) * 100);
+
   return (
     <div
-      className="modal-safe-pad fixed inset-0 z-[var(--z-modal)] flex items-center justify-center bg-black/85 backdrop-blur-sm"
+      className="modal-safe-pad fixed inset-0 z-[var(--z-modal)] flex items-center justify-center overflow-y-auto bg-[#020408]/92 backdrop-blur-sm"
       role="dialog"
       aria-modal="true"
       aria-label="Signal Runner — 3-Round Preview"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
     >
-      <div className="flex w-full max-w-3xl flex-col overflow-hidden border border-amber-500/40 bg-[#070c14] text-slate-100 shadow-2xl">
-        {/* Top bar */}
-        <header className="flex items-center justify-between border-b border-white/10 bg-[#0b1320] px-4 py-3">
-          <div className="flex items-center gap-2.5">
-            <Radio className="h-4 w-4 text-amber-400" />
-            <div>
-              <p className="font-mono text-[10px] tracking-[0.2em] text-teal-300 uppercase">
-                Orbit Arcade · Cabinet 01 Preview
-              </p>
-              <h2 className="font-serif text-lg font-semibold text-slate-50">
-                Signal Runner — 3 Rounds
-              </h2>
+      <div className="arcade-cabinet-shell relative my-auto flex max-h-[calc(100dvh-1rem)] w-full max-w-[820px] flex-col overflow-y-auto rounded-[10px] text-slate-100">
+        {/* Backlit Frosted Acrylic Marquee Lightbox */}
+        <header className="arcade-marquee-lightbox relative shrink-0 px-3 py-2.5 sm:px-5 sm:py-3">
+          <div className="relative z-10 flex items-center justify-between gap-2.5">
+            {/* Left Stereo Speaker Grille (desktop) */}
+            <div className="hidden h-9 w-12 shrink-0 flex-col justify-center rounded-[2px] border border-[#243244] arcade-speaker-grille md:flex" aria-hidden="true" />
+
+            <div className="flex min-w-0 flex-1 items-center gap-2.5 md:justify-center md:text-center">
+              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-[#f4cf8b]/60 bg-[#171107] shadow-[0_0_16px_rgba(217,155,67,0.3)] md:hidden">
+                <Radio className="h-4 w-4 text-[#f4cf8b]" />
+              </div>
+              <div className="min-w-0">
+                <p className="truncate font-mono text-[10px] tracking-[0.22em] text-[#7ae6db] uppercase">
+                  Orbit Arcade · Cabinet 01 · 86.6 FM
+                </p>
+                <h2 className="arcade-marquee-title truncate font-display text-xl font-bold tracking-[0.08em] text-[#fff2d4] sm:text-2xl">
+                  SIGNAL RUNNER
+                </h2>
+              </div>
             </div>
-          </div>
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setMuted((m) => !m)}
-              aria-label={muted ? 'Unmute teaser audio' : 'Mute teaser audio'}
-              className="border border-white/15 p-2 text-slate-300 hover:border-amber-400/50 hover:text-white"
-            >
-              {muted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
-            </button>
-            <button
-              type="button"
-              onClick={onClose}
-              aria-label="Close Signal Runner preview"
-              className="border border-white/15 p-2 text-slate-300 hover:border-amber-400/50 hover:text-white"
-            >
-              <X className="h-4 w-4" />
-            </button>
+
+            <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+              {/* Right Stereo Speaker Grille (desktop) */}
+              <div className="hidden h-9 w-12 shrink-0 flex-col justify-center rounded-[2px] border border-[#243244] arcade-speaker-grille md:flex" aria-hidden="true" />
+              <button
+                type="button"
+                onClick={() => setMuted((m) => !m)}
+                aria-label={muted ? 'Unmute teaser audio' : 'Mute teaser audio'}
+                className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-[4px] border border-white/20 bg-[#070c14]/85 text-slate-200 transition-colors touch-manipulation hover:border-[#f4cf8b] hover:text-white sm:min-h-[38px] sm:min-w-[38px]"
+              >
+                {muted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
+              </button>
+              <button
+                type="button"
+                onClick={onClose}
+                aria-label="Close Signal Runner preview"
+                className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-[4px] border border-white/20 bg-[#070c14]/85 text-slate-200 transition-colors touch-manipulation hover:border-[#d99b43] hover:text-white sm:min-h-[38px] sm:min-w-[38px]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
           </div>
         </header>
 
+        {/* Cabinet Interior Body */}
         {phase === 'intro' && (
-          <div className="space-y-5 p-6 text-center sm:p-8">
-            <div className="mx-auto max-w-lg space-y-2.5">
-              <p className="font-mono text-[11px] tracking-[0.18em] text-amber-300 uppercase">
-                Instant Play · ~35 seconds · 86.6 FM
-              </p>
-              <h3 className="font-serif text-3xl text-slate-50">
-                Jump the fractures. Duck the static.
-              </h3>
-              <p className="text-sm leading-relaxed text-slate-300">
-                Jump over <strong className="text-teal-200">temporal fractures</strong> and duck
-                beneath <strong className="text-rose-300">overhead static arcs</strong>. Grab{' '}
-                <strong className="text-amber-300">amber 86.6 fragments</strong> to grow your combo
-                across three waves on River Road.
-              </p>
-              <p className="font-mono text-[11px] text-slate-400">
-                Up / W / Space: Jump · Down / S: Duck &amp; Fast-Drop Slam
-              </p>
+          <div className="flex flex-col">
+            <div className="space-y-3.5 bg-[#080d14] p-3 sm:space-y-4 sm:p-5">
+              {/* Recessed Molded CRT Bezel & Glass Well */}
+              <div className="arcade-crt-well">
+                <div className="arcade-crt-screen relative aspect-[16/8.2] min-h-[172px] w-full bg-[#04070d] sm:aspect-[16/7.3]">
+                  <svg
+                    viewBox="0 0 640 280"
+                    className="h-full w-full"
+                    aria-hidden="true"
+                    preserveAspectRatio="xMidYMid slice"
+                  >
+                    <defs>
+                      <linearGradient id="cabSky" x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="0%" stopColor="#040812" />
+                        <stop offset="56%" stopColor="#0c1b2d" />
+                        <stop offset="100%" stopColor="#1b2634" />
+                      </linearGradient>
+                      <radialGradient id="cabHorizonGlow" cx="62%" cy="74%" r="50%">
+                        <stop offset="0%" stopColor="#d99b43" stopOpacity="0.38" />
+                        <stop offset="52%" stopColor="#5ce1d4" stopOpacity="0.14" />
+                        <stop offset="100%" stopColor="#050914" stopOpacity="0" />
+                      </radialGradient>
+                      <radialGradient id="cabMoonGlow" cx="50%" cy="50%" r="50%">
+                        <stop offset="0%" stopColor="#f4cf8b" stopOpacity="0.45" />
+                        <stop offset="55%" stopColor="#5ce1d4" stopOpacity="0.12" />
+                        <stop offset="100%" stopColor="#040812" stopOpacity="0" />
+                      </radialGradient>
+                    </defs>
+
+                    <rect width="640" height="280" fill="url(#cabSky)" />
+                    <rect width="640" height="280" fill="url(#cabHorizonGlow)" />
+
+                    {/* Horizon Grid Perspective Floor Accent */}
+                    <circle cx="512" cy="74" r="46" fill="url(#cabMoonGlow)" />
+                    <circle cx="512" cy="74" r="13" fill="#fff0cc" fillOpacity="0.72" />
+                    <path d="M562 214 L570 90 L578 214" fill="none" stroke="#1e2f44" strokeWidth="3" />
+                    <line x1="564" y1="150" x2="576" y2="150" stroke="#1e2f44" strokeWidth="2" />
+                    <line x1="566" y1="122" x2="574" y2="122" stroke="#1e2f44" strokeWidth="2" />
+                    <circle cx="570" cy="86" r="4" fill="#d86655" className="arcade-arc-flicker" />
+                    <circle cx="570" cy="86" r="12" fill="#d86655" fillOpacity="0.28" className="arcade-arc-flicker" />
+
+                    {/* Pine silhouettes */}
+                    <path
+                      d="M0 218 L24 166 L44 218 L66 154 L90 218 L118 176 L142 218 L170 158 L196 218 L232 174 L264 218 L302 162 L334 218 L368 176 L396 218 L434 152 L462 218 L496 172 L528 218 L556 164 L592 218 L640 168 L640 226 L0 226 Z"
+                      fill="#0a1420"
+                    />
+
+                    {/* Highway Asphalt + Phosphor Edge Rail + Animated Centerline */}
+                    <rect x="0" y="218" width="640" height="62" fill="#080f18" />
+                    <line x1="0" y1="218" x2="640" y2="218" stroke="#5ce1d4" strokeOpacity="0.72" strokeWidth="2.2" />
+                    <g className="arcade-road-scroll">
+                      <line x1="-24" y1="246" x2="10" y2="246" stroke="#d99b43" strokeOpacity="0.65" strokeWidth="3" />
+                      <line x1="40" y1="246" x2="74" y2="246" stroke="#d99b43" strokeOpacity="0.65" strokeWidth="3" />
+                      <line x1="104" y1="246" x2="138" y2="246" stroke="#d99b43" strokeOpacity="0.65" strokeWidth="3" />
+                      <line x1="168" y1="246" x2="202" y2="246" stroke="#d99b43" strokeOpacity="0.65" strokeWidth="3" />
+                      <line x1="232" y1="246" x2="266" y2="246" stroke="#d99b43" strokeOpacity="0.65" strokeWidth="3" />
+                      <line x1="296" y1="246" x2="330" y2="246" stroke="#d99b43" strokeOpacity="0.65" strokeWidth="3" />
+                      <line x1="360" y1="246" x2="394" y2="246" stroke="#d99b43" strokeOpacity="0.65" strokeWidth="3" />
+                      <line x1="424" y1="246" x2="458" y2="246" stroke="#d99b43" strokeOpacity="0.65" strokeWidth="3" />
+                      <line x1="488" y1="246" x2="522" y2="246" stroke="#d99b43" strokeOpacity="0.65" strokeWidth="3" />
+                      <line x1="552" y1="246" x2="586" y2="246" stroke="#d99b43" strokeOpacity="0.65" strokeWidth="3" />
+                      <line x1="616" y1="246" x2="650" y2="246" stroke="#d99b43" strokeOpacity="0.65" strokeWidth="3" />
+                      <line x1="680" y1="246" x2="714" y2="246" stroke="#d99b43" strokeOpacity="0.65" strokeWidth="3" />
+                    </g>
+
+                    {/* Temporal Fracture hazard */}
+                    <g transform="translate(216, 184)">
+                      <ellipse cx="27" cy="34" rx="34" ry="6" fill="#5ce1d4" fillOpacity="0.24" />
+                      <polygon points="0,34 10,6 22,18 32,0 44,14 54,34" fill="#5ce1d4" fillOpacity="0.28" stroke="#9ee0d8" strokeWidth="2.2" />
+                      <text x="27" y="-8" textAnchor="middle" fill="#9ee0d8" fontSize="9.5" fontFamily="monospace" fontWeight="700" letterSpacing="1.5">JUMP</text>
+                    </g>
+
+                    {/* Overhead Static Arc hazard */}
+                    <g transform="translate(425, 132)" className="arcade-arc-flicker">
+                      <rect x="0" y="0" width="96" height="32" fill="#d86655" fillOpacity="0.2" stroke="#d86655" strokeWidth="1.6" strokeDasharray="4 3" />
+                      <path d="M6 16 L20 6 L34 24 L48 8 L62 24 L76 10 L90 18" fill="none" stroke="#ffaea0" strokeWidth="2.6" strokeLinejoin="round" />
+                      <text x="48" y="-8" textAnchor="middle" fill="#ffaea0" fontSize="9.5" fontFamily="monospace" fontWeight="700" letterSpacing="1.5">DUCK</text>
+                    </g>
+
+                    {/* Amber 86.6 Fragment pickup */}
+                    <g transform="translate(338, 126)" className="arcade-shard-bob">
+                      <circle cx="0" cy="0" r="22" fill="#d99b43" fillOpacity="0.16" />
+                      <polygon points="0,-16 14,0 0,16 -14,0" fill="#d99b43" fillOpacity="0.34" stroke="#fff0cc" strokeWidth="2" />
+                      <polygon points="0,-8 7,0 0,8 -7,0" fill="#f7cf80" />
+                      <text x="0" y="-24" textAnchor="middle" fill="#fce3ad" fontSize="10.5" fontFamily="monospace" fontWeight="700">86.6</text>
+                    </g>
+
+                    {/* Animated Runner silhouette */}
+                    <g transform="translate(132, 206)" className="arcade-runner-hop">
+                      <path d="M-8 -40 C-22 -42, -32 -32, -48 -34" fill="none" stroke="#5ce1d4" strokeWidth="3.4" strokeLinecap="round" />
+                      <line x1="-2" y1="-16" x2="-13" y2="2" stroke="#e8eef5" strokeWidth="4" strokeLinecap="round" />
+                      <line x1="2" y1="-16" x2="14" y2="0" stroke="#e8eef5" strokeWidth="4" strokeLinecap="round" />
+                      <polygon points="-10,-15 -7,-41 7,-41 10,-20" fill="#132132" stroke="#e8eef5" strokeWidth="1.8" />
+                      <circle cx="1" cy="-49" r="7.5" fill="#0d1724" stroke="#e8eef5" strokeWidth="1.8" />
+                      <rect x="2" y="-51" width="7" height="3" fill="#f4cf8b" />
+                    </g>
+                  </svg>
+
+                  {/* Non-warping CRT Glass Optics (scanlines + aperture mask + specular glare + vignette) */}
+                  <div aria-hidden="true" className="arcade-crt-glass pointer-events-none absolute inset-0" />
+
+                  {/* Attract-Mode Status Overlay */}
+                  <div className="pointer-events-none absolute inset-x-0 top-0 flex items-center justify-between gap-2 bg-gradient-to-b from-[#04070d]/92 to-transparent px-4 py-2.5 font-mono text-[10px] tracking-[0.14em]">
+                    <span className="text-[#f4cf8b]">
+                      1P {bestScore > 0 ? `· HI ${bestScore}` : '· 86.6 FM'}
+                    </span>
+                    <span className="arcade-blink-prompt text-[#7ae6db]">FREE PLAY · 35S</span>
+                  </div>
+
+                  <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-[#04070d]/95 via-[#04070d]/72 to-transparent px-4 pt-6 pb-3">
+                    <p className="font-mono text-[10px] tracking-[0.16em] text-[#7ae6db]">
+                      BLACKWOOD HIGHWAY · 23:41 → 02:12
+                    </p>
+                    <p className="font-display text-lg font-bold leading-tight text-[#fff8eb] sm:text-2xl">
+                      Jump the fractures. Duck the static.
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              {/* Clean Unboxed Rules Copy + Subtle Hairline Dividers */}
+              <div className="space-y-2 text-center">
+                <p className="mx-auto max-w-xl text-xs leading-relaxed text-slate-300 sm:text-sm">
+                  Jump over <strong className="text-teal-200">temporal fractures</strong> and duck
+                  beneath <strong className="text-rose-300">overhead static arcs</strong>. Grab{' '}
+                  <strong className="text-amber-300">amber 86.6 fragments</strong> to grow your combo
+                  across three waves on River Road.
+                </p>
+                <p className="font-mono text-[10px] tracking-[0.1em] text-slate-400">
+                  ↑ / W / Space: Jump <span className="mx-1.5 text-slate-600">·</span> ↓ / S: Duck &amp; Slam{' '}
+                  <span className="mx-1.5 text-slate-600">·</span> Combo up to x8
+                </p>
+              </div>
             </div>
-            <div className="flex flex-wrap items-center justify-center gap-3">
-              <button
-                type="button"
-                onClick={startRun}
-                className="inline-flex min-h-[44px] items-center gap-2 bg-[#d99b43] px-6 py-2.5 text-xs font-semibold tracking-[0.16em] text-[#07090d] uppercase transition hover:bg-[#eab867]"
-              >
-                <Play className="h-4 w-4 fill-current" />
-                Start Signal Runner
-              </button>
-              <button
-                type="button"
-                onClick={onStartEpisodeOne}
-                className="inline-flex min-h-[44px] items-center gap-2 border border-white/20 px-4 py-2.5 font-mono text-xs text-slate-200 hover:border-teal-300/60"
-              >
-                Skip to Episode 1
-                <ArrowRight className="h-3.5 w-3.5" />
-              </button>
+
+            {/* Angled Control Deck Footer */}
+            <div className="arcade-control-deck flex flex-col gap-3 px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-6">
+              <div className="hidden items-center gap-3 sm:flex">
+                <div className="arcade-coin-slot flex h-8 items-center justify-center rounded-[2px] px-2.5 font-mono text-[9px] font-bold tracking-[0.14em] text-[#ff9f91]">
+                  FREE PLAY
+                </div>
+                <span className="font-mono text-[10px] tracking-[0.1em] text-slate-400">
+                  3 ROUNDS
+                </span>
+              </div>
+
+              <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center">
+                <button
+                  type="button"
+                  onClick={onStartEpisodeOne}
+                  className="order-2 inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-[4px] border border-white/20 bg-[#0c1420] px-4 py-2 font-mono text-xs text-slate-200 transition-colors touch-manipulation hover:border-teal-300/60 hover:text-white sm:order-1 sm:w-auto"
+                >
+                  Skip to Episode 1
+                  <ArrowRight className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={startRun}
+                  className="arcade-dome-btn-amber order-1 inline-flex min-h-[50px] w-full items-center justify-center gap-2 rounded-[8px] px-6 py-2.5 font-mono text-xs font-bold tracking-[0.14em] uppercase touch-manipulation sm:order-2 sm:w-auto sm:min-w-[230px]"
+                >
+                  <Play className="h-4 w-4 fill-current" />
+                  Start Signal Runner
+                </button>
+              </div>
             </div>
           </div>
         )}
 
         {phase === 'playing' && (
           <div className="flex flex-col">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 bg-[#09101b] px-4 py-2 font-mono text-[11px] tabular-nums">
-              <span className="text-amber-300">
-                R{hudRound}/3 · {ROUNDS[hudRound - 1].location}
-              </span>
-              <span className="text-slate-100">Score {hudScore}</span>
-              <span className={hudCombo >= 4 ? 'font-bold text-teal-300' : 'text-amber-200'}>
-                Combo x{hudCombo}
-              </span>
-              <span className="text-amber-300">86.6: {hudFragments}</span>
-              <span className="text-slate-400">
-                {'●'.repeat(hudIntegrity)}
-                {'○'.repeat(Math.max(0, 3 - hudIntegrity))} · {hudTimeLeft}s
-              </span>
-            </div>
-            <div
-              ref={wrapRef}
-              className="relative aspect-[860/380] w-full select-none bg-[#05080d]"
-            >
-              <canvas
-                ref={canvasRef}
-                onPointerDown={handleCanvasPointerDown}
-                onPointerUp={handleCanvasPointerUp}
-                onPointerCancel={handleCanvasPointerUp}
-                onPointerLeave={handleCanvasPointerUp}
-                className="block h-full w-full touch-none cursor-pointer"
-              />
-              {roundFlash && (
-                <div className="pointer-events-none absolute inset-x-0 top-10 flex justify-center">
-                  <span className="border border-amber-400/45 bg-[#05080d]/92 px-3.5 py-1 font-mono text-[10px] tracking-[0.18em] text-amber-200 uppercase">
-                    {roundFlash}
+            <div className="space-y-2 bg-[#080d14] px-3 pt-2.5 pb-3 sm:px-5 sm:pt-3 sm:pb-4">
+              {/* Unboxed Arcade Scoreboard Strip (zero pill soup) */}
+              <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 border-b border-white/10 pb-2 font-mono text-[11px] tabular-nums">
+                <div className="flex items-center gap-2">
+                  <span className="font-semibold text-[#f4cf8b]">
+                    R{hudRound}/3
+                  </span>
+                  <span aria-hidden="true" className="text-slate-600">·</span>
+                  <span className="max-w-[130px] truncate text-slate-200 sm:max-w-none">
+                    {ROUNDS[hudRound - 1].location}
+                  </span>
+                  <span aria-hidden="true" className="text-slate-600">·</span>
+                  <span className="text-[#f4cf8b]">{hudTimeLeft}s</span>
+                </div>
+
+                <div className="flex items-center gap-3">
+                  <span className="font-semibold text-white">{hudScore} PTS</span>
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className={hudCombo >= 4 ? 'font-bold text-[#7ae6db]' : 'text-[#f4cf8b]'}>
+                      x{hudCombo}
+                    </span>
+                    <span className="inline-block h-1.5 w-10 overflow-hidden bg-white/12">
+                      <span
+                        className={`block h-full transition-all duration-150 ${
+                          hudCombo >= 4 ? 'bg-[#5ce1d4]' : 'bg-[#d99b43]'
+                        }`}
+                        style={{ width: `${comboPct}%` }}
+                      />
+                    </span>
+                  </span>
+                  <span className="text-[#f4cf8b]">◆ {hudFragments}</span>
+                  <span className="inline-flex items-center gap-1" aria-label={`Integrity ${hudIntegrity} of 3`}>
+                    {[0, 1, 2].map((idx) => (
+                      <span
+                        key={idx}
+                        className={`inline-block h-2.5 w-2.5 rounded-full transition-colors ${
+                          idx < hudIntegrity
+                            ? 'bg-[#5ce1d4] shadow-[0_0_8px_rgba(92,225,212,0.75)]'
+                            : 'bg-white/15'
+                        }`}
+                      />
+                    ))}
                   </span>
                 </div>
-              )}
-            </div>
-            {/* Responsive touch / click controls */}
-            <div className="flex items-center justify-between gap-2 border-t border-white/10 bg-[#09101b] px-3 py-2 sm:px-4">
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onPointerDown={() => queueJump()}
-                  className="inline-flex min-h-[38px] items-center gap-1.5 border border-teal-400/40 bg-teal-950/40 px-3 py-1.5 font-mono text-[10px] text-teal-200 active:bg-teal-400 active:text-[#05080d]"
-                >
-                  <ArrowUp className="h-3.5 w-3.5" />
-                  Jump
-                </button>
-                <button
-                  type="button"
-                  onPointerDown={() => setDuckState(true)}
-                  onPointerUp={() => setDuckState(false)}
-                  onPointerCancel={() => setDuckState(false)}
-                  onPointerLeave={() => setDuckState(false)}
-                  className="inline-flex min-h-[38px] items-center gap-1.5 border border-amber-400/40 bg-amber-950/30 px-3 py-1.5 font-mono text-[10px] text-amber-200 active:bg-amber-400 active:text-[#05080d]"
-                >
-                  <ArrowDown className="h-3.5 w-3.5" />
-                  Duck / Slide
-                </button>
               </div>
-              <span className="hidden font-mono text-[10px] text-slate-400 md:inline">
-                {inputMode === 'gamepad'
-                  ? 'Controller: A Jump · Down Duck · B Close'
-                  : 'W / Up / Space: Jump · S / Down: Duck'}
-              </span>
-              <button
-                type="button"
-                onClick={() => {
-                  simRef.current.playing = false;
-                  setPhase('transmission');
-                  playTransmissionChord();
-                }}
-                className="font-mono text-[10px] text-teal-300 hover:underline"
-              >
-                Skip to 86.6 FM →
-              </button>
+
+              {/* Recessed Molded CRT Monitor Well with Power-On Beam */}
+              <div className="arcade-crt-well">
+                <div
+                  ref={wrapRef}
+                  className="arcade-crt-screen arcade-crt-poweron relative aspect-[860/380] max-h-[52dvh] w-full select-none bg-[#05080d]"
+                >
+                  <canvas
+                    ref={canvasRef}
+                    onPointerDown={handleCanvasPointerDown}
+                    onPointerUp={handleCanvasPointerUp}
+                    onPointerCancel={handleCanvasPointerUp}
+                    onPointerLeave={handleCanvasPointerUp}
+                    className="block h-full w-full touch-none cursor-pointer"
+                  />
+                  <div aria-hidden="true" className="arcade-crt-glass pointer-events-none absolute inset-0" />
+                  {roundFlash && (
+                    <div className="pointer-events-none absolute inset-x-0 top-8 flex justify-center px-3">
+                      <span className="bg-[#05080d]/92 px-3.5 py-1 font-mono text-[10px] font-semibold tracking-[0.2em] text-[#fce3ad] uppercase shadow-[0_0_18px_rgba(217,155,67,0.35)]">
+                        {roundFlash}
+                      </span>
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            {/* Angled Brushed-Metal Control Deck with Reactive Ball-Top Joystick & Domed Pushbuttons */}
+            <div className="arcade-control-deck px-3 py-3 sm:px-5 sm:py-3.5">
+              <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
+                <div className="flex items-center gap-3">
+                  {/* Live reactive joystick indicator (desktop / tablet) */}
+                  <div
+                    className="hidden h-12 w-12 shrink-0 items-center justify-center rounded-full border border-[#324359] bg-[#060a11] shadow-[inset_0_3px_8px_rgba(0,0,0,0.9)] sm:flex"
+                    aria-hidden="true"
+                  >
+                    <div
+                      className="transition-transform duration-100"
+                      style={{
+                        transform:
+                          stickPose === 'up'
+                            ? 'translateY(-7px)'
+                            : stickPose === 'down'
+                            ? 'translateY(7px)'
+                            : 'translateY(0px)',
+                      }}
+                    >
+                      <div className="h-5 w-5 rounded-full bg-gradient-to-br from-[#ffaea0] via-[#d86655] to-[#7d2e24] shadow-[0_2px_6px_rgba(0,0,0,0.85)]" />
+                    </div>
+                  </div>
+
+                  {/* Wide Tactile Domed Arcade Buttons */}
+                  <div className="grid w-full grid-cols-2 gap-3 sm:flex sm:w-auto">
+                    <button
+                      type="button"
+                      onPointerDown={() => queueJump()}
+                      className="arcade-dome-btn-teal inline-flex min-h-[54px] items-center justify-center gap-2 rounded-[10px] px-5 py-2 font-mono text-xs font-bold tracking-[0.14em] uppercase touch-none select-none sm:min-h-[46px] sm:min-w-[132px]"
+                    >
+                      <ArrowUp className="h-4 w-4 shrink-0" />
+                      Jump
+                    </button>
+                    <button
+                      type="button"
+                      onPointerDown={() => setDuckState(true)}
+                      onPointerUp={() => setDuckState(false)}
+                      onPointerCancel={() => setDuckState(false)}
+                      onPointerLeave={() => setDuckState(false)}
+                      className="arcade-dome-btn-amber inline-flex min-h-[54px] items-center justify-center gap-2 rounded-[10px] px-4 py-2 font-mono text-xs font-bold tracking-[0.08em] uppercase touch-none select-none sm:min-h-[46px] sm:min-w-[152px]"
+                    >
+                      <ArrowDown className="h-4 w-4 shrink-0" />
+                      Duck / Slide
+                    </button>
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-between gap-3 sm:flex-col sm:items-end sm:gap-1">
+                  <span className="font-mono text-[10px] text-slate-400">
+                    {inputMode === 'gamepad'
+                      ? 'Gamepad: A Jump · Down Duck'
+                      : 'Space/↑ Jump · S/↓ Duck'}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      simRef.current.playing = false;
+                      setBestScore((prev) => {
+                        if (simRef.current.score > prev) {
+                          writeBestScore(simRef.current.score);
+                          setIsNewBest(true);
+                          return simRef.current.score;
+                        }
+                        return prev;
+                      });
+                      setPhase('transmission');
+                      playTransmissionChord();
+                    }}
+                    className="inline-flex min-h-[32px] items-center font-mono text-[11px] text-[#7ae6db] underline-offset-4 hover:underline"
+                  >
+                    Skip to 86.6 FM →
+                  </button>
+                </div>
+              </div>
             </div>
           </div>
         )}
 
         {phase === 'transmission' && (
-          <div className="space-y-5 bg-[#060a10] p-6 text-center sm:p-8">
-            <div className="mx-auto max-w-md space-y-2.5">
-              <p className="font-mono text-[11px] tracking-[0.22em] text-teal-300 uppercase">
-                86.6 FM · Incoming Transmission · 02:12
-              </p>
-              <h3 className="font-serif text-3xl text-slate-50">
-                “Daniel? Don’t touch the commercial band.”
-              </h3>
-              <p className="text-sm leading-relaxed text-slate-300">
-                “You recovered {hudFragments} amber 86.6 fragment{hudFragments === 1 ? '' : 's'} (
-                {hudScore} pts · max combo x{simRef.current.maxCombo}). Follow the bicycle lights
-                past River Road before dawn.”
-              </p>
-              <p className="font-mono text-[10px] tracking-[0.14em] text-slate-500 uppercase">
-                Recording ends · Signal source: Blackwood County, Nov 06, 1986
-              </p>
+          <div className="flex flex-col">
+            <div className="space-y-4 bg-[#080d14] p-4 text-center sm:space-y-5 sm:p-6">
+              {/* Clean Arcade Results Scoreboard inside recessed CRT well */}
+              <div className="arcade-crt-well mx-auto max-w-lg">
+                <div className="arcade-crt-screen relative bg-[#050911] p-4 sm:p-5">
+                  <div aria-hidden="true" className="arcade-crt-glass pointer-events-none absolute inset-0" />
+                  <div className="relative z-10 space-y-3">
+                    <div className="flex items-center justify-between gap-2 border-b border-white/10 pb-2 font-mono text-[10px] tracking-[0.18em]">
+                      <span className="text-[#7ae6db]">RUN COMPLETE · 86.6 FM</span>
+                      {isNewBest ? (
+                        <span className="arcade-blink-prompt text-[#fce3ad]">★ NEW HI-SCORE</span>
+                      ) : (
+                        <span className="text-slate-400">BEST {bestScore}</span>
+                      )}
+                    </div>
+                    <div className="grid grid-cols-4 gap-3 font-mono tabular-nums">
+                      <div>
+                        <span className="block text-[9px] text-slate-400">RANK</span>
+                        <strong className="mt-0.5 block font-display text-3xl leading-none" style={{ color: gradeInfo.color }}>
+                          {gradeInfo.grade}
+                        </strong>
+                      </div>
+                      <div>
+                        <span className="block text-[9px] text-slate-400">SCORE</span>
+                        <strong className="mt-1.5 block text-base text-white sm:text-lg">{hudScore}</strong>
+                      </div>
+                      <div>
+                        <span className="block text-[9px] text-slate-400">86.6</span>
+                        <strong className="mt-1.5 block text-base text-[#f4cf8b] sm:text-lg">{hudFragments}</strong>
+                      </div>
+                      <div>
+                        <span className="block text-[9px] text-slate-400">COMBO</span>
+                        <strong className="mt-1.5 block text-base text-[#7ae6db] sm:text-lg">x{simRef.current.maxCombo}</strong>
+                      </div>
+                    </div>
+
+                    {/* Classic 3-Letter Arcade Initials + Share Card + Global Top 10 */}
+                    <div className="flex flex-wrap items-center justify-center gap-2 border-t border-white/10 pt-3">
+                      <label className="flex items-center gap-1.5 font-mono text-[10px] text-slate-400">
+                        <span>INITIALS</span>
+                        <input
+                          type="text"
+                          maxLength={3}
+                          value={initials}
+                          aria-label="Three-letter arcade initials"
+                          onChange={(e) => {
+                            const next = sanitizeArcadeInitials(e.target.value);
+                            setInitials(next);
+                            if (next.length === 3) saveArcadeInitials(next);
+                          }}
+                          onBlur={() => setInitials(saveArcadeInitials(initials || 'OBS'))}
+                          className="min-h-[38px] w-16 rounded-[3px] border border-[#f4cf8b]/60 bg-[#0b1320] text-center font-mono text-base font-bold tracking-[0.2em] text-[#fff3d6] uppercase focus:border-[#7ae6db] focus:outline-none sm:min-h-[34px] sm:text-xs"
+                        />
+                      </label>
+                      {hudScore > 0 && (
+                        <button
+                          type="button"
+                          disabled={postState === 'posting' || postState === 'posted'}
+                          onClick={async () => {
+                            playSfx('click');
+                            const clean = saveArcadeInitials(initials || 'OBS');
+                            setInitials(clean);
+                            setPostState('posting');
+                            setPostMsg(null);
+                            const res = await submitArcadeLeaderboardScore({
+                              gameId: 'teaser',
+                              initials: clean,
+                              score: hudScore,
+                            });
+                            if (res.ok) {
+                              setPostState('posted');
+                              setPostMsg(`Logged ${clean} · ${hudScore} to Top 10`);
+                              setShowGlobal(true);
+                              void loadTeaserLeaderboard();
+                            } else {
+                              setPostState('error');
+                              setPostMsg('Global board unavailable — local best saved.');
+                            }
+                          }}
+                          className="inline-flex min-h-[38px] items-center gap-1.5 rounded-[3px] border border-[#7ae6db]/60 bg-[#0c2329] px-3 font-mono text-[10px] font-semibold text-[#b8faf3] hover:bg-[#13353e] disabled:opacity-55 sm:min-h-[34px]"
+                        >
+                          <Trophy className="h-3 w-3" />
+                          {postState === 'posting'
+                            ? 'Posting...'
+                            : postState === 'posted'
+                            ? 'Posted ✓'
+                            : 'Post Top 10'}
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          playSfx('click');
+                          const clean = saveArcadeInitials(initials || 'OBS');
+                          setInitials(clean);
+                          try {
+                            const res = await shareOrDownloadScoreCard({
+                              gameTitle: 'Signal Runner',
+                              cabinetCode: 'CAB 01 · TEASER',
+                              initials: clean,
+                              score: hudScore,
+                              bestScore,
+                              rank: gradeInfo.grade,
+                              extraStat: `${hudFragments} SHARDS · x${simRef.current.maxCombo}`,
+                              rivalLabel:
+                                hudScore >= RIVAL_SCORE
+                                  ? `★ PASSED ${RIVAL_NAME} (${RIVAL_SCORE})`
+                                  : `RIVAL: ${RIVAL_NAME} · ${RIVAL_SCORE}`,
+                            });
+                            setShareMsg(
+                              res.method === 'shared'
+                                ? 'Score card shared!'
+                                : 'PNG score card downloaded.'
+                            );
+                          } catch {
+                            setShareMsg('Could not export score card.');
+                          }
+                        }}
+                        className="inline-flex min-h-[38px] items-center gap-1.5 rounded-[3px] border border-[#f4cf8b]/60 bg-[#1f1608] px-3 font-mono text-[10px] font-semibold text-[#fce3ad] hover:bg-[#2d200b] sm:min-h-[34px]"
+                      >
+                        <Share2 className="h-3 w-3" />
+                        Share Card
+                      </button>
+                    </div>
+                    {(shareMsg || postMsg) && (
+                      <p className="font-mono text-[10px] text-[#9ee0d8]" role="status">
+                        {postMsg ?? shareMsg}
+                      </p>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        playSfx('click');
+                        const next = !showGlobal;
+                        setShowGlobal(next);
+                        if (next && globalRows.length === 0) void loadTeaserLeaderboard();
+                      }}
+                      className="font-mono text-[10px] text-slate-400 underline-offset-4 hover:text-[#f4cf8b] hover:underline"
+                    >
+                      {showGlobal ? 'Hide Global Top 10 ▴' : 'View Global Top 10 ▾'}
+                    </button>
+                    {showGlobal && (
+                      <div className="space-y-1 border-t border-white/10 pt-2 text-left font-mono text-[10px] tabular-nums">
+                        {globalLoading && (
+                          <p className="text-center text-slate-400">Loading 86.6 FM leaderboard...</p>
+                        )}
+                        {globalError && (
+                          <p className="text-center text-rose-300">{globalError}</p>
+                        )}
+                        {!globalLoading && !globalError && globalRows.length === 0 && (
+                          <p className="text-center text-slate-400">No entries yet — set the first mark!</p>
+                        )}
+                        {!globalLoading &&
+                          globalRows.map((row, idx) => (
+                            <div
+                              key={row.id}
+                              className="flex items-center justify-between border-b border-white/5 py-1 last:border-0"
+                            >
+                              <span>
+                                <span className="text-slate-500">{String(idx + 1).padStart(2, '0')}</span>{' '}
+                                <strong className="text-[#fff3d6]">{row.initials}</strong>
+                              </span>
+                              <span className="text-[#f4cf8b]">{row.score.toLocaleString()}</span>
+                            </div>
+                          ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              <div className="mx-auto max-w-md space-y-2">
+                <p className="font-mono text-[10px] tracking-[0.2em] text-[#7ae6db] uppercase">
+                  86.6 FM · Incoming Transmission · 02:12
+                </p>
+                <h3 className="font-serif text-2xl text-slate-50 sm:text-3xl">
+                  “Daniel? Don’t touch the commercial band.”
+                </h3>
+                <p className="text-xs leading-relaxed text-slate-300 sm:text-sm">
+                  “You recovered {hudFragments} amber 86.6 fragment{hudFragments === 1 ? '' : 's'} (
+                  {hudScore} pts · max combo x{simRef.current.maxCombo}). Follow the bicycle lights
+                  past River Road before dawn.”
+                </p>
+                <p className="font-mono text-[10px] tracking-[0.14em] text-slate-500 uppercase">
+                  Recording ends · Blackwood County, Nov 06, 1986
+                </p>
+              </div>
             </div>
-            <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
-              <button
-                type="button"
-                onClick={onStartEpisodeOne}
-                className="inline-flex min-h-[44px] items-center gap-2 bg-[#d99b43] px-6 py-2.5 text-xs font-semibold tracking-[0.16em] text-[#07090d] uppercase transition hover:bg-[#eab867]"
-              >
-                Enter S1 E1: The Dead Frequency
-                <ArrowRight className="h-4 w-4" />
-              </button>
+
+            <div className="arcade-control-deck flex flex-col items-stretch justify-center gap-2.5 px-4 py-4 sm:flex-row sm:items-center sm:px-6">
               <button
                 type="button"
                 onClick={startRun}
-                className="inline-flex min-h-[44px] items-center gap-2 border border-white/20 px-4 py-2.5 font-mono text-xs text-slate-200 hover:border-amber-400/50"
+                className="order-2 inline-flex min-h-[44px] items-center justify-center gap-2 rounded-[4px] border border-white/20 bg-[#0c1420] px-5 py-2.5 font-mono text-xs text-slate-200 transition-colors touch-manipulation hover:border-[#f4cf8b] hover:text-white sm:order-1"
               >
                 <RotateCcw className="h-3.5 w-3.5" />
                 Run Again
+              </button>
+              <button
+                type="button"
+                onClick={onStartEpisodeOne}
+                className="arcade-dome-btn-amber order-1 inline-flex min-h-[50px] items-center justify-center gap-2 rounded-[8px] px-6 py-2.5 font-mono text-xs font-bold tracking-[0.14em] uppercase touch-manipulation sm:order-2"
+              >
+                Enter S1 E1: The Dead Frequency
+                <ArrowRight className="h-4 w-4 shrink-0" />
               </button>
             </div>
           </div>

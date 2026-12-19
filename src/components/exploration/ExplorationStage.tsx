@@ -69,6 +69,12 @@ import { ExplorationHUD } from './ExplorationHUD';
 import { TouchControls } from './TouchControls';
 import { RiverRoadWorld } from './RiverRoadWorld';
 import { useDeviceProfile } from '../../hooks/useDeviceProfile';
+import { useGamepad, type GamepadAction } from '../../hooks/useGamepad';
+import {
+  getInputPromptSpec,
+  matchesKeyBinding,
+  resolveKeyBindings,
+} from '../../logic/desktopInput';
 import {
   Temporal3DViewport,
   type ProjectedStageAnchors,
@@ -334,6 +340,11 @@ export function ExplorationStage({
 
   const isS1E1 = episode.id === 's1e1';
   const deviceProfile = useDeviceProfile();
+  const keyBindings = useMemo(() => resolveKeyBindings(settings?.keyBindings), [settings?.keyBindings]);
+  const [isFullscreen, setIsFullscreen] = useState<boolean>(() =>
+    typeof document !== 'undefined' ? Boolean(document.fullscreenElement) : false
+  );
+  const [gamepadNotice, setGamepadNotice] = useState<string | null>(null);
   const hasRadio = state.inventory.includes('item_radio');
   const hasToken = state.inventory.includes('item_token');
   const [webGlActive, setWebGlActive] = useState<boolean>(false);
@@ -1205,7 +1216,24 @@ export function ExplorationStage({
       frameCount += 1;
 
       const inp = inputRef.current;
-      const manual = inp.left || inp.right || inp.up || inp.down;
+      const gpAxes = gamepadAxesRef.current;
+      const gpLeft = gpAxes.x < -0.22;
+      const gpRight = gpAxes.x > 0.22;
+      const gpUp = gpAxes.y < -0.22;
+      const gpDown = gpAxes.y > 0.22;
+
+      // Right stick subtly aims flashlight / camera look target in exploration
+      if (Math.hypot(gpAxes.rx, gpAxes.ry) > 0.16) {
+        beamRef.current = {
+          x: Math.max(4, Math.min(96, beamRef.current.x + gpAxes.rx * dt * 48)),
+          y: Math.max(8, Math.min(92, beamRef.current.y + gpAxes.ry * dt * 40)),
+        };
+        if (frameCount % 3 === 0) {
+          setAimWorld({ x: beamRef.current.x, y: beamRef.current.y });
+        }
+      }
+
+      const manual = inp.left || inp.right || inp.up || inp.down || gpLeft || gpRight || gpUp || gpDown;
       if (manual && waypointsRef.current.length > 0) {
         waypointsRef.current = [];
         setWaypoints([]);
@@ -1215,6 +1243,11 @@ export function ExplorationStage({
       const activeWp = waypointsRef.current[0] ?? null;
       const effectiveInput: CharacterInputState = {
         ...inp,
+        left: inp.left || gpLeft,
+        right: inp.right || gpRight,
+        up: inp.up || gpUp,
+        down: inp.down || gpDown,
+        brisk: inp.brisk || gpAxes.magnitude > 0.88,
         targetX: activeWp ? activeWp.x : null,
         targetDepth: activeWp ? activeWp.depth : null,
       };
@@ -1424,10 +1457,17 @@ export function ExplorationStage({
 
       if (photoModeOpen) return;
 
-      if ((e.key === 'p' || e.key === 'P') && overlay === 'none') {
+      if (matchesKeyBinding(e.key, 'camera', keyBindings) && overlay === 'none') {
         e.preventDefault();
         soundEngine.playClick();
         setCameraMode((prev) => !prev);
+        return;
+      }
+
+      if (matchesKeyBinding(e.key, 'pulse', keyBindings) && overlay === 'none') {
+        e.preventDefault();
+        e.stopPropagation();
+        onTriggerPulse();
         return;
       }
 
@@ -1437,17 +1477,17 @@ export function ExplorationStage({
         return;
       }
 
-      if (e.key === 'a' || e.key === 'A' || e.key === 'ArrowLeft') {
+      if (matchesKeyBinding(e.key, 'moveLeft', keyBindings)) {
         inputRef.current.left = true;
-      } else if (e.key === 'd' || e.key === 'D' || e.key === 'ArrowRight') {
+      } else if (matchesKeyBinding(e.key, 'moveRight', keyBindings)) {
         inputRef.current.right = true;
-      } else if (e.key === 'w' || e.key === 'W' || e.key === 'ArrowUp') {
+      } else if (matchesKeyBinding(e.key, 'moveUp', keyBindings)) {
         e.preventDefault();
         inputRef.current.up = true;
-      } else if (e.key === 's' || e.key === 'S' || e.key === 'ArrowDown') {
+      } else if (matchesKeyBinding(e.key, 'moveDown', keyBindings)) {
         e.preventDefault();
         inputRef.current.down = true;
-      } else if ((e.key === 'e' || e.key === 'E' || e.key === ' ') && overlay === 'none') {
+      } else if (matchesKeyBinding(e.key, 'interact', keyBindings) && overlay === 'none') {
         if (nearestTarget) {
           e.preventDefault();
           executeWorldTarget(nearestTarget);
@@ -1457,10 +1497,10 @@ export function ExplorationStage({
 
     const onKeyUp = (e: KeyboardEvent) => {
       inputRef.current.brisk = e.shiftKey;
-      if (e.key === 'a' || e.key === 'A' || e.key === 'ArrowLeft') inputRef.current.left = false;
-      else if (e.key === 'd' || e.key === 'D' || e.key === 'ArrowRight') inputRef.current.right = false;
-      else if (e.key === 'w' || e.key === 'W' || e.key === 'ArrowUp') inputRef.current.up = false;
-      else if (e.key === 's' || e.key === 'S' || e.key === 'ArrowDown') inputRef.current.down = false;
+      if (matchesKeyBinding(e.key, 'moveLeft', keyBindings)) inputRef.current.left = false;
+      else if (matchesKeyBinding(e.key, 'moveRight', keyBindings)) inputRef.current.right = false;
+      else if (matchesKeyBinding(e.key, 'moveUp', keyBindings)) inputRef.current.up = false;
+      else if (matchesKeyBinding(e.key, 'moveDown', keyBindings)) inputRef.current.down = false;
     };
 
     const onBlur = () => {
@@ -1491,8 +1531,114 @@ export function ExplorationStage({
     triggerShutterCapture,
     onCloseDiscovery,
     onMarkOpeningSeen,
+    onTriggerPulse,
+    keyBindings,
     episode.id,
   ]);
+
+  // Browser fullscreen state sync (handles Escape/browser exit safely)
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const onFsChange = () => setIsFullscreen(Boolean(document.fullscreenElement));
+    document.addEventListener('fullscreenchange', onFsChange);
+    return () => document.removeEventListener('fullscreenchange', onFsChange);
+  }, []);
+
+  const handleToggleFullscreen = useCallback(() => {
+    if (typeof document === 'undefined') return;
+    if (document.fullscreenElement) {
+      document.exitFullscreen?.().catch(() => undefined);
+    } else {
+      const target = stageOuterRef.current ?? document.documentElement;
+      target.requestFullscreen?.().catch(() => undefined);
+    }
+  }, []);
+
+  // Single unified Gamepad API hook (shared pattern with Signal Run teaser)
+  const handleGamepadAction = useCallback(
+    (action: GamepadAction) => {
+      if (modalBlocked || tabHidden) return;
+      if (openingActive) {
+        if (action === 'confirm' || action === 'back' || action === 'pause') {
+          soundEngine.playClick();
+          setOpeningActive(false);
+          onMarkOpeningSeen?.(episode.id);
+        }
+        return;
+      }
+      if (action === 'back') {
+        if (photoModeOpen) setPhotoModeOpen(false);
+        else if (cameraMode) setCameraMode(false);
+        else if (directoryOpen) setDirectoryOpen(false);
+        else if (closeUpHotspot) {
+          setCloseUpHotspot(null);
+          onCloseDiscovery();
+        } else if (overlay !== 'none') setOverlay('none');
+        return;
+      }
+      if (action === 'confirm') {
+        if (cameraMode && overlay === 'none') triggerShutterCapture();
+        else if (overlay === 'none' && nearestTarget) executeWorldTarget(nearestTarget);
+        return;
+      }
+      if (action === 'triggerRight' && cameraMode && overlay === 'none') {
+        triggerShutterCapture();
+        return;
+      }
+      if (action === 'flashlight' && overlay === 'none') {
+        soundEngine.playClick();
+        onToggleFlashlight();
+      } else if (action === 'radio' && overlay === 'none') {
+        soundEngine.playClick();
+        onToggleRadio(!radioOpen);
+      } else if (action === 'nextTab' && overlay === 'none') {
+        onTriggerPulse();
+      } else if (action === 'prevTab' && overlay === 'none') {
+        soundEngine.playClick();
+        setCameraMode((prev) => !prev);
+      } else if (action === 'select') {
+        soundEngine.playClick();
+        onOpenCaseFile();
+      } else if (action === 'pause') {
+        // Dispatch Escape to reuse global Pause/modal dismissal flow cleanly
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      }
+    },
+    [
+      modalBlocked,
+      tabHidden,
+      openingActive,
+      photoModeOpen,
+      cameraMode,
+      directoryOpen,
+      closeUpHotspot,
+      overlay,
+      nearestTarget,
+      radioOpen,
+      episode.id,
+      onMarkOpeningSeen,
+      onCloseDiscovery,
+      onToggleFlashlight,
+      onToggleRadio,
+      onTriggerPulse,
+      onOpenCaseFile,
+      executeWorldTarget,
+      triggerShutterCapture,
+    ]
+  );
+
+  const { connected: gamepadConnected, inputMode, axesRef: gamepadAxesRef } = useGamepad({
+    enabled: !tabHidden,
+    deadZone: settings?.gamepadDeadZone ?? 0.18,
+    sensitivity: settings?.gamepadSensitivity ?? 1,
+    onAction: handleGamepadAction,
+    onDisconnect: () => {
+      setGamepadNotice('Controller disconnected — switched to keyboard/mouse.');
+      window.setTimeout(() => setGamepadNotice(null), 3200);
+    },
+  });
+  const activeInputMode = deviceProfile.showTouchControls && !gamepadConnected ? 'touch' : inputMode;
+  const promptSpec = useMemo(() => getInputPromptSpec(activeInputMode, keyBindings), [activeInputMode, keyBindings]);
 
   const worldScale = scene.worldWidthPct / 100;
   const lampOrigin = useMemo(
@@ -2110,6 +2256,13 @@ export function ExplorationStage({
         }
         onOpenReplayGallery={onOpenReplayGallery}
         onChangeLayoutMode={onChangeLayoutMode}
+        inputMode={activeInputMode}
+        keyBindings={keyBindings}
+        isFullscreen={isFullscreen}
+        onToggleFullscreen={handleToggleFullscreen}
+        onOpenPause={() => {
+          window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+        }}
         onPrimaryAction={() => {
           if (pendingOutcome) onContinueNextEpisode();
           else if (decisionReady || chosenChoice) setOverlay('decide');
@@ -2118,6 +2271,15 @@ export function ExplorationStage({
           else setOverlay('puzzle');
         }}
       />
+
+      {gamepadNotice && (
+        <div
+          role="status"
+          className="pointer-events-none absolute left-1/2 top-16 z-40 -translate-x-1/2 border border-[#3d4d64] bg-[#080c12]/94 px-3.5 py-1.5 font-mono text-[11px] text-[#f7dfad] shadow-lg"
+        >
+          {gamepadNotice}
+        </div>
+      )}
 
       {/* S1 E1 Wide Establishing Title Banner (post-intro re-entry) */}
       {openingTitleVisible && !openingActive && overlay === 'none' && (
@@ -2186,14 +2348,34 @@ export function ExplorationStage({
         >
           <div className="flex flex-wrap items-center gap-2">
             {!deviceProfile.showTouchControls && (
-              <div className="pointer-events-auto hidden sm:flex items-center gap-2 bg-[#06090e]/78 px-3 py-1.5 font-mono text-[10px] text-[#9fb0c2] backdrop-blur-none">
-                <span>Move: WASD / Arrows or Click · Shift: Brisk</span>
-                <span aria-hidden="true">·</span>
-                <span>E: Interact</span>
-                <span aria-hidden="true">·</span>
-                <span>F: Lamp</span>
-                <span aria-hidden="true">·</span>
-                <span>R: Radio</span>
+              <div className="pointer-events-auto hidden sm:flex items-center gap-2 bg-[#06090e]/78 px-3 py-1.5 font-mono text-[11px] text-[#9fb0c2] backdrop-blur-none">
+                {activeInputMode === 'gamepad' ? (
+                  <>
+                    <span>L-Stick: Move</span>
+                    <span aria-hidden="true">·</span>
+                    <span>R-Stick: Aim</span>
+                    <span aria-hidden="true">·</span>
+                    <span>{promptSpec.interact}: Interact</span>
+                    <span aria-hidden="true">·</span>
+                    <span>{promptSpec.flashlight}: Lamp</span>
+                    <span aria-hidden="true">·</span>
+                    <span>{promptSpec.radio}: Radio</span>
+                    <span aria-hidden="true">·</span>
+                    <span>{promptSpec.pause}: Pause</span>
+                  </>
+                ) : (
+                  <>
+                    <span>
+                      Move: {keyBindings.moveUp.toUpperCase()}/{keyBindings.moveLeft.toUpperCase()}/{keyBindings.moveDown.toUpperCase()}/{keyBindings.moveRight.toUpperCase()} or Arrows
+                    </span>
+                    <span aria-hidden="true">·</span>
+                    <span>{promptSpec.interact}: Interact</span>
+                    <span aria-hidden="true">·</span>
+                    <span>{promptSpec.flashlight}: Lamp</span>
+                    <span aria-hidden="true">·</span>
+                    <span>{promptSpec.radio}: Radio</span>
+                  </>
+                )}
               </div>
             )}
 

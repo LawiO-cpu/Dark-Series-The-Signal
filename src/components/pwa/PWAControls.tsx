@@ -89,11 +89,11 @@ export function PWAInstallButton({ compact = false }: { compact?: boolean }) {
         onClick={() => void install()}
         className={
           compact
-            ? 'inline-flex items-center gap-1.5 border border-[#d99b43]/60 bg-[#14110b] px-2.5 py-1 font-mono text-[11px] text-[#eab867] transition-colors hover:bg-[#d99b43] hover:text-[#07090d]'
+            ? 'inline-flex min-h-[44px] shrink-0 items-center gap-1.5 whitespace-nowrap border border-[#d99b43]/60 bg-[#14110b] px-2.5 py-1 font-mono text-[10px] text-[#eab867] transition-colors touch-manipulation hover:bg-[#d99b43] hover:text-[#07090d] sm:min-h-[34px] sm:px-3 sm:py-1.5 sm:text-[11px]'
             : 'inline-flex items-center gap-2 border border-[#d99b43]/70 bg-[#14110b] px-3.5 py-1.5 font-mono text-xs text-[#eab867] transition-colors hover:bg-[#d99b43] hover:text-[#07090d]'
         }
       >
-        <Download className="h-3.5 w-3.5" />
+        <Download className="h-3.5 w-3.5 shrink-0" />
         Install Offline
       </button>
     );
@@ -107,12 +107,12 @@ export function PWAInstallButton({ compact = false }: { compact?: boolean }) {
           onClick={() => setShowGuide(true)}
           className={
             compact
-              ? 'inline-flex items-center gap-1.5 border border-[#253040] bg-[#0c1118] px-2.5 py-1 font-mono text-[11px] text-[#cbd5e1] hover:border-[#d99b43]'
+              ? 'inline-flex min-h-[44px] shrink-0 items-center gap-1.5 whitespace-nowrap border border-[#253040] bg-[#0c1118] px-2.5 py-1 font-mono text-[10px] text-[#cbd5e1] transition-colors touch-manipulation hover:border-[#d99b43] hover:text-[#f0f4f8] sm:min-h-[34px] sm:px-3 sm:py-1.5 sm:text-[11px]'
               : 'inline-flex items-center gap-2 border border-[#253040] bg-[#0c1118] px-3.5 py-1.5 font-mono text-xs text-[#cbd5e1] hover:border-[#d99b43]'
           }
         >
-          <Download className="h-3.5 w-3.5 text-[#d99b43]" />
-          Install on iOS
+          <Download className="h-3.5 w-3.5 shrink-0 text-[#d99b43]" />
+          <span>Install<span className="hidden sm:inline"> on iOS</span></span>
         </button>
         {showGuide && (
           <div
@@ -171,7 +171,7 @@ export function OfflineIndicator() {
     <div
       role="status"
       style={{ bottom: 'calc(4rem + env(safe-area-inset-bottom, 0px))' }}
-      className="fixed inset-x-3 z-50 flex max-w-[calc(100vw-1.5rem)] items-center gap-2 border border-[#d99b43]/70 bg-[#141008]/95 px-3 py-1.5 font-mono text-[11px] text-[#eab867] shadow-lg sm:inset-x-auto sm:left-4 lg:bottom-4!"
+      className="fixed inset-x-3 z-50 flex max-w-[calc(100vw-1.5rem)] items-center gap-2 border border-[#d99b43]/70 bg-[#141008]/95 px-3 py-1.5 font-mono text-[11px] text-[#eab867] shadow-lg sm:inset-x-auto sm:right-4 lg:bottom-4!"
     >
       <WifiOff className="h-3.5 w-3.5 shrink-0" />
       <span className="truncate">OFFLINE MODE · Local save &amp; cache active</span>
@@ -228,8 +228,8 @@ export function PWAUpdateToast() {
     <div
       role="status"
       aria-live="polite"
-      style={{ bottom: 'calc(4.25rem + env(safe-area-inset-bottom, 0px))' }}
-      className="fixed inset-x-3 z-[61] flex max-w-[calc(100vw-1.5rem)] flex-wrap items-center gap-2 border border-[#70c7c4]/80 bg-[#081519]/98 px-3 py-2 font-mono text-[11px] text-[#d8f3f1] shadow-xl sm:inset-x-auto sm:left-4 sm:gap-2.5 sm:px-3.5 lg:bottom-6!"
+      style={{ top: 'calc(4rem + env(safe-area-inset-top, 0px))' }}
+      className="fixed inset-x-3 z-[61] flex max-w-[calc(100vw-1.5rem)] flex-wrap items-center gap-2 border border-[#70c7c4]/80 bg-[#081519]/98 px-3 py-2 font-mono text-[11px] text-[#d8f3f1] shadow-xl sm:left-auto sm:right-4 sm:gap-2.5 sm:px-3.5"
     >
       <span>NEW SIGNAL BUILD READY</span>
       <button

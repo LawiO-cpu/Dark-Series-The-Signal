@@ -705,6 +705,24 @@ export default function App() {
     );
   }, [state.cycleCount, triggerTransition]);
 
+  const launchShortcutHandledRef = useRef(false);
+  useEffect(() => {
+    if (launchShortcutHandledRef.current || typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    const launch = params.get('launch');
+    if (!launch) return;
+    launchShortcutHandledRef.current = true;
+    if (launch === 'runner') {
+      setSignalRunTeaserOpen(true);
+    } else if (launch === 'arcade') {
+      openArcadeWithTransition();
+    }
+    params.delete('launch');
+    const rest = params.toString();
+    const nextUrl = `${window.location.pathname}${rest ? `?${rest}` : ''}${window.location.hash}`;
+    window.history.replaceState({}, '', nextUrl);
+  }, [openArcadeWithTransition]);
+
   const openTerminalWithTransition = useCallback(() => {
     triggerTransition(
       { kind: 'terminal', title: 'SIGNAL_OS v1.9 // CONNECTING' },
@@ -3297,7 +3315,7 @@ export default function App() {
                 onClick={() => setSearchOpen(true)}
                 title="Search discovered archive (Ctrl+K / ⌘K)"
                 aria-label="Search archive"
-                className="inline-flex h-8 w-8 items-center justify-center border border-[#324054] bg-[#0f1621] font-mono text-[11px] text-[#e6eaef] whitespace-nowrap transition-colors hover:border-[#d99b43] hover:text-[#f7dfad] sm:h-auto sm:w-auto sm:gap-1.5 sm:px-2.5 sm:py-1.5"
+                className="inline-flex h-9 w-9 items-center justify-center border border-[#324054] bg-[#0f1621] font-mono text-[11px] text-[#e6eaef] whitespace-nowrap transition-colors touch-manipulation hover:border-[#d99b43] hover:text-[#f7dfad] sm:h-auto sm:w-auto sm:gap-1.5 sm:px-2.5 sm:py-1.5"
               >
                 <Search className="h-3.5 w-3.5 text-[#9fb9d4]" />
                 <span className="hidden xl:inline text-[10px] text-[#b4c2d1]">⌘K</span>
@@ -3307,7 +3325,7 @@ export default function App() {
                 onClick={() => setScratchpadOpen(true)}
                 title="Investigator scratchpad (N)"
                 aria-label="Open scratchpad"
-                className={`inline-flex h-8 w-8 items-center justify-center border font-mono text-[11px] whitespace-nowrap transition-colors sm:h-auto sm:w-auto sm:gap-1.5 sm:px-2.5 sm:py-1.5 ${
+                className={`inline-flex h-9 w-9 items-center justify-center border font-mono text-[11px] whitespace-nowrap transition-colors touch-manipulation sm:h-auto sm:w-auto sm:gap-1.5 sm:px-2.5 sm:py-1.5 ${
                   state.playerNotes.trim()
                     ? 'border-[#4a7c80] bg-[#0c1c20] text-[#b5ece6] hover:border-[#70d6d1]'
                     : 'border-[#324054] bg-[#0f1621] text-[#e6eaef] hover:border-[#d99b43]'
@@ -3333,7 +3351,7 @@ export default function App() {
             aria-pressed={settings.audioEnabled}
             aria-label={settings.audioEnabled ? 'Mute sound' : 'Enable sound'}
             onClick={() => updateSettings({ audioEnabled: !settings.audioEnabled })}
-            className={`inline-flex h-8 w-8 items-center justify-center border font-mono text-[11px] whitespace-nowrap transition-colors sm:h-auto sm:w-auto sm:gap-1.5 sm:px-3 sm:py-1.5 ${
+            className={`inline-flex h-9 w-9 items-center justify-center border font-mono text-[11px] whitespace-nowrap transition-colors touch-manipulation sm:h-auto sm:w-auto sm:gap-1.5 sm:px-3 sm:py-1.5 ${
               settings.audioEnabled
                 ? 'border-[#d99b43] bg-[#d99b43]/15 text-[#f7dfad]'
                 : 'border-[#253040] bg-[#0c1118] text-[#939fae] hover:text-[#e6eaef]'

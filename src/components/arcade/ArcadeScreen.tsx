@@ -16,6 +16,7 @@ import {
   type ArcadeInputState,
 } from './arcadeEngines';
 import { soundEngine } from '../../audio/soundEngine';
+import { useGamepad } from '../../hooks/useGamepad';
 import {
   ArcadeCabinetCard,
   FlagshipMazeCabinet,
@@ -25,6 +26,7 @@ import { Cabinet09Modal } from './Cabinet09Modal';
 import {
   ArrowLeft,
   Award,
+  Copy,
   Gamepad2,
   Lock,
   Music,
@@ -32,9 +34,21 @@ import {
   Play,
   Radio,
   RotateCcw,
+  Share2,
   Trophy,
   Tv,
 } from 'lucide-react';
+import {
+  copyArcadeChallengeLink,
+  fetchArcadeLeaderboard,
+  loadArcadeInitials,
+  sanitizeArcadeInitials,
+  saveArcadeInitials,
+  shareOrDownloadScoreCard,
+  submitArcadeLeaderboardScore,
+  type ArcadeLeaderboardEntry,
+  type ArcadeLeaderboardGameId,
+} from './arcadeSocial';
 
 interface ArcadeScreenProps {
   arcade: ArcadeStats;
@@ -262,6 +276,24 @@ export function ArcadeScreen({
   const [activeGame, setActiveGame] = useState<ArcadeGameId | null>(null);
   const [running, setRunning] = useState(false);
   const [paused, setPaused] = useState(false);
+
+  const { axesRef: arcadeGamepadAxesRef } = useGamepad({
+    enabled: Boolean(activeGame),
+    onAction: (action) => {
+      if (!activeGame) return;
+      if (action === 'confirm' && running && !paused) {
+        inputRef.current.action = true;
+        window.setTimeout(() => {
+          inputRef.current.action = false;
+        }, 120);
+      } else if (action === 'pause' && running) {
+        setPaused((p) => !p);
+      } else if (action === 'back') {
+        if (running) setPaused((p) => !p);
+        else onReturnToStory();
+      }
+    },
+  });
   const [coinInserting, setCoinInserting] = useState(false);
   const [coinSeq, setCoinSeq] = useState(0);
   const [showCab09Modal, setShowCab09Modal] = useState(false);
@@ -273,6 +305,31 @@ export function ArcadeScreen({
   const [scoreFlash, setScoreFlash] = useState(false);
   const [runBanner, setRunBanner] = useState<RunBanner | null>(null);
   const [sessionAnomalies, setSessionAnomalies] = useState<ArcadeAnomalyEvent[]>([]);
+  const [initials, setInitials] = useState(() => loadArcadeInitials(playerName));
+  const [stickPose, setStickPose] = useState<'neutral' | 'left' | 'right' | 'up' | 'down'>('neutral');
+  const [shareStatus, setShareStatus] = useState<string | null>(null);
+  const [postState, setPostState] = useState<'idle' | 'posting' | 'posted' | 'error'>('idle');
+  const [postMsg, setPostMsg] = useState<string | null>(null);
+  const [scoreBoardMode, setScoreBoardMode] = useState<'local' | 'global'>('local');
+  const [globalGame, setGlobalGame] = useState<ArcadeLeaderboardGameId>('maze');
+  const [globalRows, setGlobalRows] = useState<ArcadeLeaderboardEntry[]>([]);
+  const [globalLoading, setGlobalLoading] = useState(false);
+  const [globalError, setGlobalError] = useState<string | null>(null);
+
+  const loadGlobalBoard = useCallback(async (gId: ArcadeLeaderboardGameId) => {
+    setGlobalLoading(true);
+    setGlobalError(null);
+    const res = await fetchArcadeLeaderboard(gId, 10);
+    setGlobalLoading(false);
+    if (res.ok) setGlobalRows(res.entries);
+    else setGlobalError('Global board unavailable right now — local scores saved.');
+  }, []);
+
+  useEffect(() => {
+    if (lobbyTab === 'scores' && scoreBoardMode === 'global') {
+      void loadGlobalBoard(globalGame);
+    }
+  }, [lobbyTab, scoreBoardMode, globalGame, loadGlobalBoard]);
 
   // Subtle idle lobby-only psychological anomaly (strictly suspended during active cabinet gameplay)
   useEffect(() => {
@@ -512,6 +569,10 @@ export function ArcadeScreen({
       setResumeCountdown(null);
       setScoreFlash(false);
       setShakePx({ x: 0, y: 0 });
+      setShareStatus(null);
+      setPostState('idle');
+      setPostMsg(null);
+      setStickPose('neutral');
       setActiveGame(id);
       setRunning(false);
       setPaused(false);
@@ -543,6 +604,10 @@ export function ArcadeScreen({
       setResumeCountdown(null);
       setScoreFlash(false);
       setShakePx({ x: 0, y: 0 });
+      setShareStatus(null);
+      setPostState('idle');
+      setPostMsg(null);
+      setStickPose('neutral');
       const eng = createArcadeEngine(gameId);
       engineRef.current = eng;
       reportedRef.current = false;
@@ -647,7 +712,15 @@ export function ArcadeScreen({
       const eng = engineRef.current;
       const canvas = canvasRef.current;
       if (eng && canvas) {
-        eng.update(dt, inputRef.current);
+        const gp = arcadeGamepadAxesRef.current;
+        const mergedInput: ArcadeInputState = {
+          ...inputRef.current,
+          left: inputRef.current.left || gp.x < -0.35,
+          right: inputRef.current.right || gp.x > 0.35,
+          up: inputRef.current.up || gp.y < -0.35,
+          down: inputRef.current.down || gp.y > 0.35,
+        };
+        eng.update(dt, mergedInput);
         const ctx = canvas.getContext('2d');
         if (ctx) {
           const dpr = canvas.width / 960;
@@ -744,6 +817,9 @@ export function ArcadeScreen({
             }, 150);
           }
           setRunning(false);
+          if (snap.score > arcade.scores[activeGame]) {
+            soundEngine.playArcadeNewBest();
+          }
           onRecordScore(activeGame, snap.score, snap.gameOver.stageReached);
           return;
         }
@@ -1023,24 +1099,32 @@ export function ArcadeScreen({
   const bindPad = (k: 'left' | 'right' | 'up' | 'down' | 'action') => ({
     onMouseDown: () => {
       inputRef.current[k] = true;
+      if (k !== 'action') setStickPose(k);
+      soundEngine.playArcadeClick();
       if (running && !paused && resumeCountdown === null) engineRef.current?.onKeyPress(k);
     },
     onMouseUp: () => {
       inputRef.current[k] = false;
+      if (k !== 'action') setStickPose('neutral');
     },
     onMouseLeave: () => {
       inputRef.current[k] = false;
+      if (k !== 'action') setStickPose('neutral');
     },
     onTouchStart: (e: React.TouchEvent) => {
       e.preventDefault();
       inputRef.current[k] = true;
+      if (k !== 'action') setStickPose(k);
+      soundEngine.playArcadeClick();
       if (running && !paused && resumeCountdown === null) engineRef.current?.onKeyPress(k);
     },
     onTouchEnd: () => {
       inputRef.current[k] = false;
+      if (k !== 'action') setStickPose('neutral');
     },
     onTouchCancel: () => {
       inputRef.current[k] = false;
+      if (k !== 'action') setStickPose('neutral');
     },
   });
 
@@ -1175,38 +1259,42 @@ export function ArcadeScreen({
         {/* Split Playfield + Compact Sidebar */}
         <div className="grid min-h-0 flex-1 gap-2.5 lg:grid-cols-[minmax(0,1fr)_272px]">
           <div className="flex min-h-0 flex-col gap-2">
-            {/* Slim 1986 Molded Arcade Bezel + Height/Width-Fitted 16:9 CRT */}
-            <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden rounded-t-sm border-2 border-[#313e50] bg-gradient-to-b from-[#131923] via-[#090c12] to-[#05070b] shadow-[inset_0_0_28px_rgba(0,0,0,0.88)]">
-              {/* Thin backlit marquee lip & speaker vents */}
+            {/* Molded 1986 Arcade Cabinet Shell + Backlit Marquee + Recessed CRT Optics */}
+            <div className="arcade-cabinet-shell relative flex min-h-0 flex-1 flex-col overflow-hidden rounded-[10px]">
+              {/* Backlit frosted acrylic marquee lightbox & symmetric stereo speaker grilles */}
               <div
-                className="flex shrink-0 items-center justify-between gap-2 border-b border-[#253142] bg-gradient-to-r from-[#1a140a] via-[#101822] to-[#0b181b] px-3 py-1 font-mono text-[10px]"
+                className="arcade-marquee-lightbox flex shrink-0 items-center justify-between gap-2 px-3 py-1.5 font-mono text-[10px]"
                 aria-hidden="true"
               >
-                <div className="flex items-center gap-2">
+                <div className="relative z-10 flex items-center gap-2">
+                  <div className="arcade-speaker-grille hidden h-4 w-9 rounded-[1px] border border-[#243244] sm:block" />
                   <span className="h-1.5 w-1.5 rounded-full bg-[#6bc497] shadow-[0_0_6px_#6bc497]" />
-                  <span className="tracking-[0.18em] text-[#e8c37c]">{meta.code}</span>
+                  <span className="tracking-[0.18em] text-[#f4cf8b]">{meta.code}</span>
                 </div>
-                <div className="hidden items-center gap-[3px] sm:flex">
-                  {Array.from({ length: 14 }, (_, i) => (
-                    <span key={i} className="h-1 w-1.5 bg-[#05070b] shadow-[0_1px_0_rgba(255,255,255,0.06)]" />
-                  ))}
+                <span className="arcade-marquee-title relative z-10 hidden truncate font-display text-sm font-bold tracking-[0.12em] text-[#fff2d4] md:inline">
+                  {meta.title.toUpperCase()}
+                </span>
+                <div className="relative z-10 flex items-center gap-2">
+                  <span className="tracking-widest text-[#9ee0d8]">FREE PLAY · 25¢</span>
+                  <div className="arcade-speaker-grille hidden h-4 w-9 rounded-[1px] border border-[#243244] sm:block" />
                 </div>
-                <span className="tracking-widest text-[#9ee0d8]">FREE PLAY · 25¢</span>
               </div>
 
               <div className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden bg-[#04060a] p-1.5 sm:p-2.5 lg:[container-type:size]">
                 <div
-                  className={`relative aspect-video w-full overflow-hidden rounded-[6px] border-2 bg-[#07090d] transition-shadow duration-150 lg:w-[min(100cqw,calc(100cqh*16/9))] ${
-                    scoreFlash
-                      ? 'border-[#eab867] shadow-[0_0_24px_rgba(234,184,103,0.32)]'
-                      : crtOn
-                      ? 'border-[#2f4250] shadow-[inset_0_0_40px_rgba(0,0,0,0.7),0_0_20px_rgba(91,164,164,0.08)]'
-                      : 'border-[#2c3849]'
+                  key={`${activeGame}-${coinSeq}`}
+                  className={`arcade-crt-well relative w-full lg:w-[min(100cqw,calc(100cqh*16/9))] ${
+                    scoreFlash ? '!border-[#eab867] shadow-[0_0_24px_rgba(234,184,103,0.34)]' : ''
                   }`}
                   style={{
                     transform: `translate3d(${shakePx.x}px, ${shakePx.y}px, 0)`,
                   }}
                 >
+                  <div
+                    className={`arcade-crt-screen relative aspect-video w-full bg-[#05080d] ${
+                      running && !paused ? 'arcade-crt-poweron' : ''
+                    }`}
+                  >
                 <canvas
                   ref={canvasRef}
                   width={960}
@@ -1238,12 +1326,8 @@ export function ArcadeScreen({
                 />
                 {crtOn && (
                   <div
-                    className="pointer-events-none absolute inset-0"
+                    className="arcade-crt-glass pointer-events-none absolute inset-0"
                     aria-hidden="true"
-                    style={{
-                      background:
-                        'repeating-linear-gradient(0deg, rgba(0,0,0,0.16) 0px, rgba(0,0,0,0.16) 1px, transparent 1px, transparent 3px), radial-gradient(ellipse at center, transparent 58%, rgba(2,4,8,0.58) 100%)',
-                    }}
                   />
                 )}
 
@@ -1379,18 +1463,125 @@ export function ArcadeScreen({
                       </div>
                     )}
                     {hud.gameOver && (
-                      <div className="flex flex-wrap items-center justify-center gap-2 font-mono text-[11px]">
-                        <span className="border border-[#2a3545] bg-[#0a0f16]/90 px-2.5 py-1 text-[#f4cf8b]">
-                          RUN {formatScore(hud.score)}
-                        </span>
-                        {getCabinetMedal(activeGame, hud.score) && (
-                          <span
-                            className={`border px-2.5 py-1 ${
-                              MEDAL_STYLE[getCabinetMedal(activeGame, hud.score)!]
-                            }`}
-                          >
-                            {getCabinetMedal(activeGame, hud.score)} MEDAL
+                      <div className="flex flex-col items-center gap-2">
+                        <div className="flex flex-wrap items-center justify-center gap-2 font-mono text-[11px]">
+                          <span className="border border-[#2a3545] bg-[#0a0f16]/90 px-2.5 py-1 text-[#f4cf8b]">
+                            RUN {formatScore(hud.score)}
                           </span>
+                          {getCabinetMedal(activeGame, hud.score) && (
+                            <span
+                              className={`border px-2.5 py-1 ${
+                                MEDAL_STYLE[getCabinetMedal(activeGame, hud.score)!]
+                              }`}
+                            >
+                              {getCabinetMedal(activeGame, hud.score)} MEDAL
+                            </span>
+                          )}
+                        </div>
+                        {/* 3-Letter Arcade Initials + Share PNG Card + Global Top 10 Post */}
+                        <div className="flex flex-wrap items-center justify-center gap-1.5">
+                          <label className="flex items-center gap-1 font-mono text-[10px] text-slate-300">
+                            <span>INIT</span>
+                            <input
+                              type="text"
+                              maxLength={3}
+                              value={initials}
+                              aria-label="Three-letter arcade initials"
+                              onChange={(e) => {
+                                const next = sanitizeArcadeInitials(e.target.value);
+                                setInitials(next);
+                                if (next.length === 3) saveArcadeInitials(next);
+                              }}
+                              onBlur={() => setInitials(saveArcadeInitials(initials || 'OBS'))}
+                              className="min-h-[34px] w-14 rounded-[3px] border border-[#f4cf8b]/70 bg-[#0b1320] text-center font-mono text-sm font-bold tracking-[0.18em] text-[#fff3d6] uppercase focus:border-[#7ae6db] focus:outline-none"
+                            />
+                          </label>
+                          {hud.score > 0 && (
+                            <button
+                              type="button"
+                              disabled={postState === 'posting' || postState === 'posted'}
+                              onClick={async () => {
+                                soundEngine.playArcadeClick();
+                                const clean = saveArcadeInitials(initials || 'OBS');
+                                setInitials(clean);
+                                setPostState('posting');
+                                setPostMsg(null);
+                                const res = await submitArcadeLeaderboardScore({
+                                  gameId: activeGame,
+                                  initials: clean,
+                                  score: hud.score,
+                                });
+                                if (res.ok) {
+                                  setPostState('posted');
+                                  setPostMsg(`Posted ${clean} · ${formatScore(hud.score)}`);
+                                  if (scoreBoardMode === 'global' && globalGame === activeGame) {
+                                    void loadGlobalBoard(activeGame);
+                                  }
+                                } else {
+                                  setPostState('error');
+                                  setPostMsg('Global board unavailable.');
+                                }
+                              }}
+                              className="inline-flex min-h-[34px] items-center gap-1 border border-[#7ae6db]/65 bg-[#0a2126] px-2.5 font-mono text-[10px] font-semibold text-[#b8faf3] hover:bg-[#10333a] disabled:opacity-55"
+                            >
+                              <Trophy className="h-3 w-3" />
+                              {postState === 'posting'
+                                ? 'Posting...'
+                                : postState === 'posted'
+                                ? 'Posted ✓'
+                                : 'Post Top 10'}
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              soundEngine.playArcadeClick();
+                              const clean = saveArcadeInitials(initials || 'OBS');
+                              setInitials(clean);
+                              try {
+                                const res = await shareOrDownloadScoreCard({
+                                  gameTitle: meta.title,
+                                  cabinetCode: meta.code,
+                                  initials: clean,
+                                  score: hud.score,
+                                  bestScore: liveBest,
+                                  medal: getCabinetMedal(activeGame, hud.score),
+                                  rivalLabel:
+                                    hud.score >= rivalCfg.rivalScore
+                                      ? `★ PASSED ${rivalCfg.rivalName} (${formatScore(rivalCfg.rivalScore)})`
+                                      : `RIVAL: ${rivalCfg.rivalName} · ${formatScore(rivalCfg.rivalScore)}`,
+                                });
+                                setShareStatus(
+                                  res.method === 'shared'
+                                    ? 'Score card shared!'
+                                    : 'Score card PNG downloaded.'
+                                );
+                              } catch {
+                                setShareStatus('Could not generate card.');
+                              }
+                            }}
+                            className="inline-flex min-h-[34px] items-center gap-1 border border-[#f4cf8b]/65 bg-[#1e1508] px-2.5 font-mono text-[10px] font-semibold text-[#fce3ad] hover:bg-[#2c1f0c]"
+                          >
+                            <Share2 className="h-3 w-3" />
+                            Share PNG
+                          </button>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              soundEngine.playArcadeClick();
+                              const ok = await copyArcadeChallengeLink(meta.title, hud.score, initials || 'OBS');
+                              setShareStatus(ok ? 'Challenge link copied!' : 'Copy unavailable.');
+                            }}
+                            className="inline-flex min-h-[34px] items-center gap-1 border border-[#3a4a5f] bg-[#111924] px-2 font-mono text-[10px] text-[#cbd5e1] hover:border-[#f4cf8b]"
+                            aria-label="Copy challenge link"
+                          >
+                            <Copy className="h-3 w-3" />
+                          </button>
+                        </div>
+                        {(postMsg || shareStatus) && (
+                          <p className="font-mono text-[10px] text-[#9ee0d8]" role="status">
+                            {postMsg ?? shareStatus}
+                          </p>
                         )}
                       </div>
                     )}
@@ -1399,7 +1590,7 @@ export function ArcadeScreen({
                         <button
                           type="button"
                           onClick={requestResume}
-                          className="bg-[#d99b43] px-6 py-2 text-xs font-semibold tracking-widest text-[#07090d] hover:bg-[#eab867] sm:px-7 sm:py-2.5"
+                          className="arcade-dome-btn-amber rounded-[6px] px-6 py-2 text-xs font-bold tracking-widest sm:px-7 sm:py-2.5"
                         >
                           RESUME
                         </button>
@@ -1407,7 +1598,7 @@ export function ArcadeScreen({
                         <button
                           type="button"
                           onClick={startCabinet}
-                          className="bg-[#d99b43] px-6 py-2 text-xs font-semibold tracking-widest text-[#07090d] hover:bg-[#eab867] sm:px-7 sm:py-2.5"
+                          className="arcade-dome-btn-amber rounded-[6px] px-6 py-2 text-xs font-bold tracking-widest sm:px-7 sm:py-2.5"
                         >
                           {hud.gameOver ? 'PLAY AGAIN' : 'START'}
                         </button>
@@ -1424,11 +1615,12 @@ export function ArcadeScreen({
                     </div>
                   </div>
                 )}
+                  </div>
                 </div>
               </div>
             </div>
 
-            {/* Compact Live Metrics Strip + Rival Target Progress Hairline */}
+            {/* Compact Live Metrics Strip + Rival Target Progress Hairline with In-Line Rival Tick */}
             <div className="shrink-0 border border-[#1f2733] bg-[#0c1118]">
               <div className="grid grid-cols-5 gap-1 px-2 py-1.5 text-center font-mono text-[11px] tabular-nums sm:gap-2 sm:px-4 sm:py-2 sm:text-xs">
                 <div className="min-w-0 truncate">
@@ -1460,29 +1652,61 @@ export function ArcadeScreen({
                     ? 'ALL TIERS CLEARED'
                     : `TARGET · ${nextGoal.label}`}
                 </span>
-                <div className="h-1 flex-1 overflow-hidden bg-[#16202c]">
+                <div className="relative h-1.5 flex-1 overflow-visible bg-[#16202c]">
                   <div
                     className={`h-full transition-all duration-150 ${
                       nextGoal.isRival ? 'bg-[#5ba4a4]' : 'bg-[#d99b43]'
                     }`}
                     style={{ width: `${goalPct}%` }}
                   />
+                  {/* In-lane rival marker tick across the cabinet's GOLD span */}
+                  <span
+                    className="pointer-events-none absolute -top-0.5 h-2.5 w-[2px] bg-[#7ae6db] shadow-[0_0_6px_#7ae6db]"
+                    style={{
+                      left: `${Math.max(4, Math.min(96, Math.round((rivalCfg.rivalScore / Math.max(1, rivalCfg.gold)) * 100)))}%`,
+                    }}
+                    title={`Rival ${rivalCfg.rivalName}: ${formatScore(rivalCfg.rivalScore)}`}
+                    aria-hidden="true"
+                  />
                 </div>
                 <span className="shrink-0 tabular-nums text-[#9fb0c2]">{goalPct}%</span>
               </div>
             </div>
 
-            {/* Ergonomic Mobile Touch Pad (complement to direct canvas swipe/drag) */}
+            {/* Brushed-Metal Angled Control Deck with Reactive Ball-Top Joystick & Domed Pushbuttons */}
             <div
               className={`shrink-0 ${showDesktopPad ? 'block' : 'lg:hidden'}`}
               aria-label="Touch arcade controls"
             >
-              <div className="space-y-1.5 border border-[#1f2733] bg-[#090d14] p-2 sm:p-2.5">
-                <p className="truncate text-center font-mono text-[10px] text-[#7c8a9b]">
+              <div className="arcade-control-deck space-y-1.5 rounded-b-[10px] border-x border-b border-[#2b3a4f] p-2.5 sm:p-3">
+                <p className="truncate text-center font-mono text-[10px] text-[#9fb0c2]">
                   {rivalCfg.touchTip}
                 </p>
-                <div className="grid grid-cols-[1fr_auto] items-center gap-2">
-                  <div className="grid grid-cols-4 gap-1.5">
+                <div className="flex items-center gap-2">
+                  {/* Reactive ball-top joystick indicator */}
+                  <div
+                    className="hidden h-11 w-11 shrink-0 items-center justify-center rounded-full border border-[#324359] bg-[#060a11] shadow-[inset_0_3px_8px_rgba(0,0,0,0.9)] sm:flex"
+                    aria-hidden="true"
+                  >
+                    <div
+                      className="transition-transform duration-100"
+                      style={{
+                        transform:
+                          stickPose === 'left'
+                            ? 'translateX(-6px)'
+                            : stickPose === 'right'
+                            ? 'translateX(6px)'
+                            : stickPose === 'up'
+                            ? 'translateY(-6px)'
+                            : stickPose === 'down'
+                            ? 'translateY(6px)'
+                            : 'translate(0,0)',
+                      }}
+                    >
+                      <div className="h-4 w-4 rounded-full bg-gradient-to-br from-[#ffaea0] via-[#d86655] to-[#7d2e24] shadow-[0_2px_6px_rgba(0,0,0,0.85)]" />
+                    </div>
+                  </div>
+                  <div className="grid flex-1 grid-cols-4 gap-1.5">
                     {(
                       [
                         { k: 'left', label: '←', aria: 'Move left' },
@@ -1496,7 +1720,7 @@ export function ArcadeScreen({
                         type="button"
                         aria-label={btn.aria}
                         {...bindPad(btn.k)}
-                        className="min-h-[46px] touch-manipulation select-none border border-[#2c3849] bg-[#111722] font-mono text-base font-semibold text-[#f0f4f8] active:border-[#d99b43] active:bg-[#d99b43]/25"
+                        className="arcade-dome-btn-teal min-h-[46px] touch-manipulation select-none rounded-[8px] font-mono text-base font-bold"
                       >
                         {btn.label}
                       </button>
@@ -1505,7 +1729,7 @@ export function ArcadeScreen({
                   <button
                     type="button"
                     {...bindPad('action')}
-                    className="min-h-[46px] min-w-[88px] touch-manipulation select-none border border-[#d99b43]/80 bg-[#1a140b] px-3.5 font-mono text-xs font-semibold tracking-wider text-[#f7dfad] active:bg-[#d99b43] active:text-[#07090d] sm:min-w-[116px]"
+                    className="arcade-dome-btn-amber min-h-[46px] min-w-[88px] touch-manipulation select-none rounded-[8px] px-3.5 font-mono text-xs font-bold tracking-wider sm:min-w-[116px]"
                   >
                     ACTION
                   </button>
@@ -1950,29 +2174,160 @@ export function ArcadeScreen({
         {lobbyTab === 'scores' && (
           <div className="grid gap-4 md:grid-cols-2">
             <section className="space-y-3 border border-[#1f2733] bg-[#0c1118] p-4 sm:p-5">
-              <div className="border-b border-[#1a222d] pb-2">
-                <p className="font-mono text-[10px] tracking-widest text-[#d99b43]">
-                  LOCAL HIGH SCORES
-                </p>
-                <strong className="text-sm text-[#f0f4f8]">
-                  Player 2 may already be here
-                </strong>
-              </div>
-              <div className="space-y-1">
-                {leaderboard.map((row, idx) => (
-                  <div
-                    key={idx}
-                    className="flex items-center justify-between gap-2 border-b border-[#1a222d] py-2 font-mono text-xs tabular-nums last:border-0"
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#1a222d] pb-2">
+                <div>
+                  <p className="font-mono text-[10px] tracking-widest text-[#d99b43]">
+                    {scoreBoardMode === 'local' ? 'LOCAL & RIVALS' : 'GLOBAL TOP 10'}
+                  </p>
+                  <strong className="text-sm text-[#f0f4f8]">
+                    {scoreBoardMode === 'local'
+                      ? 'Player 2 may already be here'
+                      : `${globalGame === 'teaser' ? 'Signal Runner Teaser' : ARCADE_CABINET_META[globalGame].title} · Worldwide`}
+                  </strong>
+                </div>
+                <div className="flex items-center gap-1 font-mono text-[10px]">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      soundEngine.playArcadeClick();
+                      setScoreBoardMode('local');
+                    }}
+                    className={`border px-2 py-1 ${
+                      scoreBoardMode === 'local'
+                        ? 'border-[#d99b43] bg-[#1e1508] text-[#fce3ad]'
+                        : 'border-[#253142] text-[#9fb0c2] hover:text-white'
+                    }`}
                   >
-                    <span className="truncate">
-                      <span className="text-[#667282]">0{idx + 1}</span> ·{' '}
-                      <strong className="text-[#f0f4f8]">{row.name}</strong>
-                    </span>
-                    <span className="text-[#939fae]">{row.game}</span>
-                    <span className="text-[#eab867]">{formatScore(row.score)}</span>
-                  </div>
-                ))}
+                    Local
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      soundEngine.playArcadeClick();
+                      setScoreBoardMode('global');
+                    }}
+                    className={`border px-2 py-1 ${
+                      scoreBoardMode === 'global'
+                        ? 'border-[#7ae6db] bg-[#0c2329] text-[#b8faf3]'
+                        : 'border-[#253142] text-[#9fb0c2] hover:text-white'
+                    }`}
+                  >
+                    Global
+                  </button>
+                </div>
               </div>
+
+              {/* Persistent 3-Letter Arcade Initials Bar */}
+              <div className="flex flex-wrap items-center justify-between gap-2 border border-[#1d2735] bg-[#080d14] px-2.5 py-2 font-mono text-[10px]">
+                <label className="flex items-center gap-2 text-[#9fb0c2]">
+                  <span>YOUR INITIALS</span>
+                  <input
+                    type="text"
+                    maxLength={3}
+                    value={initials}
+                    aria-label="Your three-letter arcade initials"
+                    onChange={(e) => {
+                      const next = sanitizeArcadeInitials(e.target.value);
+                      setInitials(next);
+                      if (next.length === 3) saveArcadeInitials(next);
+                    }}
+                    onBlur={() => setInitials(saveArcadeInitials(initials || 'OBS'))}
+                    className="min-h-[32px] w-14 rounded-[2px] border border-[#f4cf8b]/60 bg-[#0d1522] text-center font-mono text-xs font-bold tracking-[0.2em] text-[#fff3d6] uppercase focus:border-[#7ae6db] focus:outline-none"
+                  />
+                </label>
+                {scoreBoardMode === 'global' ? (
+                  <select
+                    aria-label="Select cabinet leaderboard"
+                    value={globalGame}
+                    onChange={(e) => setGlobalGame(e.target.value as ArcadeLeaderboardGameId)}
+                    className="min-h-[32px] rounded-[2px] border border-[#2a384c] bg-[#0d1522] px-2 font-mono text-[10px] text-[#e6eaef]"
+                  >
+                    {ALL_SWITCHABLE_CABINETS.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.num} · {ARCADE_CABINET_META[c.id].title}
+                      </option>
+                    ))}
+                    <option value="drive">09 · {ARCADE_CABINET_META.drive.title}</option>
+                    <option value="teaser">Teaser · Signal Runner</option>
+                  </select>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      soundEngine.playArcadeClick();
+                      const clean = saveArcadeInitials(initials || 'OBS');
+                      setInitials(clean);
+                      try {
+                        await shareOrDownloadScoreCard({
+                          gameTitle: 'Orbit Arcade Total',
+                          cabinetCode: 'ALL CABINETS',
+                          initials: clean,
+                          score: totalScore,
+                          extraStat: `${arcade.badges.length}/${ARCADE_BADGES.length} BADGES`,
+                        });
+                        setShareStatus('Total score card exported.');
+                      } catch {
+                        setShareStatus('Export unavailable.');
+                      }
+                    }}
+                    className="inline-flex min-h-[32px] items-center gap-1 border border-[#f4cf8b]/60 bg-[#1e1508] px-2.5 text-[#fce3ad] hover:bg-[#2c1f0c]"
+                  >
+                    <Share2 className="h-3 w-3" />
+                    Share Total
+                  </button>
+                )}
+              </div>
+
+              {scoreBoardMode === 'local' ? (
+                <div className="space-y-1">
+                  {leaderboard.map((row, idx) => (
+                    <div
+                      key={idx}
+                      className="flex items-center justify-between gap-2 border-b border-[#1a222d] py-2 font-mono text-xs tabular-nums last:border-0"
+                    >
+                      <span className="truncate">
+                        <span className="text-[#667282]">0{idx + 1}</span> ·{' '}
+                        <strong className="text-[#f0f4f8]">{row.name}</strong>
+                      </span>
+                      <span className="text-[#939fae]">{row.game}</span>
+                      <span className="text-[#eab867]">{formatScore(row.score)}</span>
+                    </div>
+                  ))}
+                  {shareStatus && (
+                    <p className="pt-1 font-mono text-[10px] text-[#9ee0d8]">{shareStatus}</p>
+                  )}
+                </div>
+              ) : (
+                <div className="space-y-1 font-mono text-xs tabular-nums">
+                  {globalLoading && (
+                    <p className="py-4 text-center text-[11px] text-[#9fb0c2]">
+                      Scanning 86.6 FM leaderboard...
+                    </p>
+                  )}
+                  {globalError && (
+                    <p className="py-4 text-center text-[11px] text-rose-300">{globalError}</p>
+                  )}
+                  {!globalLoading && !globalError && globalRows.length === 0 && (
+                    <p className="py-4 text-center text-[11px] text-[#9fb0c2]">
+                      No global entries for this cabinet yet. Play a round and post your initials!
+                    </p>
+                  )}
+                  {!globalLoading &&
+                    !globalError &&
+                    globalRows.map((row, idx) => (
+                      <div
+                        key={row.id}
+                        className="flex items-center justify-between gap-2 border-b border-[#1a222d] py-2 last:border-0"
+                      >
+                        <span className="truncate">
+                          <span className="text-[#667282]">{String(idx + 1).padStart(2, '0')}</span> ·{' '}
+                          <strong className="text-[#f0f4f8]">{row.initials}</strong>
+                        </span>
+                        <span className="text-[#7ae6db]">{formatScore(row.score)}</span>
+                      </div>
+                    ))}
+                </div>
+              )}
             </section>
 
             <section className="space-y-3 border border-[#1f2733] bg-[#0c1118] p-4 sm:p-5">

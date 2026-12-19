@@ -301,6 +301,46 @@
         "payloadJson",
         "updatedAt"
       ]
+    },
+    "ArcadeScore": {
+      "title": "ArcadeScore",
+      "description": "Public zero-PII Orbit Arcade global high score entry with 3-character initials and bounded integer score.",
+      "type": "object",
+      "properties": {
+        "gameId": {
+          "type": "string",
+          "description": "Orbit Arcade cabinet or teaser identifier.",
+          "enum": [
+            "maze",
+            "runner",
+            "breakout",
+            "pong",
+            "snake",
+            "fisher",
+            "defender",
+            "nullascii",
+            "drive",
+            "teaser"
+          ]
+        },
+        "initials": {
+          "type": "string",
+          "description": "Classic 3-character uppercase arcade initials.",
+          "minLength": 3,
+          "maxLength": 3,
+          "pattern": "^[A-Z0-9]{3}$"
+        },
+        "score": {
+          "type": "number",
+          "description": "Final run score bounded between 0 and 999999."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp enforced via request.time."
+        }
+      },
+      "required": ["gameId", "initials", "score", "createdAt"]
     }
   },
   "firestore": {
@@ -323,6 +363,10 @@
     "/user_saves/{userId}": {
       "schema": { "$ref": "#/entities/UserSave" },
       "description": "Owner-isolated encrypted/serialized cloud save sync slot keyed by Firebase Auth UID."
+    },
+    "/arcade_scores/{entryId}": {
+      "schema": { "$ref": "#/entities/ArcadeScore" },
+      "description": "Public zero-PII Orbit Arcade global top-10 leaderboard entries."
     }
   }
 }

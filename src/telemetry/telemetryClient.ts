@@ -8,7 +8,11 @@ import {
   query,
   serverTimestamp,
   setDoc,
+  startAfter,
   where,
+  type DocumentData,
+  type QueryConstraint,
+  type QueryDocumentSnapshot,
 } from 'firebase/firestore';
 import { db } from '../firebase';
 import { OperationType, handleFirestoreError } from '../firestoreErrors';
@@ -24,6 +28,8 @@ import {
   type GlobalRelayMapData,
   type GlobalRelayNode,
   type GlobalRelayRange,
+  type RelaySourceStatus,
+  type RelayTimelinePoint,
   type WorldSignalBeaconInput,
 } from './telemetryHistorical';
 
@@ -67,14 +73,67 @@ const FIRESTORE_MILESTONES = new Set<TelemetryEventType>([
 const VISITOR_STORAGE_KEY = 's86_telemetry_visitor_id';
 const SESSION_STORAGE_KEY = 's86_telemetry_session_id';
 const SETTINGS_STORAGE_KEY = 'signal1986_settings_v1';
+const RELAY_CACHE_KEY = 's86_global_relay_cache_v2';
+
+export type BeaconPersistenceStatus =
+  | 'not_started'
+  | 'pending'
+  | 'recorded'
+  | 'temporarily_failed'
+  | 'retry_scheduled'
+  | 'disabled_by_preference';
+
+export interface RelayDiagnosticsSnapshot {
+  beaconStatus: BeaconPersistenceStatus;
+  beaconRetryAttempt: number;
+  pendingWrites: number;
+  failedWrites: number;
+  pendingBeaconId: string | null;
+  lastWriteAt: string | null;
+  lastWriteError: string | null;
+  lastReadAt: string | null;
+  lastReadError: string | null;
+  archiveStatus: RelaySourceStatus;
+  liveStatus: 'online' | 'unavailable' | 'unchecked';
+  totalFetchedDocs: number;
+  hasMoreArchive: boolean;
+  paginationTruncated: boolean;
+  earliestSignalAt: string | null;
+  latestSignalAt: string | null;
+}
+
+const MAX_BEACON_RETRIES = 3;
+const BEACON_RETRY_DELAYS_MS = [2000, 6000, 18000];
 
 let cachedVisitorId: string | null = null;
 let cachedSessionId: string | null = null;
 let sessionStartSent = false;
-let worldSignalSent = false;
+let beaconStatus: BeaconPersistenceStatus = 'not_started';
+let pendingBeaconId: string | null = null;
+let pendingBeaconPayload: {
+  geo: CoarseGeoHub;
+  episodeId: string;
+  surface: 'landing' | 'game';
+} | null = null;
+let inFlightBeaconPromise: Promise<boolean> | null = null;
+let beaconRetryAttempt = 0;
+let beaconRetryTimer: number | null = null;
+let lastWriteAt: string | null = null;
+let lastWriteError: string | null = null;
+let failedWritesCount = 0;
+let lastReadAt: string | null = null;
+let lastReadError: string | null = null;
+let lastArchiveStatus: RelaySourceStatus = 'empty';
+let lastLiveStatus: 'online' | 'unavailable' | 'unchecked' = 'unchecked';
+let lastTotalFetchedDocs = 0;
+let lastHasMoreArchive = false;
+let lastPaginationTruncated = false;
+let lastEarliestSignalAt: string | null = null;
+let lastLatestSignalAt: string | null = null;
 let cachedResolvedGeo: CoarseGeoHub | null = null;
 let inFlightGeoPromise: Promise<CoarseGeoHub | null> | null = null;
 let shareGeoEnabled: boolean | null = null;
+let onlineRetryBound = false;
 const sentEpisodeStarts = new Set<string>();
 const sentFunnelSteps = new Set<string>();
 
@@ -119,8 +178,24 @@ function makeRandomToken(prefix: string): string {
   return `${prefix}_${hex}`;
 }
 
+function clearBeaconRetryTimer(): void {
+  if (beaconRetryTimer !== null && typeof window !== 'undefined') {
+    window.clearTimeout(beaconRetryTimer);
+    beaconRetryTimer = null;
+  }
+}
+
 export function setTelemetryShareGeo(enabled: boolean): void {
   shareGeoEnabled = enabled;
+  if (!enabled) {
+    clearBeaconRetryTimer();
+    pendingBeaconPayload = null;
+    if (beaconStatus !== 'recorded') {
+      beaconStatus = 'disabled_by_preference';
+    }
+  } else if (beaconStatus === 'disabled_by_preference') {
+    beaconStatus = 'not_started';
+  }
 }
 
 export function isTelemetryShareGeoEnabled(): boolean {
@@ -348,14 +423,86 @@ async function persistFirestoreMilestone(payload: {
   }
 }
 
+function formatErrorSummary(error: unknown): string {
+  if (!error) return 'Unknown error';
+  if (typeof error === 'object' && error !== null) {
+    const code = 'code' in error && typeof error.code === 'string' ? error.code : '';
+    const message =
+      'message' in error && typeof error.message === 'string' ? error.message : String(error);
+    return code ? `${code}: ${message}`.slice(0, 180) : message.slice(0, 180);
+  }
+  return String(error).slice(0, 180);
+}
+
+function bindOnlineRetryListener(): void {
+  if (onlineRetryBound || typeof window === 'undefined') return;
+  onlineRetryBound = true;
+  window.addEventListener('online', () => {
+    if (
+      pendingBeaconPayload &&
+      beaconStatus !== 'recorded' &&
+      beaconStatus !== 'pending' &&
+      isTelemetryShareGeoEnabled()
+    ) {
+      void retryPendingWorldSignal();
+    }
+  });
+}
+
+function scheduleBeaconRetry(): void {
+  if (typeof window === 'undefined') return;
+  if (!isTelemetryShareGeoEnabled()) {
+    beaconStatus = 'disabled_by_preference';
+    pendingBeaconPayload = null;
+    clearBeaconRetryTimer();
+    return;
+  }
+  if (beaconRetryAttempt >= MAX_BEACON_RETRIES) {
+    beaconStatus = 'temporarily_failed';
+    return;
+  }
+  const delay = BEACON_RETRY_DELAYS_MS[beaconRetryAttempt] ?? BEACON_RETRY_DELAYS_MS[BEACON_RETRY_DELAYS_MS.length - 1];
+  beaconRetryAttempt += 1;
+  beaconStatus = 'retry_scheduled';
+  clearBeaconRetryTimer();
+  beaconRetryTimer = window.setTimeout(() => {
+    beaconRetryTimer = null;
+    if (pendingBeaconPayload && beaconStatus !== 'recorded') {
+      void persistCoarseWorldSignal(
+        pendingBeaconPayload.geo,
+        pendingBeaconPayload.episodeId,
+        pendingBeaconPayload.surface,
+      );
+    }
+  }, delay);
+}
+
 async function persistCoarseWorldSignal(
   geo: CoarseGeoHub,
   episodeId: string,
   surface: 'landing' | 'game' = 'game',
-): Promise<void> {
-  if (worldSignalSent) return;
-  worldSignalSent = true;
-  const signalId = `sig_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
+): Promise<boolean> {
+  bindOnlineRetryListener();
+  if (beaconStatus === 'recorded') return true;
+  if (!isTelemetryShareGeoEnabled()) {
+    beaconStatus = 'disabled_by_preference';
+    pendingBeaconPayload = null;
+    clearBeaconRetryTimer();
+    return false;
+  }
+  if (inFlightBeaconPromise) {
+    return inFlightBeaconPromise;
+  }
+
+  // Keep a stable beacon ID across retry attempts for idempotent document writes
+  if (!pendingBeaconId) {
+    pendingBeaconId = `sig_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
+  }
+  const signalId = pendingBeaconId;
+  pendingBeaconPayload = { geo, episodeId, surface };
+  clearBeaconRetryTimer();
+  beaconStatus = 'pending';
+
   const path = `world_signals/${signalId}`;
   const cleanCode = /^[A-Z]{2}$/.test(geo.countryCode.toUpperCase())
     ? geo.countryCode.toUpperCase()
@@ -369,23 +516,84 @@ async function persistCoarseWorldSignal(
   const safeEp = sanitizeSlug(episodeId || 's1e1', 32) || 's1e1';
   const year = resolveYearForEpisode(safeEp);
 
-  try {
-    await setDoc(doc(db, 'world_signals', signalId), {
-      countryCode: cleanCode,
-      countryName: cleanCountry,
-      ...(cleanRegion ? { region: cleanRegion } : {}),
-      ...(cleanMacro ? { macroRegion: cleanMacro } : {}),
-      city: cleanCity,
-      surface,
-      lat: safeLat,
-      lng: safeLng,
-      episodeId: safeEp,
-      year,
-      createdAt: serverTimestamp(),
-    });
-  } catch (error) {
-    handleFirestoreError(error, OperationType.CREATE, path);
+  const task = (async (): Promise<boolean> => {
+    // Re-check opt-out immediately before performing the Firestore write
+    if (!isTelemetryShareGeoEnabled()) {
+      beaconStatus = 'disabled_by_preference';
+      pendingBeaconPayload = null;
+      return false;
+    }
+    try {
+      await setDoc(doc(db, 'world_signals', signalId), {
+        countryCode: cleanCode,
+        countryName: cleanCountry,
+        ...(cleanRegion ? { region: cleanRegion } : {}),
+        ...(cleanMacro ? { macroRegion: cleanMacro } : {}),
+        city: cleanCity,
+        surface,
+        lat: safeLat,
+        lng: safeLng,
+        episodeId: safeEp,
+        year,
+        createdAt: serverTimestamp(),
+      });
+      // Confirm persistence ONLY after Firestore resolves successfully
+      beaconStatus = 'recorded';
+      lastWriteAt = new Date().toISOString();
+      lastWriteError = null;
+      pendingBeaconPayload = null;
+      beaconRetryAttempt = 0;
+      clearBeaconRetryTimer();
+      return true;
+    } catch (error) {
+      failedWritesCount += 1;
+      lastWriteError = formatErrorSummary(error);
+      beaconStatus = 'temporarily_failed';
+      console.warn('[SignalNetwork] Beacon write deferred for retry:', path, lastWriteError);
+      scheduleBeaconRetry();
+      return false;
+    } finally {
+      inFlightBeaconPromise = null;
+    }
+  })();
+
+  inFlightBeaconPromise = task;
+  return task;
+}
+
+export function retryPendingWorldSignal(): Promise<boolean> {
+  if (beaconStatus === 'recorded') return Promise.resolve(true);
+  if (!isTelemetryShareGeoEnabled()) {
+    beaconStatus = 'disabled_by_preference';
+    return Promise.resolve(false);
   }
+  const payload =
+    pendingBeaconPayload ??
+    (cachedResolvedGeo ? { geo: cachedResolvedGeo, episodeId: 's1e1', surface: 'game' as const } : null);
+  if (!payload) return Promise.resolve(false);
+  beaconRetryAttempt = 0;
+  return persistCoarseWorldSignal(payload.geo, payload.episodeId, payload.surface);
+}
+
+export function getRelayDiagnosticsState(): RelayDiagnosticsSnapshot {
+  return {
+    beaconStatus,
+    beaconRetryAttempt,
+    pendingWrites: pendingBeaconPayload && beaconStatus !== 'recorded' ? 1 : 0,
+    failedWrites: failedWritesCount,
+    pendingBeaconId: beaconStatus === 'recorded' ? null : pendingBeaconId,
+    lastWriteAt,
+    lastWriteError,
+    lastReadAt,
+    lastReadError,
+    archiveStatus: lastArchiveStatus,
+    liveStatus: lastLiveStatus,
+    totalFetchedDocs: lastTotalFetchedDocs,
+    hasMoreArchive: lastHasMoreArchive,
+    paginationTruncated: lastPaginationTruncated,
+    earliestSignalAt: lastEarliestSignalAt,
+    latestSignalAt: lastLatestSignalAt,
+  };
 }
 
 export interface TrackOptions {
@@ -459,7 +667,7 @@ export function trackTelemetryEvent(
       const json = (await res.json()) as { geo?: CoarseGeoHub | null };
       if (shareGeo && json.geo) {
         cachedResolvedGeo = json.geo;
-        if (!worldSignalSent) {
+        if (beaconStatus !== 'recorded' && beaconStatus !== 'pending' && beaconStatus !== 'retry_scheduled') {
           void persistCoarseWorldSignal(json.geo, episodeId || 's1e1', inferredSurface).catch(
             () => {},
           );
@@ -474,7 +682,7 @@ export function trackTelemetryEvent(
         const localHub = resolveTimezoneHub(timeZone);
         if (localHub) {
           cachedResolvedGeo = localHub;
-          if (!worldSignalSent) {
+          if (beaconStatus !== 'recorded' && beaconStatus !== 'pending' && beaconStatus !== 'retry_scheduled') {
             void persistCoarseWorldSignal(localHub, episodeId || 's1e1', inferredSurface).catch(
               () => {},
             );
@@ -533,90 +741,193 @@ export function trackFunnelStep(
   });
 }
 
-export type { GlobalRelayMapData, GlobalRelayNode, GlobalRelayRange };
+export type { GlobalRelayMapData, GlobalRelayNode, GlobalRelayRange, RelaySourceStatus, RelayTimelinePoint };
+
+function saveRelayCache(data: GlobalRelayMapData): void {
+  try {
+    if (typeof window === 'undefined' || !window.sessionStorage) return;
+    window.sessionStorage.setItem(RELAY_CACHE_KEY, JSON.stringify(data));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+function readRelayCache(): GlobalRelayMapData | null {
+  try {
+    if (typeof window === 'undefined' || !window.sessionStorage) return null;
+    const raw = window.sessionStorage.getItem(RELAY_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as GlobalRelayMapData;
+    if (!parsed || !Array.isArray(parsed.nodes)) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+export async function fetchGlobalRelayLiveOnly(): Promise<{
+  expressOk: boolean;
+  liveCount: number;
+  nodes: GlobalRelayNode[];
+}> {
+  try {
+    const res = await fetch('/api/network/map', { cache: 'no-store' });
+    if (!res.ok) {
+      lastLiveStatus = 'unavailable';
+      return { expressOk: false, liveCount: 0, nodes: [] };
+    }
+    const payload = (await res.json()) as {
+      liveCount: number;
+      nodes: GlobalRelayNode[];
+    };
+    lastLiveStatus = 'online';
+    return {
+      expressOk: true,
+      liveCount: payload.liveCount || 0,
+      nodes: payload.nodes || [],
+    };
+  } catch {
+    lastLiveStatus = 'unavailable';
+    return { expressOk: false, liveCount: 0, nodes: [] };
+  }
+}
 
 export async function fetchGlobalRelayMap(options?: {
   range?: GlobalRelayRange;
   docLimit?: number;
+  pageSize?: number;
+  maxPages?: number;
+  allowCacheFallback?: boolean;
 }): Promise<GlobalRelayMapData> {
   const range = options?.range ?? 'all';
-  const docLimit = Math.max(100, Math.min(2000, options?.docLimit ?? 1200));
+  const maxDocs = Math.max(100, Math.min(4000, options?.docLimit ?? 2000));
+  const pageSize = Math.max(100, Math.min(500, options?.pageSize ?? 500));
+  const maxPages = Math.max(1, Math.min(8, options?.maxPages ?? Math.ceil(maxDocs / pageSize)));
+  const allowCacheFallback = options?.allowCacheFallback ?? true;
   const nowMs = Date.now();
   let expressOk = false;
   let cloudOk = false;
+  let archiveError: string | null = null;
+  let hasMoreArchive = false;
   let expressLiveCount = 0;
   let expressNodes: GlobalRelayNode[] = [];
 
-  // 1. Fetch live + recent 24h clusters from Express first-party backend
-  try {
-    const res = await fetch('/api/network/map', { cache: 'no-store' });
-    if (res.ok) {
-      const payload = (await res.json()) as {
-        generatedAt: string;
-        liveCount: number;
-        recentCount: number;
-        countriesCount: number;
-        nodes: GlobalRelayNode[];
-      };
-      expressOk = true;
-      expressLiveCount = payload.liveCount || 0;
-      expressNodes = payload.nodes || [];
-    }
-  } catch {
-    // Express unavailable (e.g. offline mode)
-  }
+  // 1. Fetch live + rolling 24h clusters from Express first-party backend
+  const liveRes = await fetchGlobalRelayLiveOnly();
+  expressOk = liveRes.expressOk;
+  expressLiveCount = liveRes.liveCount;
+  expressNodes = liveRes.nodes;
 
-  // 2. Merge immutable world_signals beacons from Firestore (historical + recent 24h)
+  // 2. Fetch immutable world_signals beacons from Firestore with cursor-based pagination
   const beacons: WorldSignalBeaconInput[] = [];
-  try {
-    const sinceMs =
-      range === '24h'
-        ? nowMs - 24 * 60 * 60 * 1000
-        : range === '30d'
-        ? nowMs - 30 * 24 * 60 * 60 * 1000
-        : 0;
-    const q = query(
-      collection(db, 'world_signals'),
-      where('createdAt', '>=', Timestamp.fromMillis(sinceMs)),
-      orderBy('createdAt', 'desc'),
-      limit(docLimit),
-    );
-    const snap = await getDocs(q);
-    cloudOk = true;
+  if (range !== 'live') {
+    try {
+      const sinceMs =
+        range === '24h'
+          ? nowMs - 24 * 60 * 60 * 1000
+          : range === '7d'
+          ? nowMs - 7 * 24 * 60 * 60 * 1000
+          : range === '30d'
+          ? nowMs - 30 * 24 * 60 * 60 * 1000
+          : 0;
 
-    snap.forEach((docSnap) => {
-      const d = docSnap.data() as {
-        countryCode?: string;
-        countryName?: string;
-        region?: string;
-        city?: string;
-        lat?: number;
-        lng?: number;
-        episodeId?: string;
-        createdAt?: { toMillis?: () => number };
-      };
-      beacons.push({
-        countryCode: d.countryCode,
-        countryName: d.countryName,
-        region: d.region,
-        city: d.city,
-        lat: d.lat,
-        lng: d.lng,
-        episodeId: d.episodeId,
-        createdAtMs: d.createdAt?.toMillis?.() ?? nowMs,
-      });
-    });
-  } catch {
-    // Firestore query may fail offline; fall back cleanly to Express
+      let cursor: QueryDocumentSnapshot<DocumentData> | null = null;
+      for (let pageIdx = 0; pageIdx < maxPages; pageIdx += 1) {
+        const remaining = maxDocs - beacons.length;
+        if (remaining <= 0) {
+          hasMoreArchive = true;
+          break;
+        }
+        const batchSize = Math.min(pageSize, remaining);
+        const constraints: QueryConstraint[] = [
+          ...(sinceMs > 0 ? [where('createdAt', '>=', Timestamp.fromMillis(sinceMs))] : []),
+          orderBy('createdAt', 'desc'),
+          ...(cursor ? [startAfter(cursor)] : []),
+          limit(batchSize),
+        ];
+        const q = query(collection(db, 'world_signals'), ...constraints);
+        const snap = await getDocs(q);
+        cloudOk = true;
+
+        snap.forEach((docSnap) => {
+          const d = docSnap.data() as {
+            countryCode?: string;
+            countryName?: string;
+            region?: string;
+            city?: string;
+            lat?: number;
+            lng?: number;
+            episodeId?: string;
+            createdAt?: { toMillis?: () => number };
+          };
+          const createdAtMs = d.createdAt?.toMillis?.();
+          beacons.push({
+            countryCode: d.countryCode,
+            countryName: d.countryName,
+            region: d.region,
+            city: d.city,
+            lat: d.lat,
+            lng: d.lng,
+            episodeId: d.episodeId,
+            createdAtMs: typeof createdAtMs === 'number' && Number.isFinite(createdAtMs) ? createdAtMs : nowMs,
+          });
+        });
+
+        if (snap.docs.length < batchSize) {
+          hasMoreArchive = false;
+          break;
+        }
+        cursor = snap.docs[snap.docs.length - 1] ?? null;
+        if (pageIdx === maxPages - 1 || beacons.length >= maxDocs) {
+          hasMoreArchive = true;
+        }
+      }
+      lastReadAt = new Date().toISOString();
+      lastReadError = null;
+    } catch (error) {
+      archiveError = formatErrorSummary(error);
+      lastReadError = archiveError;
+      console.warn('[SignalNetwork] Archive read unavailable:', archiveError);
+    }
+  } else {
+    // Live-only mode intentionally skips historical archive read
+    cloudOk = true;
   }
 
-  return buildGlobalRelayMapFromBeacons({
+  let result = buildGlobalRelayMapFromBeacons({
     expressNodes,
     expressLiveCount,
     beacons,
     expressOk,
     cloudOk,
+    archiveError,
+    hasMoreArchive,
     range,
     nowMs,
   });
+
+  if (!cloudOk && allowCacheFallback) {
+    const cached = readRelayCache();
+    if (cached && cached.nodes.length > 0) {
+      result = {
+        ...cached,
+        liveCount: expressOk ? expressLiveCount : 0,
+        sourceStatus: 'cached',
+        archiveError: archiveError || 'Archive unavailable; showing last cached snapshot.',
+        range,
+      };
+    }
+  } else if (cloudOk && range === 'all' && result.nodes.length > 0) {
+    saveRelayCache(result);
+  }
+
+  lastArchiveStatus = result.sourceStatus;
+  lastTotalFetchedDocs = result.totalFetchedBeacons;
+  lastHasMoreArchive = result.hasMoreArchive;
+  lastPaginationTruncated = result.truncated;
+  lastEarliestSignalAt = result.earliestSeenAt ?? null;
+  lastLatestSignalAt = result.latestSeenAt ?? null;
+
+  return result;
 }
+

@@ -1904,6 +1904,73 @@ class SignalSoundEngine {
       // ignore
     }
   }
+
+  public isEnabled(): boolean {
+    return Boolean(this.settings?.audioEnabled);
+  }
+
+  /** Crisp mechanical microswitch snap for arcade pushbuttons */
+  public playArcadeClick() {
+    this.playTone(980, 0.022, 'square', 'sfx', 0.055);
+    window.setTimeout(() => this.playTone(540, 0.018, 'triangle', 'sfx', 0.04), 12);
+  }
+
+  /** Fast dual-tone arcade coin/start chime for instant launches */
+  public playArcadeCoin() {
+    this.playTone(987.77, 0.075, 'square', 'sfx', 0.065);
+    window.setTimeout(() => this.playTone(1318.51, 0.19, 'triangle', 'sfx', 0.09), 65);
+  }
+
+  public playArcadeJump() {
+    const level = this.vol('sfx') * 0.085;
+    if (level <= 0.0005) return;
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const g = ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(280, now);
+    osc.frequency.exponentialRampToValueAtTime(640, now + 0.085);
+    g.gain.setValueAtTime(0.0001, now);
+    g.gain.exponentialRampToValueAtTime(level, now + 0.008);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + 0.095);
+    osc.connect(g);
+    g.connect(this.getOutputNode(ctx));
+    osc.start(now);
+    osc.stop(now + 0.1);
+  }
+
+  public playArcadeSlam() {
+    this.playTone(155, 0.065, 'triangle', 'sfx', 0.085);
+    window.setTimeout(() => this.playTone(82, 0.08, 'sine', 'sfx', 0.075), 16);
+  }
+
+  public playArcadePickup(combo = 1) {
+    const c = Math.max(1, Math.min(8, combo));
+    this.playTone(540 + c * 52, 0.11, 'triangle', 'sfx', 0.085);
+    if (c >= 4) {
+      window.setTimeout(() => this.playTone(810 + c * 62, 0.09, 'sine', 'sfx', 0.06), 42);
+    }
+  }
+
+  public playArcadeHit() {
+    this.playStaticBurst(0.09);
+    this.playTone(125, 0.18, 'sawtooth', 'sfx', 0.09);
+  }
+
+  public playArcadeRoundClear(roundIdx = 0) {
+    const base = 440 + roundIdx * 95;
+    this.playTone(base, 0.14, 'triangle', 'sfx', 0.085);
+    window.setTimeout(() => this.playTone(base * 1.25, 0.2, 'triangle', 'sfx', 0.08), 80);
+  }
+
+  public playArcadeNewBest() {
+    const notes = [523.25, 659.25, 783.99, 1046.5];
+    notes.forEach((hz, i) => {
+      window.setTimeout(() => this.playTone(hz, i === 3 ? 0.34 : 0.11, 'triangle', 'sfx', 0.09), i * 75);
+    });
+  }
 }
 
 export const soundEngine = new SignalSoundEngine();

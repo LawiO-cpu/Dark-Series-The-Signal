@@ -257,6 +257,13 @@ import {
   computeAdaptiveCameraFrame,
   resolveViewportCameraProfile,
 } from '../src/logic/cameraDirectorProfiles';
+import {
+  DEFAULT_KEY_BINDINGS,
+  getInputPromptSpec,
+  matchesKeyBinding,
+  resolveDesktopShellProfile,
+  resolveKeyBindings,
+} from '../src/logic/desktopInput';
 import type { ArcadeGameId, LayoutMode, PuzzleType } from '../src/types/game';
 import {
   ASSET_MANIFEST,
@@ -3646,6 +3653,205 @@ test('v1.47.1–v1.47.2 Framing & Pocket Blackwood — Adaptive camera profiles,
   // 7. Device profile hook & framing/pocket report exist
   assert.ok(fs.existsSync(path.join(root, 'src/hooks/useDeviceProfile.ts')));
   assert.ok(fs.existsSync(path.join(root, 'docs/FRAMING_POCKET_REPORT_V147.md')));
+});
+
+test('v1.47.3–v1.47.4 Desktop Cinematic & Interface Refinement — Shell profiles, rebindable keys, unified Gamepad, design tokens & HUD controls', () => {
+  const root = process.cwd();
+
+  // 1. All 5 desktop display profiles resolve expected shell IDs & non-zero bounds
+  const desktopMatrix: Array<[number, number, string]> = [
+    [1366, 768, 'laptop_compact'],
+    [1920, 1080, 'desktop_fhd'],
+    [2560, 1440, 'desktop_qhd'],
+    [3840, 2160, 'desktop_4k'],
+    [3440, 1440, 'desktop_ultrawide'],
+  ];
+  for (const [w, h, expected] of desktopMatrix) {
+    const p = resolveDesktopShellProfile(w, h);
+    assert.equal(p.id, expected, `Desktop ${w}x${h} should resolve ${expected}`);
+    assert.ok(p.maxHudWidthPx >= 1200 && p.maxHudWidthPx <= 2800);
+    assert.ok(p.recommendedHudScale >= 0.85 && p.recommendedHudScale <= 1.25);
+  }
+
+  // 2. Rebindable keys & secondary Arrow/Space safety fallbacks
+  const custom = resolveKeyBindings({ moveUp: 'i', interact: 'Enter' });
+  assert.equal(custom.moveUp, 'i');
+  assert.equal(custom.moveLeft, DEFAULT_KEY_BINDINGS.moveLeft);
+  assert.equal(matchesKeyBinding('i', 'moveUp', custom), true);
+  assert.equal(matchesKeyBinding('ArrowUp', 'moveUp', custom), true);
+  assert.equal(matchesKeyBinding('Enter', 'interact', custom), true);
+  assert.equal(matchesKeyBinding(' ', 'interact', custom), true);
+
+  // 3. Input-device prompt glyphs switch accurately between keyboard, gamepad & touch
+  assert.equal(getInputPromptSpec('keyboard', custom).interact, 'Enter');
+  assert.equal(getInputPromptSpec('gamepad').interact, 'A');
+  assert.equal(getInputPromptSpec('gamepad').pause, 'Start');
+  assert.equal(getInputPromptSpec('touch').interact, 'Tap');
+
+  // 4. Single unified useGamepad hook wired across main stage, arcade, teaser & settings
+  const hookSrc = fs.readFileSync(path.join(root, 'src/hooks/useGamepad.ts'), 'utf8');
+  assert.ok(hookSrc.includes('onDisconnect') && hookSrc.includes('DEFAULT_GAMEPAD_BUTTON_MAP'));
+  assert.ok(hookSrc.includes('connectedRef'));
+
+  for (const file of [
+    'src/components/exploration/ExplorationStage.tsx',
+    'src/components/arcade/ArcadeScreen.tsx',
+    'src/components/arcade/SignalRunTeaserModal.tsx',
+    'src/components/overlays/Overlays.tsx',
+  ]) {
+    assert.ok(
+      fs.readFileSync(path.join(root, file), 'utf8').includes('useGamepad'),
+      `Expected unified useGamepad integration in ${file}`
+    );
+  }
+
+  // 5. Desktop HUD exposes fullscreen toggle, pause button, immersive mode & scaling
+  const hudSrc = fs.readFileSync(path.join(root, 'src/components/exploration/ExplorationHUD.tsx'), 'utf8');
+  assert.ok(hudSrc.includes('onToggleFullscreen'));
+  assert.ok(hudSrc.includes('onOpenPause'));
+  assert.ok(hudSrc.includes('data-hud-chrome'));
+
+  // 6. Settings modal includes Desktop HUD & Controller block + shared design tokens in index.css
+  const overlaysSrc = fs.readFileSync(path.join(root, 'src/components/overlays/Overlays.tsx'), 'utf8');
+  assert.ok(overlaysSrc.includes('DesktopControllerSettingsBlock'));
+  assert.ok(overlaysSrc.includes('Immersive HUD'));
+  assert.ok(overlaysSrc.includes('HUD Scale'));
+
+  const cssSrc = fs.readFileSync(path.join(root, 'src/index.css'), 'utf8');
+  assert.ok(cssSrc.includes('--hud-scale'));
+  assert.ok(cssSrc.includes('--btn-h-touch'));
+  assert.ok(cssSrc.includes('data-immersive-hud="true"'));
+
+  // 7. Report exists on disk
+  assert.ok(fs.existsSync(path.join(root, 'docs/DESKTOP_UI_REPORT_V147.md')));
+});
+
+test('Global Signal Network 2.0 — Historical persistence lifecycle, 5-range filtering, source status, rolling 24h expiry, 3D world map & landing fixes', () => {
+  const root = process.cwd();
+  const now = Date.UTC(2026, 11, 19, 12, 0, 0);
+  const hour = 3_600_000;
+  const day = 86_400_000;
+
+  const sampleBeacons = [
+    // Old (>30d) historical beacon in Nairobi
+    { countryCode: 'KE', countryName: 'Kenya', region: 'Nairobi County', city: 'Nairobi', lat: -1.3, lng: 36.8, episodeId: 's1e1', createdAtMs: now - 45 * day },
+    // 10d old beacon in Berlin (inside 30d & all, outside 7d & 24h)
+    { countryCode: 'DE', countryName: 'Germany', region: 'Berlin', city: 'Berlin', lat: 52.5, lng: 13.4, episodeId: 's1e3', createdAtMs: now - 10 * day },
+    // 3d old beacon in Tokyo (inside 7d, 30d & all, outside 24h)
+    { countryCode: 'JP', countryName: 'Japan', region: 'Tokyo', city: 'Tokyo', lat: 35.7, lng: 139.7, episodeId: 's2e1', createdAtMs: now - 3 * day },
+    // 2h old beacon in Toronto (inside 24h, 7d, 30d & all)
+    { countryCode: 'CA', countryName: 'Canada', region: 'Ontario', city: 'Toronto', lat: 43.7, lng: -79.4, episodeId: 's1e2', createdAtMs: now - 2 * hour },
+    // Older beacon in Toronto (35d ago) to confirm firstSeenAt tracks earliest timestamp
+    { countryCode: 'CA', countryName: 'Canada', region: 'Ontario', city: 'Toronto', lat: 43.7, lng: -79.4, episodeId: 's1e1', createdAtMs: now - 35 * day },
+  ];
+
+  // 1. All History includes >24h & >30d archived beacons and tracks firstSeenAt accurately
+  const allData = buildGlobalRelayMapFromBeacons({
+    expressNodes: [],
+    expressLiveCount: 0,
+    beacons: sampleBeacons,
+    expressOk: true,
+    cloudOk: true,
+    range: 'all',
+    nowMs: now,
+  });
+  assert.equal(allData.sourceStatus, 'both');
+  assert.equal(allData.nodes.length, 4);
+  assert.equal(allData.totalBuckets, 4);
+  assert.equal(allData.truncated, false);
+  const torontoAll = allData.nodes.find((n) => n.city === 'Toronto');
+  assert.ok(torontoAll, 'Toronto must exist in all-history view');
+  assert.equal(torontoAll.recentCount, 1, 'Only 1 Toronto beacon is within the last 24h');
+  assert.equal(torontoAll.historicalCount, 2, 'Both Toronto beacons count in historical total');
+  assert.equal(torontoAll.firstSeenAt, new Date(now - 35 * day).toISOString());
+  assert.equal(torontoAll.lastSeenAt, new Date(now - 2 * hour).toISOString());
+
+  // 2. Signal >24h old excluded from 24h range, while 7d/30d/live behave accurately
+  const r24h = buildGlobalRelayMapFromBeacons({ beacons: sampleBeacons, expressOk: true, cloudOk: true, range: '24h', nowMs: now });
+  assert.deepEqual(r24h.nodes.map((n) => n.city), ['Toronto']);
+
+  const r7d = buildGlobalRelayMapFromBeacons({ beacons: sampleBeacons, expressOk: true, cloudOk: true, range: '7d', nowMs: now });
+  assert.deepEqual(new Set(r7d.nodes.map((n) => n.city)), new Set(['Toronto', 'Tokyo']));
+
+  const r30d = buildGlobalRelayMapFromBeacons({ beacons: sampleBeacons, expressOk: true, cloudOk: true, range: '30d', nowMs: now });
+  assert.deepEqual(new Set(r30d.nodes.map((n) => n.city)), new Set(['Toronto', 'Tokyo', 'Berlin']));
+
+  const rLive = buildGlobalRelayMapFromBeacons({ beacons: sampleBeacons, expressOk: true, cloudOk: true, range: 'live', nowMs: now });
+  assert.equal(rLive.nodes.length, 0);
+
+  // 3. Unavailable archive is NEVER disguised as an empty zero-history archive
+  const archiveDown = buildGlobalRelayMapFromBeacons({
+    expressNodes: [],
+    beacons: [],
+    expressOk: true,
+    cloudOk: false,
+    archiveError: 'permission-denied',
+    range: 'all',
+    nowMs: now,
+  });
+  assert.equal(archiveDown.sourceStatus, 'archive_unavailable');
+  assert.equal(archiveDown.archiveError, 'permission-denied');
+
+  const bothDown = buildGlobalRelayMapFromBeacons({
+    expressNodes: [],
+    beacons: [],
+    expressOk: false,
+    cloudOk: false,
+    range: 'all',
+    nowMs: now,
+  });
+  assert.equal(bothDown.sourceStatus, 'both_unavailable');
+
+  // 4. Aggregated daily & monthly timeline buckets built strictly from real timestamps
+  assert.ok(allData.timelineDaily.length >= 4, 'Daily timeline should contain distinct real beacon dates');
+  assert.ok(allData.timelineMonthly.length >= 2, 'Monthly timeline should span multiple real months');
+  assert.equal(allData.timelineDaily[allData.timelineDaily.length - 1]?.cumulativeCount, 5);
+
+  // 5. Source invariants: persistence retry state machine, rolling 24h map expiry & no silent catch
+  const clientSrc = fs.readFileSync(path.join(root, 'src/telemetry/telemetryClient.ts'), 'utf8');
+  assert.equal(clientSrc.includes('worldSignalSent = true'), false, 'Premature worldSignalSent lock must be removed');
+  assert.ok(clientSrc.includes("beaconStatus = 'recorded'"));
+  assert.ok(clientSrc.includes('BEACON_RETRY_DELAYS_MS'));
+  assert.ok(clientSrc.includes('startAfter(cursor)'));
+  assert.ok(clientSrc.includes('getRelayDiagnosticsState'));
+  assert.ok(clientSrc.includes('retryPendingWorldSignal'));
+  assert.ok(clientSrc.includes('fetchGlobalRelayLiveOnly'));
+
+  const serverSrc = fs.readFileSync(path.join(root, 'server.ts'), 'utf8');
+  assert.ok(serverSrc.includes('recentSessionLastSeen: Map<string, number>'));
+  assert.equal(serverSrc.includes('recentSessionIds: Set<string>'), false);
+
+  // 6. ThreeSignalGlobe renders real world-atlas outlines & InstancedMesh (no 45/90 slice truncation)
+  const globeSrc = fs.readFileSync(path.join(root, 'src/components/visuals/ThreeSignalGlobe.tsx'), 'utf8');
+  assert.ok(globeSrc.includes('world-atlas/countries-110m.json'));
+  assert.ok(globeSrc.includes('buildWorldOutlineGeometry'));
+  assert.ok(globeSrc.includes('THREE.InstancedMesh'));
+  assert.equal(globeSrc.includes('nodes.slice(0, isSoftware ? 45 : 90)'), false);
+
+  // 7. Global Signal Network modal, owner diagnostics & landing screenshot overlap fixes
+  const modalSrc = fs.readFileSync(path.join(root, 'src/components/modals/GlobalRelayMapModal.tsx'), 'utf8');
+  assert.ok(modalSrc.includes('Global Signal Network'));
+  assert.ok(modalSrc.includes('Search country, region, or city'));
+  assert.ok(modalSrc.includes('Approximate city-level hub'));
+  assert.ok(modalSrc.includes('Load Older Archive'));
+
+  const ownerSrc = fs.readFileSync(path.join(root, 'src/components/modals/OwnerTelemetryModal.tsx'), 'utf8');
+  assert.ok(ownerSrc.includes('Global Signal Network Diagnostics'));
+  assert.ok(ownerSrc.includes('retryPendingWorldSignal'));
+
+  const landingSrc = fs.readFileSync(path.join(root, 'src/components/screens/LandingAndMeta.tsx'), 'utf8');
+  const landingOnlySrc = landingSrc.slice(0, landingSrc.indexOf('SETUP SCREEN'));
+  assert.ok(landingOnlySrc.includes('Global Signal Network'));
+  assert.equal(landingOnlySrc.includes('viewport-lock-lg'), false, 'LandingScreen must not clip vertically on short desktop viewports');
+
+  const pwaSrc = fs.readFileSync(path.join(root, 'src/components/pwa/PWAControls.tsx'), 'utf8');
+  assert.ok(pwaSrc.includes('top: \'calc(4rem + env(safe-area-inset-top, 0px))\''), 'Update toast must sit clear of the bottom-left S1 card');
+
+  // 8. Firestore rules remain hardened (no PII allowed in world_signals)
+  const rulesSrc = fs.readFileSync(path.join(root, 'firestore.rules'), 'utf8');
+  assert.ok(rulesSrc.includes('function isValidWorldSignal'));
+  assert.ok(rulesSrc.includes('allow update: if false;'));
+  assert.equal(rulesSrc.includes("'email'"), true); // Only inside AdminMember check
 });
 
 console.log(`\nAll ${passed} integrity & logic suites passed.`);

@@ -23,6 +23,60 @@ export default defineConfig(() => {
           display: 'standalone',
           start_url: '/',
           scope: '/',
+          lang: 'en',
+          orientation: 'any',
+          categories: ['games', 'entertainment'],
+          shortcuts: [
+            {
+              name: 'Signal Runner',
+              short_name: 'Runner',
+              description: 'Launch the 3-round 86.6 FM arcade runner',
+              url: '/?launch=runner',
+              icons: [
+                {
+                  src: '/pwa-192x192.png',
+                  sizes: '192x192',
+                  type: 'image/png',
+                },
+              ],
+            },
+            {
+              name: 'Orbit Arcade',
+              short_name: 'Arcade',
+              description: 'Open all 9 retro CRT cabinets',
+              url: '/?launch=arcade',
+              icons: [
+                {
+                  src: '/pwa-192x192.png',
+                  sizes: '192x192',
+                  type: 'image/png',
+                },
+              ],
+            },
+          ],
+          screenshots: [
+            {
+              src: '/og-card.png',
+              sizes: '1200x630',
+              type: 'image/png',
+              form_factor: 'wide',
+              label: 'DARK Series: Signal 1986 — Temporal Mystery Game',
+            },
+            {
+              src: '/src/assets/images/scene_orbit_arcade_1796638484470.jpg',
+              sizes: '1376x768',
+              type: 'image/jpeg',
+              form_factor: 'wide',
+              label: 'Orbit Arcade — 1986 CRT Cabinet Hall',
+            },
+            {
+              src: '/src/assets/images/key_art_portrait_1797657943182.jpg',
+              sizes: '896x1200',
+              type: 'image/jpeg',
+              form_factor: 'narrow',
+              label: 'Signal 1986 — Vertical Key Art',
+            },
+          ],
           icons: [
             {
               src: '/pwa-192x192.png',

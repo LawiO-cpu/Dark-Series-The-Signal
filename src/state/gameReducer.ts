@@ -69,6 +69,10 @@ export const DEFAULT_SETTINGS: AccessibilitySettings = {
   psychIntensity: 'atmospheric',
   psychEffects: { ...DEFAULT_PSYCH_EFFECTS },
   broadcastLocation: true,
+  hudScale: 1,
+  immersiveHud: false,
+  gamepadDeadZone: 0.18,
+  gamepadSensitivity: 1,
 };
 
 export function getGraphicsPresetPatch(
@@ -593,6 +597,19 @@ export function loadSettings(): AccessibilitySettings {
       cinematicVolume: validCinVol,
       showDetailedRelationshipStats: Boolean(parsed.showDetailedRelationshipStats ?? false),
       typewriterDialogue: parsed.typewriterDialogue === undefined ? true : Boolean(parsed.typewriterDialogue),
+      hudScale:
+        typeof parsed.hudScale === 'number' && Number.isFinite(parsed.hudScale)
+          ? Math.max(0.85, Math.min(1.25, parsed.hudScale))
+          : 1,
+      immersiveHud: Boolean(parsed.immersiveHud ?? false),
+      gamepadDeadZone:
+        typeof parsed.gamepadDeadZone === 'number' && Number.isFinite(parsed.gamepadDeadZone)
+          ? Math.max(0.08, Math.min(0.4, parsed.gamepadDeadZone))
+          : 0.18,
+      gamepadSensitivity:
+        typeof parsed.gamepadSensitivity === 'number' && Number.isFinite(parsed.gamepadSensitivity)
+          ? Math.max(0.6, Math.min(1.6, parsed.gamepadSensitivity))
+          : 1,
     };
   } catch {
     return DEFAULT_SETTINGS;
@@ -645,6 +662,12 @@ export function applySettingsToDocument(settings: AccessibilitySettings) {
   root.setAttribute('data-camera-shake', String(settings.cameraShake ?? true));
   root.setAttribute('data-cinematic-camera', String(settings.cinematicCamera ?? true));
   root.setAttribute('data-letterbox', String(settings.letterboxing ?? true));
+  root.setAttribute('data-immersive-hud', String(settings.immersiveHud ?? false));
+  const hudScale =
+    typeof settings.hudScale === 'number' && Number.isFinite(settings.hudScale)
+      ? Math.max(0.85, Math.min(1.25, settings.hudScale))
+      : 1;
+  root.style.setProperty('--hud-scale', String(hudScale));
 }
 
 export function formatScore(n: number): string {

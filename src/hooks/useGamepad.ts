@@ -8,8 +8,11 @@ export type GamepadAction =
   | 'radio'
   | 'flashlight'
   | 'pause'
+  | 'select'
   | 'prevTab'
   | 'nextTab'
+  | 'triggerLeft'
+  | 'triggerRight'
   | 'up'
   | 'down'
   | 'left'
@@ -27,7 +30,9 @@ export interface UseGamepadOptions {
   enabled?: boolean;
   deadZone?: number;
   sensitivity?: number;
+  buttonMap?: Partial<Record<number, GamepadAction>>;
   onAction?: (action: GamepadAction) => void;
+  onDisconnect?: () => void;
 }
 
 /** Pure helper: apply radial deadzone & sensitivity clamping to raw analog stick values. */
@@ -50,38 +55,51 @@ export function applyGamepadDeadZone(
 }
 
 /** Standard Mapping button indices (Xbox / PlayStation / Switch Pro compatible). */
-const BUTTON_MAP: Record<number, GamepadAction> = {
-  0: 'confirm',    // A / Cross
-  1: 'back',       // B / Circle
-  2: 'radio',      // X / Square
-  3: 'flashlight', // Y / Triangle
-  4: 'prevTab',    // LB / L1
-  5: 'nextTab',    // RB / R1
-  9: 'pause',      // Start / Options
-  12: 'up',        // D-pad Up
-  13: 'down',      // D-pad Down
-  14: 'left',      // D-pad Left
-  15: 'right',     // D-pad Right
+export const DEFAULT_GAMEPAD_BUTTON_MAP: Record<number, GamepadAction> = {
+  0: 'confirm',      // A / Cross
+  1: 'back',         // B / Circle
+  2: 'radio',        // X / Square
+  3: 'flashlight',   // Y / Triangle
+  4: 'prevTab',      // LB / L1
+  5: 'nextTab',      // RB / R1
+  6: 'triggerLeft',  // LT / L2
+  7: 'triggerRight', // RT / R2
+  8: 'select',       // View / Share / Minus
+  9: 'pause',        // Start / Options / Plus
+  12: 'up',          // D-pad Up
+  13: 'down',        // D-pad Down
+  14: 'left',        // D-pad Left
+  15: 'right',       // D-pad Right
 };
 
 /**
- * Lightweight browser Gamepad API hook with edge-triggered action dispatch,
- * deadzone scaling, disconnect handling, and automatic input-mode detection.
+ * Single unified browser Gamepad API hook shared across exploration, overlays,
+ * Orbit Arcade, Photo Mode, and the Signal Run teaser. Supports deadzone/sensitivity,
+ * button remapping, disconnect callbacks, and automatic input-mode switching.
  */
 export function useGamepad(options: UseGamepadOptions = {}) {
   const {
     enabled = true,
     deadZone = 0.18,
     sensitivity = 1,
+    buttonMap,
     onAction,
+    onDisconnect,
   } = options;
 
   const [connected, setConnected] = useState(false);
   const [controllerName, setControllerName] = useState<string | null>(null);
   const [inputMode, setInputMode] = useState<InputMode>('keyboard');
   const axesRef = useRef<GamepadAxesSample>({ x: 0, y: 0, rx: 0, ry: 0, magnitude: 0 });
+  const connectedRef = useRef(false);
   const onActionRef = useRef(onAction);
   onActionRef.current = onAction;
+  const onDisconnectRef = useRef(onDisconnect);
+  onDisconnectRef.current = onDisconnect;
+  const buttonMapRef = useRef<Record<number, GamepadAction>>(DEFAULT_GAMEPAD_BUTTON_MAP);
+  buttonMapRef.current = buttonMap
+    ? ({ ...DEFAULT_GAMEPAD_BUTTON_MAP, ...buttonMap } as Record<number, GamepadAction>)
+    : DEFAULT_GAMEPAD_BUTTON_MAP;
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -101,15 +119,20 @@ export function useGamepad(options: UseGamepadOptions = {}) {
     }
 
     const onConnected = (e: GamepadEvent) => {
+      connectedRef.current = true;
       setConnected(true);
       setControllerName(e.gamepad.id || 'Standard Controller');
       setInputMode('gamepad');
     };
     const onDisconnected = () => {
-      const pads = navigator.getGamepads().filter(Boolean);
+      const pads = navigator.getGamepads().filter((p): p is Gamepad => Boolean(p && p.connected));
       if (pads.length === 0) {
+        connectedRef.current = false;
+        axesRef.current = { x: 0, y: 0, rx: 0, ry: 0, magnitude: 0 };
         setConnected(false);
         setControllerName(null);
+        setInputMode('keyboard');
+        onDisconnectRef.current?.();
       }
     };
 
@@ -125,13 +148,21 @@ export function useGamepad(options: UseGamepadOptions = {}) {
       const pads = navigator.getGamepads();
       const pad = pads.find((p): p is Gamepad => Boolean(p && p.connected));
       if (!pad) {
+        if (connectedRef.current) {
+          connectedRef.current = false;
+          setConnected(false);
+          setControllerName(null);
+          setInputMode('keyboard');
+          onDisconnectRef.current?.();
+        }
         axesRef.current = { x: 0, y: 0, rx: 0, ry: 0, magnitude: 0 };
         prevButtons.clear();
         prevStickDir = null;
         return;
       }
 
-      if (!connected) {
+      if (!connectedRef.current) {
+        connectedRef.current = true;
         setConnected(true);
         setControllerName(pad.id || 'Standard Controller');
       }
@@ -144,11 +175,11 @@ export function useGamepad(options: UseGamepadOptions = {}) {
         setInputMode('gamepad');
       }
 
-      // Edge-triggered button actions
+      const activeMap = buttonMapRef.current;
       pad.buttons.forEach((btn, idx) => {
-        const action = BUTTON_MAP[idx];
+        const action = activeMap[idx];
         if (!action) return;
-        const pressed = Boolean(btn?.pressed);
+        const pressed = Boolean(btn?.pressed || (typeof btn?.value === 'number' && btn.value > 0.55));
         if (pressed && !prevButtons.has(idx)) {
           prevButtons.add(idx);
           setInputMode('gamepad');
@@ -158,7 +189,7 @@ export function useGamepad(options: UseGamepadOptions = {}) {
         }
       });
 
-      // Edge-triggered cardinal stick direction for menus/lanes
+      // Edge-triggered cardinal stick direction for menus/dialogues/lanes
       let stickDir: GamepadAction | null = null;
       if (Math.abs(left.y) > 0.65 && Math.abs(left.y) >= Math.abs(left.x)) {
         stickDir = left.y < 0 ? 'up' : 'down';
@@ -177,7 +208,7 @@ export function useGamepad(options: UseGamepadOptions = {}) {
       window.removeEventListener('gamepadconnected', onConnected);
       window.removeEventListener('gamepaddisconnected', onDisconnected);
     };
-  }, [enabled, deadZone, sensitivity, connected]);
+  }, [enabled, deadZone, sensitivity]);
 
   return { connected, controllerName, inputMode, axesRef };
 }

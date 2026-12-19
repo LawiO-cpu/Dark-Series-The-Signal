@@ -585,16 +585,11 @@ export function ArcadeCabinetCard({
           className={`absolute inset-x-0 top-0 h-[3px] rounded-t-sm opacity-85 transition-opacity group-hover:opacity-100 ${theme.stickColor}`}
           aria-hidden="true"
         />
-        {/* Glowing acrylic marquee */}
+        {/* Glowing frosted acrylic marquee */}
         <div
-          className={`relative overflow-hidden border px-2 py-2 text-center transition-shadow duration-200 ${theme.marqueeBg} ${theme.marqueeBorder} ${theme.marqueeGlowHover}`}
+          className={`arcade-marquee-lightbox relative overflow-hidden border px-2 py-2 text-center transition-shadow duration-200 ${theme.marqueeBg} ${theme.marqueeBorder} ${theme.marqueeGlowHover}`}
         >
-          {/* Subtle glass diagonal sheen */}
-          <div
-            className="pointer-events-none absolute inset-0 bg-gradient-to-br from-white/10 via-transparent to-black/35"
-            aria-hidden="true"
-          />
-          <div className="relative flex items-center justify-between gap-1 font-mono text-[10px] leading-none">
+          <div className="relative z-10 flex items-center justify-between gap-1 font-mono text-[10px] leading-none">
             <span className="flex items-center gap-1 text-[#c8d4e3]">
               <span>CAB {num}</span>
               {symbolFound && symbolGlyph && (
@@ -626,53 +621,35 @@ export function ArcadeCabinetCard({
             </span>
           </div>
           <strong
-            className={`relative mt-1 block truncate font-display text-base font-bold tracking-wide drop-shadow-[0_1px_8px_rgba(0,0,0,0.9)] ${theme.marqueeTitle}`}
+            className={`arcade-marquee-title relative z-10 mt-1 block truncate font-display text-base font-bold tracking-wide ${theme.marqueeTitle}`}
           >
             {title}
           </strong>
-          <span className="relative block truncate font-mono text-[10px] tracking-[0.14em] text-[#b4c2d1]/85">
+          <span className="relative z-10 block truncate font-mono text-[10px] tracking-[0.14em] text-[#b4c2d1]/85">
             {theme.tagline}
           </span>
         </div>
 
-        {/* Speaker grille louver bar */}
+        {/* Stereo speaker grille louver bar */}
         <div
-          className="mt-1 flex items-center justify-between gap-2 px-2 py-0.5"
+          className="mt-1 flex items-center justify-between gap-2 px-1.5 py-0.5"
           aria-hidden="true"
         >
-          <div className="flex flex-1 gap-[3px]">
-            {Array.from({ length: 10 }, (_, i) => (
-              <span key={i} className="h-1 flex-1 bg-[#06090d] shadow-[0_1px_0_rgba(255,255,255,0.05)]" />
-            ))}
-          </div>
+          <div className="arcade-speaker-grille h-2.5 flex-1 rounded-[1px] border border-[#1d2735]" />
           <span className="h-1.5 w-1.5 rounded-full bg-[#6bc497] shadow-[0_0_6px_#6bc497]" />
-          <div className="flex flex-1 gap-[3px]">
-            {Array.from({ length: 10 }, (_, i) => (
-              <span key={i} className="h-1 flex-1 bg-[#06090d] shadow-[0_1px_0_rgba(255,255,255,0.05)]" />
-            ))}
-          </div>
+          <div className="arcade-speaker-grille h-2.5 flex-1 rounded-[1px] border border-[#1d2735]" />
         </div>
       </div>
 
       {/* 2. UPPER CHASSIS + RECESSED CURVED CRT MONITOR */}
-      <div className={`relative mx-2 border-x-2 bg-[#10151e] px-2.5 pt-2 pb-2.5 shadow-[inset_0_10px_18px_rgba(0,0,0,0.65)] ${theme.trimClass}`}>
-        {/* Outer molded dark bezel */}
-        <div className="rounded-sm border border-[#2a3545] bg-[#06080c] p-1.5 shadow-[inset_0_0_14px_rgba(0,0,0,0.95)]">
-          {/* Curved CRT tube screen */}
-          <div className="relative aspect-[16/9] w-full overflow-hidden rounded-[6px] border border-[#273647] bg-[#05070b] shadow-[inset_0_0_18px_rgba(0,0,0,0.85)]">
+      <div className={`relative mx-2 border-x-2 bg-[#0c121b] px-2 pt-2 pb-2.5 shadow-[inset_0_10px_18px_rgba(0,0,0,0.65)] ${theme.trimClass}`}>
+        <div className="arcade-crt-well !rounded-[10px] !p-1">
+          <div className="arcade-crt-screen relative aspect-[16/9] w-full !rounded-[7px] border border-[#243345] bg-[#04060a]">
             <MiniCrtArtwork gameId={id} />
-            {/* CRT scanlines */}
-            <div
-              className="pointer-events-none absolute inset-0 bg-[repeating-linear-gradient(0deg,rgba(0,0,0,0.28)_0px,rgba(0,0,0,0.28)_1px,transparent_1px,transparent_3px)]"
-              aria-hidden="true"
-            />
-            {/* Glass tube reflection highlight */}
-            <div
-              className="pointer-events-none absolute inset-0 bg-gradient-to-tr from-transparent via-white/[0.03] to-white/[0.11]"
-              aria-hidden="true"
-            />
+            {/* Non-warping CRT glass optics (scanlines + aperture RGB mask + diagonal glare + vignette) */}
+            <div className="arcade-crt-glass pointer-events-none absolute inset-0" aria-hidden="true" />
             {/* Duration corner chip */}
-            <span className="pointer-events-none absolute right-1.5 bottom-1 bg-[#05070b]/85 px-1 font-mono text-[10px] text-[#b4c2d1]">
+            <span className="pointer-events-none absolute right-1.5 bottom-1 bg-[#05070b]/88 px-1 font-mono text-[10px] text-[#c2d0de]">
               {duration}
             </span>
           </div>
@@ -712,7 +689,7 @@ export function ArcadeCabinetCard({
       </div>
 
       {/* 3. PROJECTING ANGLED CONTROL DECK (JOYSTICK + TACTILE BUTTONS) */}
-      <div className="relative z-10 border-2 border-[#3b4759] bg-gradient-to-b from-[#1e2633] via-[#151c27] to-[#0d121a] px-3 py-2 shadow-[0_6px_12px_rgba(0,0,0,0.7),inset_0_1px_0_rgba(255,255,255,0.14)]">
+      <div className="arcade-control-deck relative z-10 border-2 border-[#3b4759] px-3 py-2 shadow-[0_6px_12px_rgba(0,0,0,0.72)]">
         <div className="flex items-center justify-between gap-2">
           {/* Left: Bat/Ball-top Joystick */}
           <div className="relative flex items-center gap-1.5" aria-hidden="true">
@@ -741,17 +718,16 @@ export function ArcadeCabinetCard({
             </div>
           </div>
 
-          {/* Right: Concave Arcade Pushbuttons */}
+          {/* Right: Concave Domed Arcade Pushbuttons */}
           <div className="flex items-center gap-1" aria-hidden="true">
             <span
-              className={`h-3.5 w-3.5 rounded-full border border-black/60 shadow-[0_2px_0_#05070b,inset_0_1px_2px_rgba(255,255,255,0.45)] transition-transform group-hover:translate-y-[1px] ${theme.btnAColor}`}
+              className={`h-3.5 w-3.5 rounded-full border border-black/60 shadow-[0_2px_0_#05070b,inset_0_1px_2px_rgba(255,255,255,0.48)] transition-transform group-hover:translate-y-[1px] ${theme.btnAColor}`}
             />
             <span
-              className={`h-3.5 w-3.5 -translate-y-0.5 rounded-full border border-black/60 shadow-[0_2px_0_#05070b,inset_0_1px_2px_rgba(255,255,255,0.4)] ${theme.btnBColor}`}
+              className={`h-3.5 w-3.5 -translate-y-0.5 rounded-full border border-black/60 shadow-[0_2px_0_#05070b,inset_0_1px_2px_rgba(255,255,255,0.42)] ${theme.btnBColor}`}
             />
           </div>
         </div>
-        {/* Front T-molding lip */}
         <div
           className="mt-1.5 h-[2px] w-full bg-gradient-to-r from-[#2c3849] via-[#5c6d82] to-[#2c3849] opacity-70"
           aria-hidden="true"
@@ -763,10 +739,10 @@ export function ArcadeCabinetCard({
         <div className="flex items-center justify-between gap-2 border border-[#1f2937] bg-[#080c12] px-2 py-1.5">
           {/* Twin glowing 25¢ coin-reject lamps */}
           <div className="flex items-center gap-1.5" aria-hidden="true">
-            <span className="inline-flex h-4 w-5 items-center justify-center border border-[#d99b43]/75 bg-[#36160b] font-mono text-[10px] font-bold leading-none text-[#f8c47a] shadow-[0_0_8px_rgba(217,115,67,0.45)]">
+            <span className="arcade-coin-slot inline-flex h-4 w-5 items-center justify-center rounded-[1px] font-mono text-[10px] font-bold leading-none text-[#f8c47a]">
               25
             </span>
-            <span className="inline-flex h-4 w-5 items-center justify-center border border-[#c75a4a]/65 bg-[#2a110a] font-mono text-[10px] font-bold leading-none text-[#f59d8d] shadow-[0_0_6px_rgba(199,90,74,0.35)]">
+            <span className="arcade-coin-slot inline-flex h-4 w-5 items-center justify-center rounded-[1px] font-mono text-[10px] font-bold leading-none text-[#f59d8d]">
               25
             </span>
             <span className="ml-0.5 h-2.5 w-2.5 rounded-full border border-[#3a4658] bg-[#161e29]" />
@@ -818,12 +794,8 @@ export function FlagshipMazeCabinet({
           className="absolute inset-x-0 top-0 h-[3px] rounded-t-sm bg-gradient-to-r from-[#d99b43] via-[#f7dfad] to-[#5ba4a4]"
           aria-hidden="true"
         />
-        <div className="relative flex flex-wrap items-center justify-between gap-2 overflow-hidden border border-[#eab867]/85 bg-gradient-to-r from-[#2c1d07] via-[#1c1306] to-[#0c1d21] px-3 py-1.5 shadow-[0_0_18px_rgba(217,155,67,0.22)]">
-          <div
-            className="pointer-events-none absolute inset-0 bg-gradient-to-b from-white/10 to-black/30"
-            aria-hidden="true"
-          />
-          <div className="relative flex flex-wrap items-center gap-2 font-mono text-[10px] font-semibold tracking-[0.16em]">
+        <div className="arcade-marquee-lightbox relative flex flex-wrap items-center justify-between gap-2 overflow-hidden border border-[#eab867]/80 px-3 py-2 shadow-[0_0_22px_rgba(217,155,67,0.22)]">
+          <div className="relative z-10 flex flex-wrap items-center gap-2 font-mono text-[10px] font-semibold tracking-[0.16em]">
             <span className="border border-[#eab867]/80 bg-[#2d1e07] px-1.5 py-0.5 text-[#fce3b2]">
               CABINET 06 · FLAGSHIP
             </span>
@@ -875,13 +847,13 @@ export function FlagshipMazeCabinet({
             <button
               type="button"
               onClick={onPlay}
-              className="border border-[#f7dfad] bg-[#d99b43] px-5 py-2 font-mono text-xs font-bold tracking-widest text-[#07090d] shadow-[0_0_14px_rgba(217,155,67,0.3)] transition-colors hover:bg-[#f0c06c]"
+              className="arcade-dome-btn-amber rounded-[6px] px-5 py-2 font-mono text-xs font-bold tracking-widest"
             >
               INSERT TOKEN · ENTER BLACKWOOD
             </button>
             {/* Mini glowing 25¢ deluxe slot */}
             <div className="hidden items-center gap-1.5 border border-[#2c3645] bg-[#070a0f] px-2 py-1 sm:inline-flex" aria-hidden="true">
-              <span className="inline-flex h-4 w-5 items-center justify-center border border-[#d99b43]/80 bg-[#36160b] font-mono text-[10px] font-bold leading-none text-[#f8c47a] shadow-[0_0_8px_rgba(217,115,67,0.45)]">
+              <span className="arcade-coin-slot inline-flex h-4 w-5 items-center justify-center rounded-[1px] font-mono text-[10px] font-bold leading-none text-[#f8c47a]">
                 25
               </span>
               <span className="font-mono text-[10px] text-[#9ee0d8]">FREE PLAY · 0212 CR</span>
@@ -894,25 +866,18 @@ export function FlagshipMazeCabinet({
           type="button"
           onClick={onPlay}
           aria-label="Launch Blackwood Maze cabinet"
-          className="hidden rounded-sm border border-[#3a3326] bg-[#05070a] p-1.5 text-left shadow-[inset_0_0_16px_rgba(0,0,0,0.95)] transition-colors hover:border-[#eab867] lg:block"
+          className="arcade-crt-well hidden !rounded-[12px] !p-1.5 text-left transition-colors hover:border-[#eab867] lg:block"
         >
-          <div className="relative aspect-[16/9] w-full overflow-hidden rounded-[7px] border border-[#2c3a4b] bg-[#04060a]">
+          <div className="arcade-crt-screen relative aspect-[16/9] w-full !rounded-[8px] border border-[#2c3a4b] bg-[#04060a]">
             <MiniCrtArtwork gameId="maze" />
-            <div
-              className="pointer-events-none absolute inset-0 bg-[repeating-linear-gradient(0deg,rgba(0,0,0,0.26)_0px,rgba(0,0,0,0.26)_1px,transparent_1px,transparent_3px)]"
-              aria-hidden="true"
-            />
-            <div
-              className="pointer-events-none absolute inset-0 bg-gradient-to-tr from-transparent via-white/[0.03] to-white/[0.12]"
-              aria-hidden="true"
-            />
+            <div className="arcade-crt-glass pointer-events-none absolute inset-0" aria-hidden="true" />
           </div>
         </button>
       </div>
 
       {/* Deluxe Control Shelf Trim */}
       <div
-        className="flex items-center justify-between border-2 border-[#463a26] bg-gradient-to-b from-[#1f1c16] to-[#101218] px-4 py-1.5 shadow-[0_6px_14px_rgba(0,0,0,0.65)]"
+        className="arcade-control-deck flex items-center justify-between border-2 border-[#463a26] px-4 py-1.5 shadow-[0_6px_14px_rgba(0,0,0,0.68)]"
         aria-hidden="true"
       >
         <div className="flex items-center gap-3">
@@ -1043,32 +1008,23 @@ export function UnpluggedCabinet09Card({
         </div>
         {/* Speaker grille louver bar */}
         <div
-          className="mt-1 flex items-center justify-between gap-2 px-2 py-0.5"
+          className="mt-1 flex items-center justify-between gap-2 px-1.5 py-0.5"
           aria-hidden="true"
         >
-          <div className="flex flex-1 gap-[3px]">
-            {Array.from({ length: 10 }, (_, i) => (
-              <span key={i} className="h-1 flex-1 bg-[#06090d]" />
-            ))}
-          </div>
+          <div className="arcade-speaker-grille h-2.5 flex-1 rounded-[1px] border border-[#1a222e]" />
           <span
             className={`h-1.5 w-1.5 rounded-full transition-colors ${
               flickering ? 'bg-[#9ee0d8] shadow-[0_0_6px_#9ee0d8]' : 'bg-[#2a3442]'
             }`}
           />
-          <div className="flex flex-1 gap-[3px]">
-            {Array.from({ length: 10 }, (_, i) => (
-              <span key={i} className="h-1 flex-1 bg-[#06090d]" />
-            ))}
-          </div>
+          <div className="arcade-speaker-grille h-2.5 flex-1 rounded-[1px] border border-[#1a222e]" />
         </div>
       </div>
 
       {/* 2. RECESSED DEAD CRT WITH AUTONOMOUS GHOST FLICKER */}
-      <div className="relative mx-2 border-x-2 border-[#232c38] bg-[#090c12] px-2.5 pt-2 pb-2.5 shadow-[inset_0_8px_16px_rgba(0,0,0,0.85)]">
-        {/* Molded black CRT bezel */}
-        <div className="relative rounded-sm border border-[#1d2531] bg-[#040609] p-1.5 shadow-[inset_0_0_14px_rgba(0,0,0,0.95)]">
-          <div className="relative aspect-[16/9] w-full overflow-hidden rounded-[6px] border border-[#1f2937] bg-[#030508]">
+      <div className="relative mx-2 border-x-2 border-[#232c38] bg-[#090c12] px-2 pt-2 pb-2.5 shadow-[inset_0_8px_16px_rgba(0,0,0,0.85)]">
+        <div className="arcade-crt-well !rounded-[10px] !p-1">
+          <div className="arcade-crt-screen relative aspect-[16/9] w-full !rounded-[7px] border border-[#1f2937] bg-[#030508]">
             {flickering ? (
               <>
                 <MiniCrtArtwork gameId="drive" />
@@ -1089,14 +1045,12 @@ export function UnpluggedCabinet09Card({
               </>
             ) : (
               <div className="relative flex h-full w-full flex-col items-center justify-center overflow-hidden bg-[radial-gradient(circle_at_50%_42%,#101822_0%,#05070b_70%)] px-2 text-center">
-                {/* Faint static reflection */}
                 <span className="font-mono text-[10px] tracking-[0.2em] text-[#5c6d82]">
                   △ · ∞ · ◈
                 </span>
                 <span className="mt-1 font-mono text-[10px] text-[#7c8a9b]">
                   TUBE WARM · NO POWER
                 </span>
-                {/* Masking-tape "UNPLUGGED" strip tilted slightly across dead glass */}
                 <div
                   className="pointer-events-none mt-2 -rotate-2 border border-[#b59c6b]/50 bg-[#2a2418]/90 px-2.5 py-0.5 font-mono text-[10px] font-bold tracking-[0.18em] text-[#e3cfa2] shadow-xs"
                   aria-hidden="true"
@@ -1106,15 +1060,8 @@ export function UnpluggedCabinet09Card({
               </div>
             )}
 
-            {/* Scanlines & curved glass sheen */}
-            <div
-              className="pointer-events-none absolute inset-0 bg-[repeating-linear-gradient(0deg,rgba(0,0,0,0.34)_0px,rgba(0,0,0,0.34)_1px,transparent_1px,transparent_3px)]"
-              aria-hidden="true"
-            />
-            <div
-              className="pointer-events-none absolute inset-0 bg-gradient-to-tr from-transparent via-white/[0.02] to-white/[0.09]"
-              aria-hidden="true"
-            />
+            {/* Non-warping CRT glass optics */}
+            <div className="arcade-crt-glass pointer-events-none absolute inset-0" aria-hidden="true" />
           </div>
         </div>
         {/* Matching instruction card strip under dead CRT glass */}
@@ -1128,7 +1075,7 @@ export function UnpluggedCabinet09Card({
       </div>
 
       {/* 3. DUSTY CONTROL DECK & UNLOCK PROGRESS STRIP */}
-      <div className="relative z-10 border-2 border-[#2a3442] bg-gradient-to-b from-[#141922] to-[#0b0e14] px-3 py-2 shadow-[0_6px_12px_rgba(0,0,0,0.65)]">
+      <div className="arcade-control-deck relative z-10 border-2 border-[#2a3442] px-3 py-2 shadow-[0_6px_12px_rgba(0,0,0,0.65)]">
         <div className="flex items-center justify-between gap-2">
           {/* Unlit joystick */}
           <div className="flex items-center gap-1.5" aria-hidden="true">

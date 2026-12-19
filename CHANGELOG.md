@@ -2,6 +2,19 @@
 
 All version numbers track `src/config/appRelease.ts`. Save schema versions are tracked separately (`SAVE_SCHEMA_VERSION = 2`).
 
+## v1.47.4 — Interface Refinement (2026-12-18)
+- Consolidated shared UI design tokens in `src/index.css`: `--hud-scale`, `--space-panel-*`, `--btn-h-*` (`sm`, `md`, `touch`), `--panel-max-desktop`/`--panel-max-wide`, and `--motion-*` easing curves.
+- Added high-visibility micro-text readability floor lifting sub-11px gameplay labels (`9px`/`10px` → `0.72rem`) when High Visibility is enabled, while preserving existing reading-scale tiers and dyslexia-friendly font mode.
+- Verified responsive overlay patterns, focus traps (`useFocusTrap`), Escape handling, SignalOS mobile full-screen app workspace (no dragging required on phones), Caseboard list-based `cards` alternative alongside the visual web, and aspect-locked responsive Puzzle Workbench & Orbit Arcade canvases.
+
+## v1.47.3 — Desktop Cinematic Edition (2026-12-18)
+- Created pure Node-safe desktop input & viewport module `src/logic/desktopInput.ts` with rebindable keybindings (`DEFAULT_KEY_BINDINGS`, `resolveKeyBindings`, `matchesKeyBinding`), multi-device prompt labels (`getInputPromptSpec`), and desktop shell profiles covering `1366×768`, `1920×1080`, `2560×1440`, `3840×2160`, and `3440×1440` ultrawide.
+- Extended the single unified `src/hooks/useGamepad.ts` hook (no duplicate controller hook) with `select`, `triggerLeft`, `triggerRight`, custom `buttonMap` remapping, `onDisconnect` callback, and a `connectedRef`-guarded RAF loop preventing teardown churn on plug/unplug.
+- Wired `useGamepad` into `ExplorationStage.tsx` (left-stick movement, right-stick flashlight/look aiming, interact, lamp, radio, pulse, camera shutter, journal, pause, and disconnect notice) and `ArcadeScreen.tsx` (stick movement, confirm/action, pause, back across Orbit Arcade cabinets).
+- Upgraded `ExplorationHUD.tsx` with browser Fullscreen toggle (`fullscreenchange`-synced safe exit), clickable Pause button, dynamic input-device prompt labels (keyboard/gamepad/touch), `hudScale` scaling, and `immersiveHud` idle dimming.
+- Added backward-compatible `hudScale`, `immersiveHud`, `gamepadDeadZone`, `gamepadSensitivity`, and `keyBindings` fields to `AccessibilitySettings` (`src/types/game.ts`, `src/state/gameReducer.ts`) plus a **Desktop HUD & Controller** settings panel inside `Overlays.tsx`.
+- Added `docs/DESKTOP_UI_REPORT_V147.md` and Suite 51 regression checks.
+
 ## v1.47.2 — Pocket Blackwood (2026-12-18)
 - Added viewport & input-capability hook `src/hooks/useDeviceProfile.ts` reading `visualViewport`, orientation, `pointer: coarse`, `navigator.maxTouchPoints`, and short-height detection (`height <= 500`) so mobile landscape retains touch controls.
 - Rebuilt `src/components/exploration/TouchControls.tsx` into **Touch Controls 2.0**: 96×96 virtual joystick with 44×44 thumb puck, pointer capture & multi-touch isolation, deadzone (`0.18`) & sensitivity scaling, left/right-handed flip toggle, safe-area inset primary contextual Interact button (`>= 48px`), and guaranteed input release on `pointerup`/`pointercancel`/`lostpointercapture`/`blur`/`visibilitychange`/`orientationchange`/`resize`/modal block.

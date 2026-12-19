@@ -266,6 +266,31 @@ service cloud.firestore {
         data.updatedAt == request.time;
     }
 
+    // Validation blueprint: ArcadeScore (immutable public zero-PII arcade leaderboard entry)
+    function isValidArcadeScore(data) {
+      return data.keys().hasAll(['gameId', 'initials', 'score', 'createdAt']) &&
+        data.keys().hasOnly(['gameId', 'initials', 'score', 'createdAt']) &&
+        data.gameId in [
+          'maze',
+          'runner',
+          'breakout',
+          'pong',
+          'snake',
+          'fisher',
+          'defender',
+          'nullascii',
+          'drive',
+          'teaser'
+        ] &&
+        data.initials is string &&
+        data.initials.size() == 3 &&
+        data.initials.matches('^[A-Z0-9]{3}$') &&
+        data.score is int &&
+        data.score >= 0 &&
+        data.score <= 999999 &&
+        data.createdAt == request.time;
+    }
+
     match /telemetry_events/{eventId} {
       allow get: if isAdmin() && isValidId(eventId);
       allow list: if isAdmin();
@@ -301,7 +326,7 @@ service cloud.firestore {
 
     match /world_signals/{signalId} {
       allow get: if isValidId(signalId);
-      allow list: if resource.data.createdAt is timestamp;
+      allow list: if isAdmin() || (request.query.limit != null && request.query.limit <= 2000);
       allow create: if isValidId(signalId) && isValidWorldSignal(incoming());
       allow update: if false;
       allow delete: if isAdmin() && isValidId(signalId);
@@ -326,6 +351,14 @@ service cloud.firestore {
           'updatedAt'
         ]);
       allow delete: if isSignedIn() && isValidId(userId) && userId == request.auth.uid;
+    }
+
+    match /arcade_scores/{entryId} {
+      allow get: if isValidId(entryId);
+      allow list: if isAdmin() || (request.query.limit != null && request.query.limit <= 100);
+      allow create: if isValidId(entryId) && isValidArcadeScore(incoming());
+      allow update: if false;
+      allow delete: if isAdmin() && isValidId(entryId);
     }
   }
 }

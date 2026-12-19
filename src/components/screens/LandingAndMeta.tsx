@@ -312,10 +312,10 @@ export function LandingScreen({
     Boolean(onJumpToSharedEpisode);
 
   return (
-    <section className="mx-auto flex min-h-[calc(100dvh-56px)] max-w-[1360px] flex-col justify-between gap-2.5 px-3 py-2.5 sm:gap-3.5 sm:px-6 sm:py-3.5 lg:gap-4 lg:px-8 lg:py-4 viewport-lock-lg">
+    <section className="mx-auto flex min-h-[calc(100dvh-56px)] max-w-[1360px] flex-col justify-between gap-3 px-3 pt-2.5 pb-5 sm:gap-4 sm:px-6 sm:pt-3.5 sm:pb-6 lg:gap-4 lg:px-8 lg:pt-4 lg:pb-6">
       {/* Compact utility & feature meta row */}
-      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[#1a222d] pb-2 sm:gap-3 sm:pb-2.5">
-        <div className="flex min-w-0 flex-wrap items-center gap-2 font-mono text-[10px] tracking-[0.14em] text-[#939fae] sm:gap-3 sm:text-xs sm:tracking-[0.18em]">
+      <div className="relative z-10 flex shrink-0 flex-col gap-2 border-b border-[#1a222d] pb-2.5 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-3 sm:pb-2.5">
+        <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 font-mono text-[10px] tracking-[0.14em] text-[#939fae] sm:gap-3 sm:text-xs sm:tracking-[0.18em]">
           <span className="truncate">
             DARK SERIES <span className="text-[#d99b43]">·</span> SIGNAL 1986
           </span>
@@ -328,23 +328,25 @@ export function LandingScreen({
             </span>
           )}
         </div>
-        <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+        <div className="flex w-full min-w-0 flex-wrap items-center gap-1.5 sm:w-auto sm:flex-nowrap sm:shrink-0 sm:gap-2">
           <PWAInstallButton compact />
           {onOpenGlobalMap && (
             <button
               type="button"
               onClick={onOpenGlobalMap}
-              className="inline-flex min-h-[44px] items-center gap-1.5 whitespace-nowrap border border-[#253040] bg-[#0c1118] px-2.5 py-1 font-mono text-[10px] tabular-nums text-[#cbd5e1] transition-colors touch-manipulation hover:border-[#5ce1d4] hover:text-[#f0f4f8] sm:min-h-[34px] sm:px-3 sm:py-1.5 sm:text-[11px]"
+              aria-label="Global Signal Network"
+              className="inline-flex min-h-[44px] min-w-0 flex-1 items-center justify-center gap-1.5 whitespace-nowrap border border-[#253040] bg-[#0c1118] px-2.5 py-1 font-mono text-[10px] tabular-nums text-[#cbd5e1] transition-colors touch-manipulation hover:border-[#5ce1d4] hover:text-[#f0f4f8] sm:min-h-[34px] sm:flex-none sm:px-3 sm:py-1.5 sm:text-[11px]"
             >
               <Globe2 className="h-3.5 w-3.5 shrink-0 text-[#5ce1d4]" />
-              <span>
-                Global Relays
+              <span className="truncate">
+                <span className="hidden sm:inline">Global Signal Network</span>
+                <span className="sm:hidden">Signal Network</span>
                 {relaySummary && relaySummary.liveCount > 0
                   ? ` · ${relaySummary.liveCount} live`
                   : relaySummary && relaySummary.recentCount > 0
-                  ? ` · ${relaySummary.recentCount} active`
+                  ? ` · ${relaySummary.recentCount}`
                   : relaySummary && relaySummary.countriesCount > 0
-                  ? ` · ${relaySummary.countriesCount} region${relaySummary.countriesCount === 1 ? '' : 's'}`
+                  ? ` · ${relaySummary.countriesCount}`
                   : ''}
               </span>
             </button>
@@ -352,17 +354,17 @@ export function LandingScreen({
           <button
             type="button"
             onClick={onOpenSettings}
-            className="inline-flex min-h-[44px] items-center gap-1.5 whitespace-nowrap border border-[#253040] bg-[#0c1118] px-2.5 py-1 font-mono text-[10px] text-[#cbd5e1] transition-colors touch-manipulation hover:border-[#d99b43] hover:text-[#f0f4f8] sm:min-h-[34px] sm:px-3 sm:py-1.5 sm:text-[11px]"
+            className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1.5 whitespace-nowrap border border-[#253040] bg-[#0c1118] px-3 py-1 font-mono text-[10px] text-[#cbd5e1] transition-colors touch-manipulation hover:border-[#d99b43] hover:text-[#f0f4f8] sm:min-h-[34px] sm:px-3 sm:py-1.5 sm:text-[11px]"
           >
             <SlidersHorizontal className="h-3.5 w-3.5 shrink-0 text-[#d99b43]" />
-            Settings
+            <span>Settings</span>
           </button>
         </div>
       </div>
 
       {/* Main 2-column viewport-scaled hero */}
-      <div className="grid min-h-0 flex-1 items-stretch gap-3 sm:gap-5 lg:grid-cols-[1.12fr_1fr] lg:gap-10">
-        <div className="relative aspect-[16/9] min-h-[205px] w-full overflow-hidden border border-[#1f2733] lg:aspect-auto lg:h-full lg:min-h-[280px]">
+      <div className="grid flex-1 items-center gap-4 sm:gap-6 lg:grid-cols-[1.1fr_1fr] lg:gap-10">
+        <div className="relative aspect-[16/9] min-h-[205px] w-full overflow-hidden border border-[#1f2733] lg:max-h-[540px] lg:min-h-[300px]">
           <div className={`h-full w-full ${settingsReducedMotion ? '' : 'title-living-drift'}`}>
             <CoverArt />
           </div>
@@ -456,7 +458,7 @@ export function LandingScreen({
           </div>
         </div>
 
-        <div className="flex min-h-0 flex-col justify-center space-y-2.5 py-0.5 sm:space-y-3.5 sm:py-1 lg:space-y-4">
+        <div className="flex min-w-0 flex-col justify-center space-y-2.5 py-0.5 sm:space-y-3 lg:space-y-3.5">
           {sharedEp && (
             <div className="flex items-start justify-between gap-2.5 border border-[#2f4255] bg-[#0b131d] px-3 py-2.5 sm:px-3.5">
               <div className="min-w-0 flex-1 space-y-1">
@@ -592,49 +594,86 @@ export function LandingScreen({
             <button
               type="button"
               onClick={onOpenSignalRunTeaser}
-              className="group relative flex w-full items-center justify-between gap-3 overflow-hidden border border-[#e8ac4e]/45 bg-gradient-to-r from-[#131922] via-[#0c1820] to-[#171209] px-3.5 py-2.5 text-left transition-all touch-manipulation hover:border-[#f7cf80] hover:from-[#16202b] hover:to-[#21180b]"
+              className="arcade-cabinet-shell group relative flex w-full flex-col gap-2.5 overflow-hidden rounded-[10px] p-2.5 text-left transition-all touch-manipulation hover:border-[#f4cf8b]/75 sm:flex-row sm:items-center sm:justify-between sm:gap-3.5 sm:p-3"
             >
-              <div className="flex min-w-0 items-center gap-3">
-                <div className="relative flex h-10 w-14 shrink-0 items-center justify-center overflow-hidden border border-[#70c7c4]/40 bg-[#05090f]">
+              {/* Recessed Miniature Curved CRT Monitor Well */}
+              <div className="w-full shrink-0 rounded-[12px] border border-[#243244] bg-[#030509] p-1 shadow-[inset_0_3px_12px_rgba(0,0,0,0.95)] sm:w-[132px]">
+                <div className="relative h-[78px] w-full overflow-hidden rounded-[9px] bg-[#050911] sm:h-[70px]">
                   <svg
-                    viewBox="0 0 56 32"
+                    viewBox="0 0 180 90"
                     className="h-full w-full"
                     aria-hidden="true"
+                    preserveAspectRatio="xMidYMid slice"
                   >
+                    <defs>
+                      <linearGradient id="promoSky" x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="0%" stopColor="#040812" />
+                        <stop offset="100%" stopColor="#122133" />
+                      </linearGradient>
+                    </defs>
+                    <rect width="180" height="90" fill="url(#promoSky)" />
+                    <circle cx="144" cy="24" r="14" fill="#f4cf8b" fillOpacity="0.16" />
+                    <circle cx="144" cy="24" r="5" fill="#fff0cc" fillOpacity="0.68" />
+                    <path d="M158 68 L161 28 L164 68" fill="none" stroke="#1f3249" strokeWidth="1.5" />
+                    <circle cx="161" cy="26" r="2.2" fill="#d86655" className="arcade-arc-flicker" />
                     <path
-                      d="M2 16 C8 16, 11 8, 16 8 C21 8, 23 24, 28 24 C33 24, 35 6, 40 6 C45 6, 48 16, 54 16"
-                      fill="none"
-                      stroke="#e8ac4e"
-                      strokeWidth="2.2"
-                      strokeLinecap="round"
-                      className="arcade-neon-breath"
+                      d="M0 68 L14 48 L24 68 L38 42 L52 68 L68 50 L84 68 L100 44 L116 68 L134 50 L150 68 L168 46 L180 68 Z"
+                      fill="#0a1522"
                     />
-                    <path
-                      d="M2 16 C12 16, 16 12, 24 12 C32 12, 36 20, 44 20 C48 20, 50 16, 54 16"
-                      fill="none"
-                      stroke="#70c7c4"
-                      strokeOpacity="0.65"
-                      strokeWidth="1.2"
-                      strokeLinecap="round"
-                    />
+                    <rect x="0" y="68" width="180" height="22" fill="#080f18" />
+                    <line x1="0" y1="68" x2="180" y2="68" stroke="#5ce1d4" strokeOpacity="0.72" strokeWidth="1.3" />
+                    <g className="arcade-road-scroll">
+                      <line x1="-10" y1="78" x2="10" y2="78" stroke="#d99b43" strokeOpacity="0.72" strokeWidth="2" />
+                      <line x1="34" y1="78" x2="54" y2="78" stroke="#d99b43" strokeOpacity="0.72" strokeWidth="2" />
+                      <line x1="78" y1="78" x2="98" y2="78" stroke="#d99b43" strokeOpacity="0.72" strokeWidth="2" />
+                      <line x1="122" y1="78" x2="142" y2="78" stroke="#d99b43" strokeOpacity="0.72" strokeWidth="2" />
+                      <line x1="166" y1="78" x2="186" y2="78" stroke="#d99b43" strokeOpacity="0.72" strokeWidth="2" />
+                    </g>
+                    {/* Fracture */}
+                    <polygon points="74,68 79,54 85,61 91,50 97,68" fill="#5ce1d4" fillOpacity="0.34" stroke="#9ee0d8" strokeWidth="1.3" />
+                    {/* Overhead Static Arc */}
+                    <path d="M126 42 L134 34 L142 46 L150 35 L158 44" fill="none" stroke="#ffaea0" strokeWidth="1.8" className="arcade-arc-flicker" />
+                    {/* 86.6 Amber Shard */}
+                    <g transform="translate(110, 32)" className="arcade-shard-bob">
+                      <circle cx="0" cy="0" r="10" fill="#d99b43" fillOpacity="0.22" />
+                      <polygon points="0,-7.5 6.5,0 0,7.5 -6.5,0" fill="#fff0cc" stroke="#d99b43" strokeWidth="1" />
+                    </g>
+                    {/* Leaping Runner */}
+                    <g transform="translate(46, 62)" className="arcade-runner-hop">
+                      <path d="M-4 -18 C-11 -19, -16 -14, -22 -15" fill="none" stroke="#5ce1d4" strokeWidth="2.2" strokeLinecap="round" />
+                      <line x1="-1" y1="-8" x2="-6" y2="0" stroke="#f0f4f8" strokeWidth="2.1" />
+                      <line x1="1" y1="-8" x2="6" y2="-1" stroke="#f0f4f8" strokeWidth="2.1" />
+                      <rect x="-3" y="-18" width="6" height="10" fill="#1b2c40" stroke="#f0f4f8" strokeWidth="1" />
+                      <circle cx="0" cy="-22" r="3.4" fill="#0e1724" stroke="#f0f4f8" strokeWidth="1" />
+                    </g>
                   </svg>
+                  <div aria-hidden="true" className="arcade-crt-glass pointer-events-none absolute inset-0" />
+                  <span className="arcade-blink-prompt pointer-events-none absolute top-1 left-2 font-mono text-[8px] font-bold tracking-[0.14em] text-[#fce3ad]">
+                    86.6 FM
+                  </span>
+                  <span className="pointer-events-none absolute right-2 bottom-1 font-mono text-[8px] tracking-[0.1em] text-[#7ae6db]">
+                    3 ROUNDS
+                  </span>
                 </div>
-                <div className="min-w-0">
-                  <p className="font-mono text-[10px] tracking-[0.16em] text-[#70c7c4] uppercase">
+              </div>
+
+              <div className="flex min-w-0 flex-1 items-center justify-between gap-3">
+                <div className="min-w-0 space-y-0.5">
+                  <p className="font-mono text-[9px] font-semibold tracking-[0.14em] text-[#7ae6db] uppercase sm:text-[10px]">
                     Instant Play · 30s Mini-Game
                   </p>
-                  <p className="truncate font-display text-base font-semibold text-[#f8fafc] group-hover:text-[#f7cf80]">
-                    Play Signal Runner · 3 Rounds
+                  <p className="arcade-marquee-title font-display text-lg font-bold leading-tight tracking-[0.06em] text-[#fff2d4] group-hover:text-[#fde6a6] sm:text-xl">
+                    SIGNAL RUNNER
                   </p>
-                  <p className="truncate text-[11px] text-[#9fb0c2]">
+                  <p className="line-clamp-2 text-[11px] leading-snug text-[#a9b9ca] sm:truncate">
                     Jump fractures, duck static arcs &amp; grab amber 86.6 fragments
                   </p>
                 </div>
+                <span className="arcade-dome-btn-amber inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1.5 rounded-[8px] px-4 py-2 font-mono text-[10px] font-bold tracking-[0.14em] uppercase sm:min-h-[42px]">
+                  Play
+                  <ArrowRight className="h-3.5 w-3.5" />
+                </span>
               </div>
-              <span className="inline-flex min-h-[34px] shrink-0 items-center gap-1.5 border border-[#e8ac4e]/60 bg-[#e8ac4e]/15 px-3 py-1 font-mono text-[10px] font-semibold tracking-[0.14em] text-[#f7cf80] uppercase transition-colors group-hover:bg-[#e8ac4e] group-hover:text-[#07090d]">
-                Play
-                <ArrowRight className="h-3 w-3" />
-              </span>
             </button>
           )}
 
@@ -700,12 +739,12 @@ export function LandingScreen({
           </div>
         </section>
 
-        <footer className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 font-mono text-[10px] tracking-wider text-[#667282]">
+        <footer className="flex flex-col gap-0.5 font-mono text-[10px] tracking-wider text-[#667282] sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-x-2">
           <span className="xl:hidden">15 EPISODES · 15 PUZZLES · 9 ARCADE · 6 ENDINGS</span>
           <span className="hidden xl:inline">
             Copyright © 2026 Lawi Osino Odera. All Rights Reserved.
           </span>
-          <span>
+          <span className="truncate">
             {topRelayNode
               ? `${topRelayNode.city}, ${topRelayNode.countryCode}${topRelayEp ? ` · ${topRelayEp.code}` : ''} · `
               : ''}

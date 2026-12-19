@@ -292,6 +292,12 @@ export interface AccessibilitySettings {
   psychIntensity?: PsychologicalIntensityPreset;
   psychEffects?: PsychologicalEffectToggles;
   broadcastLocation?: boolean;
+  /** v1.47.3 Desktop Cinematic Edition preferences (all optional for full save compatibility). */
+  hudScale?: number;
+  immersiveHud?: boolean;
+  gamepadDeadZone?: number;
+  gamepadSensitivity?: number;
+  keyBindings?: Partial<Record<'moveUp' | 'moveDown' | 'moveLeft' | 'moveRight' | 'interact' | 'flashlight' | 'radio' | 'pulse' | 'camera' | 'pause', string>>;
 }
 
 export interface StatDelta {

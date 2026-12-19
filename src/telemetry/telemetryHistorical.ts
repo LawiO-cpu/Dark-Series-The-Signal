@@ -1055,7 +1055,25 @@ export function buildHourlyHeatmapProfile(params: {
   return { slots, isAggregateProfile: true };
 }
 
-export type GlobalRelayRange = '24h' | '30d' | 'all';
+export type GlobalRelayRange = 'live' | '24h' | '7d' | '30d' | 'all';
+
+export type RelaySourceStatus =
+  | 'both'
+  | 'live_only'
+  | 'archive_only'
+  | 'archive_unavailable'
+  | 'both_unavailable'
+  | 'cached'
+  | 'empty';
+
+export interface RelayTimelinePoint {
+  key: string;
+  label: string;
+  count: number;
+  cumulativeCount: number;
+  activeHubs: number;
+  hubIds: string[];
+}
 
 export interface GlobalRelayNode {
   id: string;
@@ -1069,7 +1087,9 @@ export interface GlobalRelayNode {
   recentCount: number;
   historicalCount: number;
   topEpisode: string;
+  firstSeenAt?: string;
   lastSeenAt: string;
+  archiveStatus?: 'live' | 'recent_24h' | 'archived';
 }
 
 export interface GlobalRelayMapData {
@@ -1079,7 +1099,18 @@ export interface GlobalRelayMapData {
   historicalCount: number;
   countriesCount: number;
   nodes: GlobalRelayNode[];
-  source: 'hybrid' | 'express' | 'cloud';
+  source: 'hybrid' | 'express' | 'cloud' | 'none';
+  sourceStatus: RelaySourceStatus;
+  archiveError?: string | null;
+  totalBuckets: number;
+  displayedBuckets: number;
+  truncated: boolean;
+  totalFetchedBeacons: number;
+  hasMoreArchive: boolean;
+  earliestSeenAt?: string | null;
+  latestSeenAt?: string | null;
+  timelineDaily: RelayTimelinePoint[];
+  timelineMonthly: RelayTimelinePoint[];
   range: GlobalRelayRange;
 }
 
@@ -1104,12 +1135,59 @@ export function makeRelayBucketId(countryCode: string, city: string, lat: number
   return `${countryCode.toUpperCase()}_${safeCity}_${roundCoarseCoord(lat).toFixed(1)}_${roundCoarseCoord(lng).toFixed(1)}`;
 }
 
+function buildTimelineSeries(
+  entries: Array<{ createdMs: number; hubId: string }>,
+  granularity: 'daily' | 'monthly',
+): RelayTimelinePoint[] {
+  if (entries.length === 0) return [];
+  const sorted = [...entries].sort((a, b) => a.createdMs - b.createdMs);
+  const buckets = new Map<string, { count: number; hubs: Set<string> }>();
+  for (const e of sorted) {
+    const iso = new Date(e.createdMs).toISOString();
+    const key = granularity === 'daily' ? iso.slice(0, 10) : iso.slice(0, 7);
+    let rec = buckets.get(key);
+    if (!rec) {
+      rec = { count: 0, hubs: new Set<string>() };
+      buckets.set(key, rec);
+    }
+    rec.count += 1;
+    rec.hubs.add(e.hubId);
+  }
+  let cumulativeCount = 0;
+  const cumulativeHubs = new Set<string>();
+  const out: RelayTimelinePoint[] = [];
+  for (const [key, rec] of Array.from(buckets.entries()).sort((a, b) => a[0].localeCompare(b[0]))) {
+    cumulativeCount += rec.count;
+    for (const h of rec.hubs) cumulativeHubs.add(h);
+    const label =
+      granularity === 'daily'
+        ? key.slice(5)
+        : new Date(`${key}-01T00:00:00Z`).toLocaleDateString('en-US', {
+            month: 'short',
+            year: '2-digit',
+            timeZone: 'UTC',
+          });
+    out.push({
+      key,
+      label,
+      count: rec.count,
+      cumulativeCount,
+      activeHubs: cumulativeHubs.size,
+      hubIds: Array.from(cumulativeHubs),
+    });
+  }
+  return out;
+}
+
 export function buildGlobalRelayMapFromBeacons(params: {
   expressNodes?: GlobalRelayNode[];
   expressLiveCount?: number;
   beacons: WorldSignalBeaconInput[];
   expressOk?: boolean;
   cloudOk?: boolean;
+  archiveError?: string | null;
+  hasMoreArchive?: boolean;
+  maxDisplayedNodes?: number;
   range?: GlobalRelayRange;
   nowMs?: number;
 }): GlobalRelayMapData {
@@ -1119,14 +1197,21 @@ export function buildGlobalRelayMapFromBeacons(params: {
     beacons,
     expressOk = false,
     cloudOk = false,
+    archiveError = null,
+    hasMoreArchive = false,
+    maxDisplayedNodes = 800,
     range = 'all',
     nowMs = Date.now(),
   } = params;
 
   const recentCutoffMs = nowMs - 86_400_000;
   const rangeCutoffMs =
-    range === '24h'
+    range === 'live'
+      ? nowMs - 90_000
+      : range === '24h'
       ? recentCutoffMs
+      : range === '7d'
+      ? nowMs - 7 * 86_400_000
       : range === '30d'
       ? nowMs - 30 * 86_400_000
       : 0;
@@ -1139,6 +1224,8 @@ export function buildGlobalRelayMapFromBeacons(params: {
     const live = n.liveCount || 0;
     const recent = Math.max(n.recentCount || 0, live);
     const historical = Math.max(n.historicalCount || 0, recent);
+    const lastSeenAt = n.lastSeenAt || new Date(nowMs).toISOString();
+    const firstSeenAt = n.firstSeenAt || lastSeenAt;
     merged.set(n.id, {
       ...n,
       countryCode: cc || n.countryCode,
@@ -1147,6 +1234,9 @@ export function buildGlobalRelayMapFromBeacons(params: {
       liveCount: live,
       recentCount: recent,
       historicalCount: historical,
+      firstSeenAt,
+      lastSeenAt,
+      archiveStatus: live > 0 ? 'live' : recent > 0 ? 'recent_24h' : 'archived',
     });
   }
 
@@ -1155,17 +1245,24 @@ export function buildGlobalRelayMapFromBeacons(params: {
     {
       count24h: number;
       countTotal: number;
+      firstMs: number;
       lastMs: number;
       ep: string;
       region?: string;
     }
   >();
 
+  const timelineEntries: Array<{ createdMs: number; hubId: string }> = [];
+  let earliestMs: number | null = null;
+  let latestMs: number | null = null;
+
   for (const b of beacons) {
     if (!b.countryCode || !b.city || typeof b.lat !== 'number' || typeof b.lng !== 'number') {
       continue;
     }
     const createdMs = typeof b.createdAtMs === 'number' && Number.isFinite(b.createdAtMs) ? b.createdAtMs : nowMs;
+    if (earliestMs === null || createdMs < earliestMs) earliestMs = createdMs;
+    if (latestMs === null || createdMs > latestMs) latestMs = createdMs;
     if (rangeCutoffMs > 0 && createdMs < rangeCutoffMs) continue;
 
     const cc = b.countryCode.trim().toUpperCase();
@@ -1175,11 +1272,14 @@ export function buildGlobalRelayMapFromBeacons(params: {
     const is24h = createdMs >= recentCutoffMs;
     const resolvedRegion = resolveReadableRegion(b.region, cc, undefined, b.city);
 
+    timelineEntries.push({ createdMs, hubId: id });
+
     const prev = cloudBuckets.get(id);
     if (prev) {
       prev.countTotal += 1;
       if (is24h) prev.count24h += 1;
       if (!prev.region && resolvedRegion) prev.region = resolvedRegion;
+      if (createdMs < prev.firstMs) prev.firstMs = createdMs;
       if (createdMs > prev.lastMs) {
         prev.lastMs = createdMs;
         prev.ep = b.episodeId || prev.ep;
@@ -1188,6 +1288,7 @@ export function buildGlobalRelayMapFromBeacons(params: {
       cloudBuckets.set(id, {
         count24h: is24h ? 1 : 0,
         countTotal: 1,
+        firstMs: createdMs,
         lastMs: createdMs,
         ep: b.episodeId || 's1e1',
         region: resolvedRegion,
@@ -1195,6 +1296,7 @@ export function buildGlobalRelayMapFromBeacons(params: {
     }
 
     if (!merged.has(id)) {
+      const iso = new Date(createdMs).toISOString();
       merged.set(id, {
         id,
         countryCode: cc,
@@ -1207,7 +1309,9 @@ export function buildGlobalRelayMapFromBeacons(params: {
         recentCount: is24h ? 1 : 0,
         historicalCount: 1,
         topEpisode: b.episodeId || 's1e1',
-        lastSeenAt: new Date(createdMs).toISOString(),
+        firstSeenAt: iso,
+        lastSeenAt: iso,
+        archiveStatus: is24h ? 'recent_24h' : 'archived',
       });
     }
   }
@@ -1225,31 +1329,65 @@ export function buildGlobalRelayMapFromBeacons(params: {
     if (!existing.region && info.region) {
       existing.region = info.region;
     }
-    const existingMs = Date.parse(existing.lastSeenAt) || 0;
-    if (info.lastMs > existingMs) {
+    const existingFirstMs = Date.parse(existing.firstSeenAt || existing.lastSeenAt) || info.firstMs;
+    if (info.firstMs < existingFirstMs) {
+      existing.firstSeenAt = new Date(info.firstMs).toISOString();
+    }
+    const existingLastMs = Date.parse(existing.lastSeenAt) || 0;
+    if (info.lastMs > existingLastMs) {
       existing.lastSeenAt = new Date(info.lastMs).toISOString();
       existing.topEpisode = info.ep;
     }
+    existing.archiveStatus =
+      existing.liveCount > 0
+        ? 'live'
+        : existing.recentCount > 0
+        ? 'recent_24h'
+        : 'archived';
   }
 
   const filtered = Array.from(merged.values()).filter((n) => {
+    if (range === 'live') return n.liveCount > 0;
     if (range === '24h') return n.liveCount > 0 || n.recentCount > 0;
+    if (range === '7d' || range === '30d') {
+      const lastMs = Date.parse(n.lastSeenAt) || 0;
+      return n.liveCount > 0 || n.recentCount > 0 || (lastMs >= rangeCutoffMs && n.historicalCount > 0);
+    }
     return n.liveCount > 0 || n.recentCount > 0 || n.historicalCount > 0;
   });
 
-  const nodes = filtered
-    .sort((a, b) => {
-      if (b.liveCount !== a.liveCount) return b.liveCount - a.liveCount;
-      if (b.recentCount !== a.recentCount) return b.recentCount - a.recentCount;
-      if (b.historicalCount !== a.historicalCount) return b.historicalCount - a.historicalCount;
-      return (Date.parse(b.lastSeenAt) || 0) - (Date.parse(a.lastSeenAt) || 0);
-    })
-    .slice(0, 220);
+  const sortedAll = filtered.sort((a, b) => {
+    if (b.liveCount !== a.liveCount) return b.liveCount - a.liveCount;
+    if (b.recentCount !== a.recentCount) return b.recentCount - a.recentCount;
+    if (b.historicalCount !== a.historicalCount) return b.historicalCount - a.historicalCount;
+    return (Date.parse(b.lastSeenAt) || 0) - (Date.parse(a.lastSeenAt) || 0);
+  });
+
+  const safeLimit = Math.max(50, maxDisplayedNodes);
+  const nodes = sortedAll.slice(0, safeLimit);
 
   const countries = new Set(nodes.map((n) => n.countryCode));
   const recentTotal = nodes.reduce((acc, n) => acc + n.recentCount, 0);
   const historicalTotal = nodes.reduce((acc, n) => acc + n.historicalCount, 0);
   const liveTotal = Math.max(expressLiveCount, nodes.reduce((acc, n) => acc + n.liveCount, 0));
+
+  let sourceStatus: RelaySourceStatus;
+  if (!expressOk && !cloudOk) {
+    sourceStatus = 'both_unavailable';
+  } else if (!cloudOk) {
+    sourceStatus = 'archive_unavailable';
+  } else if (nodes.length === 0) {
+    sourceStatus = 'empty';
+  } else if (expressOk && cloudOk) {
+    sourceStatus = 'both';
+  } else if (cloudOk) {
+    sourceStatus = 'archive_only';
+  } else {
+    sourceStatus = 'live_only';
+  }
+
+  const source: GlobalRelayMapData['source'] =
+    expressOk && cloudOk ? 'hybrid' : expressOk ? 'express' : cloudOk ? 'cloud' : 'none';
 
   return {
     generatedAt: new Date(nowMs).toISOString(),
@@ -1258,8 +1396,18 @@ export function buildGlobalRelayMapFromBeacons(params: {
     historicalCount: historicalTotal,
     countriesCount: countries.size,
     nodes,
-    source: expressOk && cloudOk ? 'hybrid' : expressOk ? 'express' : 'cloud',
+    source,
+    sourceStatus,
+    archiveError,
+    totalBuckets: sortedAll.length,
+    displayedBuckets: nodes.length,
+    truncated: sortedAll.length > nodes.length,
+    totalFetchedBeacons: beacons.length,
+    hasMoreArchive,
+    earliestSeenAt: earliestMs !== null ? new Date(earliestMs).toISOString() : null,
+    latestSeenAt: latestMs !== null ? new Date(latestMs).toISOString() : null,
+    timelineDaily: buildTimelineSeries(timelineEntries, 'daily'),
+    timelineMonthly: buildTimelineSeries(timelineEntries, 'monthly'),
     range,
   };
 }
-
