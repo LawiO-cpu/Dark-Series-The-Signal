@@ -16,6 +16,7 @@ import {
   applyMotionTargetsToRig,
   computeInvestigatorTargets,
   computeNpcTargets,
+  computeStopSettleOffset,
 } from '../../assets/3d/animations/locomotionBlender';
 import { buildEpisodeScene3D, type UnifiedScene3DHandle } from '../../assets/3d/environments/episodeScenes3D';
 import {
@@ -24,6 +25,11 @@ import {
 } from '../../assets/3d/environments/temporalMorph3D';
 import { threeDToWorldPct, worldPctTo3D } from '../../assets/3d/environments/worldCoords3D';
 import { isSoftwareWebGL } from '../../utils/webglLifecycle';
+import {
+  classifyProjectedNdc,
+  computeAdaptiveCameraFrame,
+  type ProjectedAnchorResult,
+} from '../../logic/cameraDirectorProfiles';
 
 export interface PhotoModeCameraConfig {
   active: boolean;
@@ -51,13 +57,13 @@ export interface Temporal3DViewportHandle {
 }
 
 export interface ProjectedStageAnchors {
-  playerHead: { xPct: number; yPct: number } | null;
-  npcHead: { xPct: number; yPct: number } | null;
-  puzzle: { xPct: number; yPct: number } | null;
-  goalRing: { xPct: number; yPct: number } | null;
-  hotspots: Record<string, { xPct: number; yPct: number }>;
-  props: Record<string, { xPct: number; yPct: number }>;
-  exits: Record<string, { xPct: number; yPct: number }>;
+  playerHead: ProjectedAnchorResult | null;
+  npcHead: ProjectedAnchorResult | null;
+  puzzle: ProjectedAnchorResult | null;
+  goalRing: ProjectedAnchorResult | null;
+  hotspots: Record<string, ProjectedAnchorResult>;
+  props: Record<string, ProjectedAnchorResult>;
+  exits: Record<string, ProjectedAnchorResult>;
 }
 
 export interface Temporal3DViewportProps {
@@ -129,14 +135,12 @@ const _fogDstCol = new THREE.Color();
 function projectToViewportPct(
   objPos: THREE.Vector3,
   cam: THREE.PerspectiveCamera
-): { xPct: number; yPct: number } | null {
+): ProjectedAnchorResult | null {
   _projVec.copy(objPos).project(cam);
-  if (_projVec.z > 1) return null;
-  const rawX = (_projVec.x * 0.5 + 0.5) * 100;
-  const rawY = (-_projVec.y * 0.5 + 0.5) * 100;
-  const xPct = Math.max(4, Math.min(96, Math.round(rawX * 10) / 10));
-  const yPct = Math.max(8, Math.min(92, Math.round(rawY * 10) / 10));
-  return { xPct, yPct };
+  if (!Number.isFinite(_projVec.x) || !Number.isFinite(_projVec.y) || !Number.isFinite(_projVec.z)) {
+    return null;
+  }
+  return classifyProjectedNdc(_projVec.x, _projVec.y, _projVec.z);
 }
 
 function resolveArchetype(id: string | null): CharacterArchetypeId {
@@ -297,7 +301,7 @@ export const Temporal3DViewport = forwardRef<Temporal3DViewportHandle, Temporal3
     );
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.08;
+    renderer.toneMappingExposure = 1.14;
     renderer.shadowMap.enabled = allowShadows;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     renderer.setSize(container.clientWidth || 960, container.clientHeight || 540, false);
@@ -316,9 +320,10 @@ export const Temporal3DViewport = forwardRef<Temporal3DViewportHandle, Temporal3
     const pal = getEraAtmospherePalette(latestPropsRef.current.year);
     const scene = new THREE.Scene();
     scene.background = new THREE.Color(pal.fogHex);
-    scene.fog = new THREE.FogExp2(pal.fogHex, activePreset === 'performance' ? 0.036 : 0.048);
+    const baseFogDensity = activePreset === 'performance' ? 0.032 : 0.041;
+    scene.fog = new THREE.FogExp2(pal.fogHex, baseFogDensity);
     scene.environment = envTarget.texture;
-    scene.environmentIntensity = 0.65;
+    scene.environmentIntensity = 0.72;
 
     const width = container.clientWidth || 960;
     const height = container.clientHeight || 540;
@@ -342,17 +347,17 @@ export const Temporal3DViewport = forwardRef<Temporal3DViewportHandle, Temporal3
     });
     scene.add(scene3D.root);
 
-    const camFov = scene3D.cameraHint?.fov ?? 34;
-    const camera = new THREE.PerspectiveCamera(camFov, width / Math.max(1, height), 0.1, 80);
+    const baseCamFov = scene3D.cameraHint?.fov ?? 34;
+    const camera = new THREE.PerspectiveCamera(baseCamFov, width / Math.max(1, height), 0.1, 80);
 
-    // Three-layer Noir Lighting + Brass Flashlight SpotLight
-    const ambientLight = new THREE.AmbientLight(pal.moonHex, 0.34);
+    // Three-layer Noir Lighting + Brass Flashlight SpotLight (balanced for readability + suspense)
+    const ambientLight = new THREE.AmbientLight(pal.moonHex, 0.42);
     scene.add(ambientLight);
 
-    const hemiLight = new THREE.HemisphereLight(pal.moonHex, 0x161d26, 0.58);
+    const hemiLight = new THREE.HemisphereLight(pal.moonHex, 0x1b2b28, 0.72);
     scene.add(hemiLight);
 
-    const moonDirLight = new THREE.DirectionalLight(pal.moonHex, 1.35);
+    const moonDirLight = new THREE.DirectionalLight(pal.moonHex, 1.48);
     moonDirLight.position.set(11, 14, 9);
     moonDirLight.castShadow = allowShadows;
     moonDirLight.shadow.mapSize.set(1024, 1024);
@@ -464,6 +469,7 @@ export const Temporal3DViewport = forwardRef<Temporal3DViewportHandle, Temporal3
     let lastNow = performance.now();
     let elapsed = 0;
     let morphWeight = 0;
+    let prevPlayerSpeed = 0;
     let lastAnchorSig = '';
     const gl = renderer.getContext();
 
@@ -536,6 +542,11 @@ export const Temporal3DViewport = forwardRef<Temporal3DViewportHandle, Temporal3
         tensionLevel: p.tensionLevel ?? 0,
         archetype: 'investigator',
       });
+      const currentPlayerSpeed = p.kinematics.isMoving ? (activePose === 'brisk' ? 4.6 : 2.6) : 0;
+      const settle = computeStopSettleOffset(prevPlayerSpeed, currentPlayerSpeed, p.reducedMotion);
+      prevPlayerSpeed = THREE.MathUtils.damp(prevPlayerSpeed, currentPlayerSpeed, 9, dt);
+      playerTargets.torsoPitch += settle.pitchImpulse;
+      playerTargets.pelvisY -= settle.pelvisDip;
       const showEvidenceNow = Boolean(p.presentEvidencePulse) || activePose === 'present_evidence';
       const showCameraNow = !showEvidenceNow && Boolean(p.cameraModeActive);
       const showCassetteNow = !showEvidenceNow && !showCameraNow && !p.radioOpen && Boolean(p.cassetteOpen);
@@ -686,57 +697,79 @@ export const Temporal3DViewport = forwardRef<Temporal3DViewportHandle, Temporal3
         activeAnomalyKind: p.activeAnomalyKind ?? null,
       });
 
-      // 5. Damped Camera (with Two-Shot Dialogue Framing OR clamped Photo Mode overrides)
+      // 5. Adaptive Camera Director (desktop/ultrawide/tablet/mobile portrait/mobile landscape/dialogue/photo mode)
+      const viewW = Math.max(200, renderer.domElement.clientWidth || container.clientWidth || 960);
+      const viewH = Math.max(200, renderer.domElement.clientHeight || container.clientHeight || 540);
+      const isTouch =
+        typeof window !== 'undefined' &&
+        (window.matchMedia?.('(pointer: coarse)').matches || (navigator.maxTouchPoints ?? 0) > 0);
+      const frame = computeAdaptiveCameraFrame({
+        width: viewW,
+        height: viewH,
+        baseFov: baseCamFov,
+        baseCamY,
+        baseZDist,
+        baseLookY,
+        dialogueOpen: p.dialogueOpen,
+        inspectingEvidence: Boolean(p.presentEvidencePulse),
+        photoModeActive: photoActive,
+        isTouchDevice: isTouch,
+      });
+
+      if (Math.abs(camera.fov - frame.fov) > 0.05) {
+        camera.fov = THREE.MathUtils.damp(camera.fov, frame.fov, 8, dt);
+        camera.updateProjectionMatrix();
+      }
+      if (scene.fog instanceof THREE.FogExp2) {
+        scene.fog.density = THREE.MathUtils.damp(scene.fog.density, baseFogDensity * frame.fogScale, 6, dt);
+      }
+
       if (photoActive && p.photoMode) {
         const pmPanX = THREE.MathUtils.clamp(p.photoMode.panX, -2.2, 2.2);
         const pmPanY = THREE.MathUtils.clamp(p.photoMode.panY, -0.5, 0.9);
         const pmZoom = THREE.MathUtils.clamp(p.photoMode.zoom, 0.85, 1.85);
         const pmExp = THREE.MathUtils.clamp(p.photoMode.exposure, 0.6, 1.5);
         renderer.toneMappingExposure = pmExp;
-        const baseTargetX = (p.cameraDirector.x - 50) * 0.28 + pmPanX;
-        const zDist = baseZDist / pmZoom;
+        const baseTargetX = (p.cameraDirector.x - 50) * 0.28 * frame.panFollowScale + pmPanX;
+        const zDist = frame.zDist / pmZoom;
         camera.position.x = THREE.MathUtils.damp(camera.position.x, baseTargetX, 12, dt);
-        camera.position.y = THREE.MathUtils.damp(camera.position.y, baseCamY + pmPanY, 12, dt);
+        camera.position.y = THREE.MathUtils.damp(camera.position.y, frame.camY + pmPanY, 12, dt);
         camera.position.z = THREE.MathUtils.damp(camera.position.z, zDist, 12, dt);
-        camera.lookAt(camera.position.x, baseLookY + pmPanY * 0.45, -0.35);
+        camera.lookAt(camera.position.x, frame.lookY + pmPanY * 0.45, -0.35);
       } else {
-        renderer.toneMappingExposure = 1.08;
-        const baseTargetX = (p.cameraDirector.x - 50) * 0.28;
+        renderer.toneMappingExposure = 1.14;
+        const baseTargetX = (p.cameraDirector.x - 50) * 0.28 * frame.panFollowScale;
         const twoShotCenterX =
           p.dialogueOpen && p.npcAnchor && npcRig.root.visible
             ? THREE.MathUtils.lerp(baseTargetX, (playerRig.root.position.x + npcWorldX) * 0.5, 0.72)
             : baseTargetX;
-        const swayX = p.reducedMotion ? 0 : Math.sin(elapsed * 0.45) * 0.055;
-        const swayY = p.reducedMotion ? 0 : Math.cos(elapsed * 0.38) * 0.032;
-        const zDist =
-          (p.dialogueOpen ? Math.min(8.6, baseZDist - 1.6) : baseZDist) /
-          Math.max(0.88, p.cameraDirector.zoom);
-        const camY = p.dialogueOpen ? baseCamY - 0.18 : baseCamY;
-        const lookY = p.dialogueOpen ? baseLookY + 0.12 : baseLookY;
+        const swayX = p.reducedMotion ? 0 : Math.sin(elapsed * 0.45) * 0.05;
+        const swayY = p.reducedMotion ? 0 : Math.cos(elapsed * 0.38) * 0.03;
+        const zDist = frame.zDist / Math.max(0.88, p.cameraDirector.zoom);
 
         camera.position.x = THREE.MathUtils.damp(camera.position.x, twoShotCenterX + swayX, 6.5, dt);
-        camera.position.y = THREE.MathUtils.damp(camera.position.y, camY + swayY, 6.5, dt);
+        camera.position.y = THREE.MathUtils.damp(camera.position.y, frame.camY + swayY, 6.5, dt);
         camera.position.z = THREE.MathUtils.damp(camera.position.z, zDist, 6.5, dt);
-        camera.lookAt(camera.position.x, lookY, -0.35);
+        camera.lookAt(camera.position.x, frame.lookY, -0.35);
       }
       camera.updateMatrixWorld();
 
       renderer.render(scene, camera);
 
-      // 6. Anchor Projection
+      // 6. Authoritative Anchor Projection (with explicit visibility flags — no silent edge clamping!)
       if (p.onProjectedAnchors) {
         playerRig.headAnchorWorld.getWorldPosition(_tmpAnchorPos);
         const playerHead = projectToViewportPct(_tmpAnchorPos, camera);
 
-        let npcHead: { xPct: number; yPct: number } | null = null;
+        let npcHead: ProjectedAnchorResult | null = null;
         if (npcRig.root.visible) {
           npcRig.headAnchorWorld.getWorldPosition(_tmpAnchorPos);
           npcHead = projectToViewportPct(_tmpAnchorPos, camera);
         }
 
-        const hotspots: Record<string, { xPct: number; yPct: number }> = {};
-        const propsProj: Record<string, { xPct: number; yPct: number }> = {};
-        let puzzleProj: { xPct: number; yPct: number } | null = null;
+        const hotspots: Record<string, ProjectedAnchorResult> = {};
+        const propsProj: Record<string, ProjectedAnchorResult> = {};
+        let puzzleProj: ProjectedAnchorResult | null = null;
         if (scene3D.anchorNodes['puzzle_terminal']) {
           scene3D.anchorNodes['puzzle_terminal'].getWorldPosition(_tmpAnchorPos);
           puzzleProj = projectToViewportPct(_tmpAnchorPos, camera);
@@ -751,7 +784,7 @@ export const Temporal3DViewport = forwardRef<Temporal3DViewportHandle, Temporal3
           else hotspots[key] = pt;
         });
 
-        const exitsProj: Record<string, { xPct: number; yPct: number }> = {};
+        const exitsProj: Record<string, ProjectedAnchorResult> = {};
         p.exits.forEach((ex) => {
           const e3 = worldPctTo3D(ex.x, ex.depth, p.roomId);
           _tmpAnchorPos.set(e3.x, e3.y + 0.5, e3.z);
@@ -759,12 +792,12 @@ export const Temporal3DViewport = forwardRef<Temporal3DViewportHandle, Temporal3
           if (pt) exitsProj[ex.id] = pt;
         });
 
-        let goalRingProj: { xPct: number; yPct: number } | null = null;
+        let goalRingProj: ProjectedAnchorResult | null = null;
         if (goalRingMesh.visible) {
           goalRingProj = projectToViewportPct(goalRingMesh.position, camera);
         }
 
-        const sig = `${playerHead?.xPct ?? -1},${playerHead?.yPct ?? -1}|${npcHead?.xPct ?? -1},${npcHead?.yPct ?? -1}|${puzzleProj?.xPct ?? -1},${puzzleProj?.yPct ?? -1}|${Object.values(hotspots).map((v) => `${v.xPct},${v.yPct}`).join(';')}|${Object.values(exitsProj).map((v) => `${v.xPct},${v.yPct}`).join(';')}`;
+        const sig = `${playerHead?.xPct ?? -1},${playerHead?.yPct ?? -1},${playerHead?.visible ? 1 : 0}|${npcHead?.xPct ?? -1},${npcHead?.yPct ?? -1},${npcHead?.visible ? 1 : 0}|${puzzleProj?.xPct ?? -1},${puzzleProj?.yPct ?? -1},${puzzleProj?.visible ? 1 : 0}|${Object.values(hotspots).map((v) => `${v.xPct},${v.yPct},${v.visible ? 1 : 0}`).join(';')}|${Object.values(exitsProj).map((v) => `${v.xPct},${v.yPct},${v.visible ? 1 : 0}`).join(';')}`;
         if (sig !== lastAnchorSig) {
           lastAnchorSig = sig;
           p.onProjectedAnchors({

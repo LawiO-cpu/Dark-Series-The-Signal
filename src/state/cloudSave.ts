@@ -9,6 +9,8 @@ import {
 } from 'firebase/firestore';
 import { db } from '../firebase';
 import { OperationType, handleFirestoreError } from '../firestoreErrors';
+import { CLOUD_PAYLOAD_MAX_BYTES, SAVE_SCHEMA_VERSION } from '../config/appRelease';
+import { computeSaveChecksum } from '../logic/saveIntegrity';
 import type { GameState } from '../types/game';
 import { parseImportedSave } from './gameReducer';
 
@@ -23,32 +25,39 @@ export interface CloudSaveRecord {
   updatedAtMs: number;
 }
 
-const MAX_CLOUD_PAYLOAD_LEN = 290_000;
-
 export function buildCompactCloudPayloadJson(state: GameState): string {
+  // Checkpoints stay local-only to respect Firestore 300 KB doc ceiling & write cost.
   const compactState: GameState = {
     ...state,
     checkpoints: {},
     terminalHistory: (state.terminalHistory ?? []).slice(-60),
     discoveries: (state.discoveries ?? []).slice(0, 80),
   };
+  const stateJson = JSON.stringify(compactState);
   const payload = {
     app: 'signal1986',
-    version: 2,
+    version: SAVE_SCHEMA_VERSION,
     exportedAt: new Date().toISOString(),
+    localUpdatedAtMs: Date.now(),
+    checksum: computeSaveChecksum(stateJson),
+    checkpointsLocalOnly: true,
     state: compactState,
   };
   let json = JSON.stringify(payload);
-  if (json.length > MAX_CLOUD_PAYLOAD_LEN) {
+  if (json.length > CLOUD_PAYLOAD_MAX_BYTES) {
     // Secondary trim if player wrote very long dialogue transcripts
     const minimalState: GameState = {
       ...compactState,
       dialogueTranscripts: {},
       cycleHistory: (compactState.cycleHistory ?? []).slice(-4),
     };
-    json = JSON.stringify({ ...payload, state: minimalState });
+    json = JSON.stringify({
+      ...payload,
+      checksum: computeSaveChecksum(JSON.stringify(minimalState)),
+      state: minimalState,
+    });
   }
-  if (json.length < 10 || json.length > MAX_CLOUD_PAYLOAD_LEN) {
+  if (json.length < 10 || json.length > CLOUD_PAYLOAD_MAX_BYTES) {
     throw new Error('Save snapshot exceeds the 290 KB cloud storage safety cap.');
   }
   return json;
@@ -70,7 +79,8 @@ export async function fetchCloudSave(user: User): Promise<CloudSaveRecord | null
       casePct: typeof raw.casePct === 'number' ? raw.casePct : 0,
       cycle: typeof raw.cycle === 'number' ? raw.cycle : 1,
       payloadJson: String(raw.payloadJson || ''),
-      updatedAtMs: ts && typeof ts.toMillis === 'function' ? ts.toMillis() : Date.now(),
+      // Never synthesize Date.now() for missing server timestamps (prevents stale cloud overwriting newer local saves)
+      updatedAtMs: ts && typeof ts.toMillis === 'function' ? ts.toMillis() : 0,
     };
   } catch (err) {
     handleFirestoreError(err, OperationType.GET, path);

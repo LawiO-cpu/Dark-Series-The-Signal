@@ -210,9 +210,9 @@ export function buildCharacterRig3D(
       depthWrite: false,
     })
   );
-  const contactShadow = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(0.92, 0.44)), shadowMat);
+  const contactShadow = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(1.04, 0.52)), shadowMat);
   contactShadow.rotation.x = -Math.PI / 2;
-  contactShadow.position.y = 0.014;
+  contactShadow.position.y = 0.012;
   root.add(contactShadow);
 
   // Pelvis pivot sits at hip height (y = 0.72m)
@@ -245,10 +245,19 @@ export function buildCharacterRig3D(
     shin.castShadow = castShadow;
     knee.add(shin);
 
-    const boot = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.095, 0.075, 0.19)), mats.leather);
-    boot.position.set(0, -0.32, 0.045);
+    const bootCuff = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.052, 0.05, 0.045, 6)), mats.leather);
+    bootCuff.position.set(0, -0.285, 0);
+    bootCuff.castShadow = castShadow;
+    knee.add(bootCuff);
+
+    const boot = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.092, 0.068, 0.17)), mats.leather);
+    boot.position.set(0, -0.322, 0.032);
     boot.castShadow = castShadow;
     knee.add(boot);
+
+    const toeCap = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.082, 0.048, 0.065)), mats.leather);
+    toeCap.position.set(0, -0.332, 0.125);
+    knee.add(toeCap);
 
     return { hip, knee };
   };
@@ -571,9 +580,18 @@ export function buildCharacterRig3D(
     forearm.castShadow = castShadow;
     elbow.add(forearm);
 
-    const hand = new THREE.Mesh(trackGeo(new THREE.DodecahedronGeometry(0.038, 0)), mats.skinNoir);
-    hand.position.y = -0.22;
+    const cuff = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.042, 0.04, 0.034, 6)), mats.paintedSteelDark);
+    cuff.position.y = -0.195;
+    elbow.add(cuff);
+
+    const hand = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.054, 0.064, 0.042)), mats.skinNoir);
+    hand.position.set(0, -0.232, 0.004);
     elbow.add(hand);
+
+    const thumb = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.022, 0.032, 0.022)), mats.skinNoir);
+    thumb.position.set(xOffset < 0 ? 0.028 : -0.028, -0.222, 0.02);
+    thumb.rotation.z = xOffset < 0 ? -0.35 : 0.35;
+    elbow.add(thumb);
 
     if (isVossWatchArm) {
       const watch = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.04, 0.04, 0.022, 6)), mats.brass);

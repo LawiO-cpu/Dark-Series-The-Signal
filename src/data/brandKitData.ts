@@ -1,4 +1,5 @@
 import { EPISODES } from './episodes';
+import { APP_VERSION } from '../config/appRelease';
 import { SEASON_VISUAL_IDENTITY } from '../logic/shareStudioEngine';
 import type { YearKey } from '../types/game';
 
@@ -859,7 +860,7 @@ export function buildAssetManifestJson(): string {
   return JSON.stringify(
     {
       brand: 'DARK SERIES: SIGNAL 1986',
-      version: '1.45.0',
+      version: APP_VERSION,
       generatedFor: 'Commercial Branding & Social Media Creative Suite',
       trademarkNotice: 'Original creative identity. Not affiliated with any external entertainment franchise.',
       pressKitPlaceholdersRequired: true,

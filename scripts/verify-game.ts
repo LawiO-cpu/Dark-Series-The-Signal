@@ -133,9 +133,11 @@ import {
 import * as THREE from 'three';
 import type { NoirMaterialLibrary } from '../src/assets/3d/materials/noirMaterials';
 import {
+  computeContactShadowScale,
   computeInvestigatorTargets,
   computeNpcAwareness,
   computeNpcTargets,
+  computeStopSettleOffset,
   getCharacterPerformanceProfile,
   resolveDefaultIdleActivity,
 } from '../src/assets/3d/animations/locomotionBlender';
@@ -158,6 +160,7 @@ import {
 } from '../src/data/fieldReflections';
 import {
   computeVehiclePassState,
+  computePuddleRippleState,
 } from '../src/assets/3d/environments/livingWorld3D';
 import {
   buildArcadeTokenAndFlyer3D,
@@ -249,6 +252,11 @@ import {
   stepCameraDirector,
   stepCharacterKinematics,
 } from '../src/logic/explorationEngine';
+import {
+  classifyProjectedNdc,
+  computeAdaptiveCameraFrame,
+  resolveViewportCameraProfile,
+} from '../src/logic/cameraDirectorProfiles';
 import type { ArcadeGameId, LayoutMode, PuzzleType } from '../src/types/game';
 import {
   ASSET_MANIFEST,
@@ -265,6 +273,14 @@ import {
   buildAssetManifestJson,
   buildPressKitMarkdown,
 } from '../src/data/brandKitData';
+import { APP_VERSION, SAVE_SCHEMA_VERSION } from '../src/config/appRelease';
+import {
+  classifyStorageError,
+  computeSaveChecksum,
+  resolveSaveConflict,
+  validateAndInspectSave,
+} from '../src/logic/saveIntegrity';
+import { applyGamepadDeadZone } from '../src/hooks/useGamepad';
 
 let passed = 0;
 function test(name: string, fn: () => void) {
@@ -3304,7 +3320,7 @@ test('v1.45.0 Beyond the Signal — Brand identity, 4 key art files, 15 covers, 
   }
   const json = JSON.parse(buildAssetManifestJson());
   assert.equal(json.assets.length, ASSET_MANIFEST.length);
-  assert.equal(json.version, '1.45.0');
+  assert.equal(json.version, APP_VERSION);
 });
 
 test('v1.46.1 Operation Stability — Shared WebGL lifecycle, CSS tokens, storage keys, boundaries, Signal Run teaser & architecture docs', () => {
@@ -3364,6 +3380,272 @@ test('v1.46.1 Operation Stability — Shared WebGL lifecycle, CSS tokens, storag
   const archSrc = fs.readFileSync(archPath, 'utf8');
   assert.ok(archSrc.includes('Technical Debt Register'));
   assert.ok(archSrc.includes('durableStorage.ts'));
+});
+
+test('v1.46.3–v1.46.5 Operation Stability — Version sync, save integrity, conflict guard, Gamepad deadzone, PWA NetworkOnly & CI', () => {
+  // 1. Authoritative version matches package.json
+  const pkg = JSON.parse(fs.readFileSync(path.join(process.cwd(), 'package.json'), 'utf8'));
+  assert.equal(pkg.version, APP_VERSION);
+
+  // 2. Save inspection guards malformed JSON, future schema, and checksum drift without silent delete
+  assert.equal(validateAndInspectSave('{cut off').valid, false);
+  const future = validateAndInspectSave(JSON.stringify({ version: SAVE_SCHEMA_VERSION + 5, state: {} }));
+  assert.equal(future.valid, false);
+  assert.equal(future.incompatibleFutureSchema, true);
+
+  const sampleState = { playerName: 'Tester', episode: 's1e1' };
+  const validChecksum = computeSaveChecksum(JSON.stringify(sampleState));
+  const okSave = validateAndInspectSave(
+    JSON.stringify({ version: SAVE_SCHEMA_VERSION, checksum: validChecksum, state: sampleState })
+  );
+  assert.equal(okSave.valid, true);
+  assert.equal(okSave.checksumValid, true);
+
+  const tampered = validateAndInspectSave(
+    JSON.stringify({ version: SAVE_SCHEMA_VERSION, checksum: 'deadbeef', state: sampleState })
+  );
+  assert.equal(tampered.valid, false);
+  assert.equal(tampered.checksumValid, false);
+
+  // 3. Conflict resolution strictly protects newer local saves & flags divergent progress
+  assert.equal(
+    resolveSaveConflict(
+      { cycle: 1, casePct: 40, completedEpisodes: 3, updatedAtMs: 500_000, source: 'local' },
+      { cycle: 1, casePct: 40, completedEpisodes: 3, updatedAtMs: 0, source: 'cloud' }
+    ),
+    'keep_local'
+  );
+  assert.equal(
+    resolveSaveConflict(
+      { cycle: 2, casePct: 60, completedEpisodes: 8, updatedAtMs: 900_000, source: 'local' },
+      { cycle: 1, casePct: 40, completedEpisodes: 5, updatedAtMs: 880_000, source: 'cloud' }
+    ),
+    'keep_local'
+  );
+  assert.equal(
+    resolveSaveConflict(
+      { cycle: 1, casePct: 50, completedEpisodes: 6, updatedAtMs: 900_000, source: 'local' },
+      { cycle: 1, casePct: 80, completedEpisodes: 10, updatedAtMs: 200_000, source: 'cloud' }
+    ),
+    'prompt_user'
+  );
+  assert.equal(classifyStorageError(new Error('QuotaExceededError')).kind, 'quota_exceeded');
+
+  // 4. Cloud save never synthesizes Date.now() for missing server timestamps
+  const cloudSrc = fs.readFileSync(path.join(process.cwd(), 'src/state/cloudSave.ts'), 'utf8');
+  assert.ok(cloudSrc.includes('computeSaveChecksum'));
+  assert.ok(cloudSrc.includes(': 0,'));
+
+  // 5. Gamepad deadzone helper suppresses drift and clamps full tilt
+  assert.equal(applyGamepadDeadZone(0.05, 0.05, 0.18).magnitude, 0);
+  const full = applyGamepadDeadZone(1, 1, 0.18, 1.2);
+  assert.ok(full.magnitude <= 1.0001 && full.magnitude > 0.99);
+
+  // 6. PWA excludes dev-only promo art & keeps Firebase endpoints NetworkOnly
+  const viteSrc = fs.readFileSync(path.join(process.cwd(), 'vite.config.ts'), 'utf8');
+  assert.ok(viteSrc.includes('key_art_*'));
+  assert.ok(viteSrc.includes('NetworkOnly'));
+
+  // 7. CI workflow, CHANGELOG, Operation Stability report & standout Signal Run teaser card exist
+  assert.ok(fs.existsSync(path.join(process.cwd(), '.github/workflows/ci.yml')));
+  assert.ok(fs.existsSync(path.join(process.cwd(), 'CHANGELOG.md')));
+  assert.ok(fs.existsSync(path.join(process.cwd(), 'docs/OPERATION_STABILITY.md')));
+  const landingSrc = fs.readFileSync(path.join(process.cwd(), 'src/components/screens/LandingAndMeta.tsx'), 'utf8');
+  assert.ok(landingSrc.includes('Instant Play · 30s Mini-Game'));
+});
+
+test('v1.47.0 The Invisible Details — SIGNAL RUNNER teaser match, micro-interactions, character grounding, anti-overlap toasts, credits & 6 ending palettes', () => {
+  const root = process.cwd();
+
+  // 1. Rebuilt 3-round teaser genuinely matches in-game SIGNAL RUNNER mechanics
+  const teaserSrc = fs.readFileSync(path.join(root, 'src/components/arcade/SignalRunTeaserModal.tsx'), 'utf8');
+  assert.ok(teaserSrc.includes('temporal fractures'), 'Teaser must describe temporal fractures');
+  assert.ok(teaserSrc.includes('overhead static arcs'), 'Teaser must describe overhead static arcs');
+  assert.ok(teaserSrc.includes('amber 86.6 fragments'), 'Teaser must describe amber 86.6 fragments');
+  assert.ok(teaserSrc.includes('COYOTE_WINDOW') && teaserSrc.includes('JUMP_BUFFER_WINDOW'));
+  assert.ok(teaserSrc.includes('maxCombo') && teaserSrc.includes('Math.min(8, s.combo + 1)'));
+  assert.ok(teaserSrc.includes('useGamepad') && teaserSrc.includes('Duck / Slide'));
+
+  // 2. Micro-interaction pure puddle ripple math stays bounded & periodic
+  const ripA = computePuddleRippleState(0.2, 0);
+  const ripB = computePuddleRippleState(2.6, 0);
+  assert.ok(Math.abs(ripA.scale - ripB.scale) < 0.001, 'Ripple curve must loop cleanly');
+  assert.ok(ripA.opacity >= 0 && ripA.opacity <= 0.45);
+  const lwSrc = fs.readFileSync(path.join(root, 'src/assets/3d/environments/livingWorld3D.ts'), 'utf8');
+  assert.ok(lwSrc.includes('buildPuddleRipple3D'));
+  assert.ok(lwSrc.includes('buildAmbientDustDrift3D'));
+  assert.ok(lwSrc.includes('buildAnimatedMachineryDial3D'));
+
+  // 3. Character contact shadow & stop-settle inertia behave physically and respect reducedMotion
+  assert.ok(computeContactShadowScale('crouch').sx > computeContactShadowScale('idle').sx);
+  assert.ok(computeContactShadowScale('turn').sx < computeContactShadowScale('idle').sx);
+  const settleWalkStop = computeStopSettleOffset(4.2, 0, false);
+  assert.ok(settleWalkStop.pitchImpulse > 0 && settleWalkStop.pelvisDip > 0);
+  const settleReduced = computeStopSettleOffset(4.2, 0, true);
+  assert.equal(settleReduced.pitchImpulse, 0);
+  assert.equal(settleReduced.pelvisDip, 0);
+
+  // 4. App feedback toast suppresses overlap during achievement celebrations
+  const appSrc = fs.readFileSync(path.join(root, 'src/App.tsx'), 'utf8');
+  assert.ok(appSrc.includes('{toast && !activeAchievementDef && ('), 'Toast must not overlap achievement banner');
+
+  // 5. All 6 canonical endings have distinct cinematography entries & Credits modal exists
+  const landingSrc = fs.readFileSync(path.join(root, 'src/components/screens/LandingAndMeta.tsx'), 'utf8');
+  assert.ok(landingSrc.includes('title-living-drift'));
+  assert.ok(landingSrc.includes('Jump fractures, duck static arcs'));
+  for (const end of ENDINGS) {
+    assert.ok(
+      landingSrc.includes(`${end.id}:`),
+      `Ending ${end.id} missing dedicated ENDING_CINEMATOGRAPHY entry`
+    );
+  }
+  const creditsSrc = fs.readFileSync(path.join(root, 'src/components/modals/CreditsModal.tsx'), 'utf8');
+  assert.ok(creditsSrc.includes('Lawi Osino Odera'));
+  assert.ok(creditsSrc.includes('Three.js'));
+
+  // 6. Consolidated reduced-motion block guards new animations
+  const cssSrc = fs.readFileSync(path.join(root, 'src/index.css'), 'utf8');
+  assert.ok(cssSrc.includes('.title-living-drift'));
+  assert.ok(cssSrc.includes('.toast-settle-in'));
+  assert.equal((cssSrc.match(/@media\s*\(prefers-reduced-motion:\s*reduce\)/g) ?? []).length, 1);
+
+  // 7. Polish report exists on disk
+  assert.ok(fs.existsSync(path.join(root, 'docs/POLISH_REPORT_V147.md')));
+});
+
+test('v1.47.1–v1.47.2 Framing & Pocket Blackwood — Adaptive camera profiles, off-screen projection fix, pointer guard, rig craft & Touch Controls 2.0', () => {
+  const root = process.cwd();
+
+  // 1. All 8 mobile/tablet viewports + desktop widescreen + ultrawide resolve exact camera profiles
+  const matrix: Array<[number, number, boolean, string]> = [
+    [320, 568, true, 'mobile_portrait'],
+    [360, 640, true, 'mobile_portrait'],
+    [390, 844, true, 'mobile_portrait'],
+    [430, 932, true, 'mobile_portrait'],
+    [844, 390, true, 'mobile_landscape'],
+    [932, 430, true, 'mobile_landscape'],
+    [768, 1024, true, 'tablet_portrait'],
+    [1024, 768, true, 'tablet_landscape'],
+    [1440, 900, false, 'desktop_widescreen'],
+    [2560, 1080, false, 'desktop_ultrawide'],
+  ];
+  for (const [w, h, touch, expected] of matrix) {
+    assert.equal(
+      resolveViewportCameraProfile(w, h, touch),
+      expected,
+      `Viewport ${w}x${h} (touch=${touch}) should resolve ${expected}`
+    );
+    const frame = computeAdaptiveCameraFrame({
+      width: w,
+      height: h,
+      baseFov: 38,
+      baseCamY: 2.35,
+      baseZDist: 9.8,
+      baseLookY: 1.05,
+      isTouchDevice: touch,
+    });
+    assert.equal(frame.profileId, expected);
+    assert.ok(frame.fov >= 26 && frame.fov <= 58, `FOV bounded for ${w}x${h}`);
+    assert.ok(frame.zDist >= 5.5 && frame.zDist <= 17.5, `zDist bounded for ${w}x${h}`);
+  }
+
+  // Gameplay-mode overrides layer cleanly over viewport profiles
+  assert.equal(
+    computeAdaptiveCameraFrame({
+      width: 390,
+      height: 844,
+      baseFov: 38,
+      baseCamY: 2.35,
+      baseZDist: 9.8,
+      baseLookY: 1.05,
+      dialogueOpen: true,
+      isTouchDevice: true,
+    }).profileId,
+    'dialogue'
+  );
+  assert.equal(
+    computeAdaptiveCameraFrame({
+      width: 1440,
+      height: 900,
+      baseFov: 38,
+      baseCamY: 2.35,
+      baseZDist: 9.8,
+      baseLookY: 1.05,
+      inspectingEvidence: true,
+    }).profileId,
+    'evidence_inspection'
+  );
+  assert.equal(
+    computeAdaptiveCameraFrame({
+      width: 1440,
+      height: 900,
+      baseFov: 38,
+      baseCamY: 2.35,
+      baseZDist: 9.8,
+      baseLookY: 1.05,
+      photoModeActive: true,
+    }).profileId,
+    'photo_mode'
+  );
+
+  // 2. Off-screen & behind-camera markers are explicitly hidden instead of clamped
+  const inView = classifyProjectedNdc(0, 0, 0.2);
+  assert.equal(inView.visible, true);
+  assert.equal(inView.offscreenEdge, null);
+
+  const behind = classifyProjectedNdc(0, 0, 1.2);
+  assert.equal(behind.visible, false);
+
+  const offRight = classifyProjectedNdc(1.4, 0, 0.3);
+  assert.equal(offRight.visible, false);
+  assert.equal(offRight.offscreenEdge, 'right');
+
+  const offLeft = classifyProjectedNdc(-1.2, 0, 0.3);
+  assert.equal(offLeft.visible, false);
+  assert.equal(offLeft.offscreenEdge, 'left');
+
+  // 3. Competing 2D/3D pointer handlers disabled across ALL 15 episodes when WebGL active
+  const stageSrc = fs.readFileSync(path.join(root, 'src/components/exploration/ExplorationStage.tsx'), 'utf8');
+  assert.equal(
+    (stageSrc.match(/if\s*\(\s*webGlActive\s*\)\s*return;/g) ?? []).length >= 2,
+    true,
+    'Both pointer move and background click must guard on webGlActive'
+  );
+  assert.equal(
+    stageSrc.includes('isS1E1 && webGlActive'),
+    false,
+    'Legacy S1E1-only WebGL pointer guard must be removed'
+  );
+
+  // 4. Refined character rig silhouettes present
+  const rigSrc = fs.readFileSync(path.join(root, 'src/assets/3d/characters/characterRig.ts'), 'utf8');
+  assert.ok(rigSrc.includes('bootCuff'));
+  assert.ok(rigSrc.includes('toeCap'));
+  assert.ok(rigSrc.includes('cuff'));
+  assert.ok(rigSrc.includes('thumb'));
+
+  // 5. Touch Controls 2.0 invariants
+  const touchSrc = fs.readFileSync(path.join(root, 'src/components/exploration/TouchControls.tsx'), 'utf8');
+  for (const token of [
+    'setPointerCapture',
+    'onPointerCancel',
+    'onLostPointerCapture',
+    'visibilitychange',
+    'orientationchange',
+    'leftHanded',
+    'disabled',
+  ]) {
+    assert.ok(touchSrc.includes(token), `TouchControls.tsx missing required invariant: ${token}`);
+  }
+
+  // 6. Expandable objective readout in ExplorationHUD
+  const hudSrc = fs.readFileSync(path.join(root, 'src/components/exploration/ExplorationHUD.tsx'), 'utf8');
+  assert.ok(hudSrc.includes('objectiveExpanded'));
+  assert.ok(hudSrc.includes('aria-expanded'));
+
+  // 7. Device profile hook & framing/pocket report exist
+  assert.ok(fs.existsSync(path.join(root, 'src/hooks/useDeviceProfile.ts')));
+  assert.ok(fs.existsSync(path.join(root, 'docs/FRAMING_POCKET_REPORT_V147.md')));
 });
 
 console.log(`\nAll ${passed} integrity & logic suites passed.`);

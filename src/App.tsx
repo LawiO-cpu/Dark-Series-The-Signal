@@ -4993,20 +4993,28 @@ export default function App() {
         />
       )}
 
-      {/* FEEDBACK TOAST */}
-      {toast && (
+      {/* FEEDBACK TOAST (suppressed while Achievement celebration is active to avoid overlapping banners) */}
+      {toast && !activeAchievementDef && (
         <div
           className={`${
             screen === 'game' && bgTape && (panel !== 'storyPanel' || !cassetteOpen)
               ? 'safe-bottom-toast-raised'
               : 'safe-bottom-toast'
-          } fixed inset-x-3 z-[60] border border-[#d99b43]/70 bg-[#0c1118]/98 px-3.5 py-2.5 shadow-xl sm:inset-x-auto sm:right-4 sm:max-w-xs sm:px-4 sm:py-3`}
+          } toast-settle-in fixed inset-x-3 z-[60] border border-[#232f40] border-l-2 bg-[#0c1118]/97 px-3.5 py-2.5 shadow-xl sm:inset-x-auto sm:right-4 sm:max-w-xs sm:px-4 sm:py-3 ${
+            /ANOMALY|PARADOX|ECHO|STATIC/i.test(toast.type)
+              ? 'border-l-[#d86655]'
+              : /SOLVED|CONFIRMED|UNLOCK/i.test(toast.type)
+              ? 'border-l-[#77c294]'
+              : /FIELD TOOL|SIGNAL|SLR|LOCK/i.test(toast.type)
+              ? 'border-l-[#70c7c4]'
+              : 'border-l-[#d99b43]'
+          }`}
           role="status"
           aria-live="polite"
         >
-          <span className="block font-mono text-[10px] tracking-widest text-[#d99b43]">{toast.type}</span>
-          <strong className="block text-sm text-[#f0f4f8]">{toast.title}</strong>
-          <span className="block text-xs text-[#939fae]">{toast.body}</span>
+          <span className="block font-mono text-[10px] tracking-[0.18em] text-[#d99b43]">{toast.type}</span>
+          <strong className="block text-sm font-medium text-[#f0f4f8]">{toast.title}</strong>
+          <span className="block text-xs leading-snug text-[#9fb0c2]">{toast.body}</span>
         </div>
       )}
     </div>

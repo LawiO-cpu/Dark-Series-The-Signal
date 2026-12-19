@@ -120,6 +120,7 @@ export function ExplorationHUD({
   onPrimaryAction,
 }: ExplorationHUDProps) {
   const [toolsOpen, setToolsOpen] = useState(false);
+  const [objectiveExpanded, setObjectiveExpanded] = useState(false);
 
   const primaryLabel = pendingOutcome
     ? episode.index === EPISODES.length - 1
@@ -162,9 +163,17 @@ export function ExplorationHUD({
             clues
           </span>
         </div>
-        <p className="mt-0.5 truncate font-mono text-[10px] text-[#9fb0c2]">
+        <button
+          type="button"
+          onClick={() => setObjectiveExpanded((v) => !v)}
+          aria-expanded={objectiveExpanded}
+          className={`mt-0.5 block w-full text-left font-mono text-[10px] text-[#9fb0c2] hover:text-[#f0f4f8] ${
+            objectiveExpanded ? 'whitespace-normal leading-snug' : 'truncate'
+          }`}
+          title="Tap to expand or collapse objective"
+        >
           <span className="text-[#d99b43]">OBJECTIVE:</span> {nowTask}
-        </p>
+        </button>
       </div>
 
       {/* Top-Right: Minimal Field Tool Dock & Primary CTA */}

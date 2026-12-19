@@ -41,7 +41,112 @@ const AnomalyThreeStage = lazy(() =>
 );
 import { PWAInstallButton } from '../pwa/PWAControls';
 import { SectionErrorBoundary } from '../pwa/ErrorBoundary';
+import { CreditsModal } from '../modals/CreditsModal';
 import { BranchingFlowchart } from './BranchingFlowchart';
+
+export interface EndingCinematographySpec {
+  accent: string;
+  secondary: string;
+  vignetteCss: string;
+  filterCss: string;
+  motto: string;
+}
+
+export const ENDING_CINEMATOGRAPHY: Record<string, EndingCinematographySpec> = {
+  end_quiet_band: {
+    accent: '#9fb4c7',
+    secondary: '#d99b43',
+    vignetteCss: 'from-[#06090e] via-[#0b131e]/25 to-[#06090e]/55',
+    filterCss: 'saturate(0.68) contrast(1.04)',
+    motto: '00.0 FM · Stillness restored',
+  },
+  end_eternal_866: {
+    accent: '#eab867',
+    secondary: '#70c7c4',
+    vignetteCss: 'from-[#0d0a06] via-[#1c1308]/20 to-[#07090d]/45',
+    filterCss: 'saturate(1.08) contrast(1.06)',
+    motto: '86.6 FM ∞ · The loop endures',
+  },
+  end_mercy_crossing: {
+    accent: '#70c7c4',
+    secondary: '#e8c68c',
+    vignetteCss: 'from-[#060c10] via-[#0d2028]/25 to-[#060a0e]/45',
+    filterCss: 'saturate(0.95) brightness(1.02)',
+    motto: 'Single passage · Dawn breaks',
+  },
+  end_open_fracture: {
+    accent: '#e27463',
+    secondary: '#70c7c4',
+    vignetteCss: 'from-[#100809] via-[#1a0d16]/25 to-[#07090d]/50',
+    filterCss: 'saturate(1.18) contrast(1.1)',
+    motto: '1920 · 1953 · 1986 · 2019',
+  },
+  end_unwitnessed: {
+    accent: '#8a99ab',
+    secondary: '#9fb4c7',
+    vignetteCss: 'from-[#06080c] via-transparent to-[#05070b]/60',
+    filterCss: 'saturate(0.55) contrast(1.08)',
+    motto: 'Sealed dossier · Receiver only',
+  },
+  end_true_origin: {
+    accent: '#f7cf80',
+    secondary: '#9ee0d8',
+    vignetteCss: 'from-[#0b0906] via-[#211a0c]/20 to-[#06080c]/42',
+    filterCss: 'saturate(1.05) brightness(1.04)',
+    motto: '1920 · Unbent century',
+  },
+};
+
+function EndingGeometricEmblem({
+  endingId,
+  accent,
+  secondary,
+}: {
+  endingId: string;
+  accent: string;
+  secondary: string;
+}) {
+  return (
+    <svg
+      viewBox="0 0 80 80"
+      className="pointer-events-none h-14 w-14 shrink-0 opacity-85 sm:h-16 sm:w-16"
+      aria-hidden="true"
+    >
+      <circle cx="40" cy="40" r="32" fill="none" stroke={accent} strokeOpacity="0.45" strokeWidth="1" />
+      {endingId === 'end_quiet_band' && (
+        <line x1="14" y1="40" x2="66" y2="40" stroke={accent} strokeWidth="2" strokeDasharray="3 4" />
+      )}
+      {endingId === 'end_eternal_866' && (
+        <>
+          <circle cx="40" cy="40" r="19" fill="none" stroke={accent} strokeWidth="1.6" />
+          <polygon points="40,18 60,52 20,52" fill="none" stroke={secondary} strokeWidth="1.4" />
+        </>
+      )}
+      {endingId === 'end_mercy_crossing' && (
+        <>
+          <path d="M18 46 Q40 18 62 46" fill="none" stroke={accent} strokeWidth="1.8" />
+          <line x1="40" y1="22" x2="40" y2="58" stroke={secondary} strokeWidth="1.4" />
+        </>
+      )}
+      {endingId === 'end_open_fracture' && (
+        <>
+          <polygon points="40,12 68,40 40,68 12,40" fill="none" stroke={accent} strokeWidth="1.6" />
+          <polygon points="40,22 58,40 40,58 22,40" fill="none" stroke={secondary} strokeWidth="1.3" />
+        </>
+      )}
+      {endingId === 'end_unwitnessed' && (
+        <rect x="24" y="24" width="32" height="32" fill="none" stroke={accent} strokeWidth="1.6" />
+      )}
+      {endingId === 'end_true_origin' && (
+        <>
+          <circle cx="40" cy="40" r="8" fill={accent} fillOpacity="0.8" />
+          <polygon points="40,12 64,54 16,54" fill="none" stroke={accent} strokeWidth="1.6" />
+          <circle cx="40" cy="40" r="24" fill="none" stroke={secondary} strokeWidth="1" strokeDasharray="4 4" />
+        </>
+      )}
+    </svg>
+  );
+}
 import {
   ArrowRight,
   Check,
@@ -110,6 +215,7 @@ export function LandingScreen({
   const [previewActive, setPreviewActive] = useState(false);
   const [previewPhase, setPreviewPhase] = useState<'carrier' | 'clock'>('carrier');
   const [relaySummary, setRelaySummary] = useState<GlobalRelayMapData | null>(null);
+  const [creditsOpen, setCreditsOpen] = useState(false);
 
   useEffect(() => {
     trackFunnelStep(
@@ -257,7 +363,9 @@ export function LandingScreen({
       {/* Main 2-column viewport-scaled hero */}
       <div className="grid min-h-0 flex-1 items-stretch gap-3 sm:gap-5 lg:grid-cols-[1.12fr_1fr] lg:gap-10">
         <div className="relative aspect-[16/9] min-h-[205px] w-full overflow-hidden border border-[#1f2733] lg:aspect-auto lg:h-full lg:min-h-[280px]">
-          <CoverArt />
+          <div className={`h-full w-full ${settingsReducedMotion ? '' : 'title-living-drift'}`}>
+            <CoverArt />
+          </div>
 
           {/* Interactive 86.6 FM carrier 3D WebGL field + ASCII trace when toggled */}
           {previewActive && (
@@ -480,6 +588,56 @@ export function LandingScreen({
             )}
           </div>
 
+          {onOpenSignalRunTeaser && (
+            <button
+              type="button"
+              onClick={onOpenSignalRunTeaser}
+              className="group relative flex w-full items-center justify-between gap-3 overflow-hidden border border-[#e8ac4e]/45 bg-gradient-to-r from-[#131922] via-[#0c1820] to-[#171209] px-3.5 py-2.5 text-left transition-all touch-manipulation hover:border-[#f7cf80] hover:from-[#16202b] hover:to-[#21180b]"
+            >
+              <div className="flex min-w-0 items-center gap-3">
+                <div className="relative flex h-10 w-14 shrink-0 items-center justify-center overflow-hidden border border-[#70c7c4]/40 bg-[#05090f]">
+                  <svg
+                    viewBox="0 0 56 32"
+                    className="h-full w-full"
+                    aria-hidden="true"
+                  >
+                    <path
+                      d="M2 16 C8 16, 11 8, 16 8 C21 8, 23 24, 28 24 C33 24, 35 6, 40 6 C45 6, 48 16, 54 16"
+                      fill="none"
+                      stroke="#e8ac4e"
+                      strokeWidth="2.2"
+                      strokeLinecap="round"
+                      className="arcade-neon-breath"
+                    />
+                    <path
+                      d="M2 16 C12 16, 16 12, 24 12 C32 12, 36 20, 44 20 C48 20, 50 16, 54 16"
+                      fill="none"
+                      stroke="#70c7c4"
+                      strokeOpacity="0.65"
+                      strokeWidth="1.2"
+                      strokeLinecap="round"
+                    />
+                  </svg>
+                </div>
+                <div className="min-w-0">
+                  <p className="font-mono text-[10px] tracking-[0.16em] text-[#70c7c4] uppercase">
+                    Instant Play · 30s Mini-Game
+                  </p>
+                  <p className="truncate font-display text-base font-semibold text-[#f8fafc] group-hover:text-[#f7cf80]">
+                    Play Signal Runner · 3 Rounds
+                  </p>
+                  <p className="truncate text-[11px] text-[#9fb0c2]">
+                    Jump fractures, duck static arcs &amp; grab amber 86.6 fragments
+                  </p>
+                </div>
+              </div>
+              <span className="inline-flex min-h-[34px] shrink-0 items-center gap-1.5 border border-[#e8ac4e]/60 bg-[#e8ac4e]/15 px-3 py-1 font-mono text-[10px] font-semibold tracking-[0.14em] text-[#f7cf80] uppercase transition-colors group-hover:bg-[#e8ac4e] group-hover:text-[#07090d]">
+                Play
+                <ArrowRight className="h-3 w-3" />
+              </span>
+            </button>
+          )}
+
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[#939fae] sm:gap-x-4">
             <button type="button" onClick={onOpenChapters} className="inline-flex min-h-[40px] items-center underline-offset-4 hover:text-[#eab867] hover:underline sm:min-h-0">
               Chapter Select
@@ -488,18 +646,10 @@ export function LandingScreen({
             <button type="button" onClick={onOpenGallery} className="inline-flex min-h-[40px] items-center underline-offset-4 hover:text-[#eab867] hover:underline sm:min-h-0">
               Ending Gallery
             </button>
-            {onOpenSignalRunTeaser && (
-              <>
-                <span aria-hidden="true">·</span>
-                <button
-                  type="button"
-                  onClick={onOpenSignalRunTeaser}
-                  className="inline-flex min-h-[40px] items-center text-[#70c7c4] underline-offset-4 hover:text-[#eab867] hover:underline sm:min-h-0"
-                >
-                  Play 3-Round Signal Run
-                </button>
-              </>
-            )}
+            <span aria-hidden="true">·</span>
+            <button type="button" onClick={() => setCreditsOpen(true)} className="inline-flex min-h-[40px] items-center underline-offset-4 hover:text-[#eab867] hover:underline sm:min-h-0">
+              Credits
+            </button>
             <span className="hidden text-[#4e5968] sm:inline" aria-hidden="true">|</span>
             <span className="font-mono text-[10px] text-[#7c8a9b]">
               {hasSave
@@ -564,6 +714,7 @@ export function LandingScreen({
           </span>
         </footer>
       </div>
+      <CreditsModal isOpen={creditsOpen} onClose={() => setCreditsOpen(false)} />
     </section>
   );
 }
@@ -1063,7 +1214,9 @@ export function EndingScreen({
   onReturnTitle: () => void;
 }) {
   const [copiedCard, setCopiedCard] = useState(false);
+  const [creditsOpen, setCreditsOpen] = useState(false);
   const end = ENDINGS.find((e) => e.id === endingId) ?? ENDINGS[0];
+  const cine = ENDING_CINEMATOGRAPHY[end.id] ?? ENDING_CINEMATOGRAPHY.end_quiet_band;
   const route = computeRoute(state);
   const casePct = computeCaseResolution(state);
   const tier = getCycleTierInfo(state);
@@ -1121,16 +1274,21 @@ export function EndingScreen({
 
   return (
     <section className="print-dossier mx-auto max-w-4xl space-y-6 px-3 py-6 sm:space-y-8 sm:px-6 sm:py-10">
-      <div className="relative h-52 overflow-hidden border border-[#2a3545] sm:h-72 lg:h-80">
-        <EndingArt endingId={end.id} />
-        <div className="absolute inset-0 bg-gradient-to-t from-[#07090d] via-transparent to-[#07090d]/40" />
+      <div className="relative h-56 overflow-hidden border border-[#2a3545] sm:h-76 lg:h-84">
+        <div className="h-full w-full" style={{ filter: cine.filterCss }}>
+          <EndingArt endingId={end.id} />
+        </div>
+        <div className={`absolute inset-0 bg-gradient-to-t ${cine.vignetteCss}`} />
         <div className="absolute inset-x-3.5 bottom-3 flex flex-wrap items-end justify-between gap-2.5 sm:inset-x-6 sm:bottom-5 sm:gap-4">
-          <div className="min-w-0 font-mono">
-            <span className="block text-[10px] tracking-[0.2em] text-[#d99b43]">
-              86.6 FM · FINAL CARRIER · CYCLE {tier.roman}
-            </span>
-            <strong className="block truncate text-xs text-[#f0f4f8] sm:text-sm">{end.signalState}</strong>
-            <small className="block text-[10px] text-[#939fae] sm:text-[11px]">02:12 · ORIGIN CHANNEL</small>
+          <div className="flex min-w-0 items-center gap-3">
+            <EndingGeometricEmblem endingId={end.id} accent={cine.accent} secondary={cine.secondary} />
+            <div className="min-w-0 font-mono">
+              <span className="block text-[10px] tracking-[0.2em]" style={{ color: cine.accent }}>
+                86.6 FM · FINAL CARRIER · CYCLE {tier.roman}
+              </span>
+              <strong className="block truncate text-xs text-[#f0f4f8] sm:text-sm">{end.signalState}</strong>
+              <small className="block text-[10px] text-[#9fb0c2] sm:text-[11px]">{cine.motto}</small>
+            </div>
           </div>
           <div className="flex items-end gap-2">
             <button
@@ -1395,6 +1553,13 @@ export function EndingScreen({
           </button>
           <button
             type="button"
+            onClick={() => setCreditsOpen(true)}
+            className="border border-[#2c3849] bg-[#131922] px-5 py-3 text-center font-mono text-xs text-[#cbd5e1] hover:border-[#70c7c4] sm:py-3.5"
+          >
+            Credits
+          </button>
+          <button
+            type="button"
             onClick={onReturnTitle}
             className="border border-[#2c3849] bg-[#131922] px-6 py-3 text-center text-xs font-medium tracking-wider text-[#e6eaef] hover:border-[#d99b43] sm:py-3.5"
           >
@@ -1402,6 +1567,7 @@ export function EndingScreen({
           </button>
         </div>
       </div>
+      <CreditsModal isOpen={creditsOpen} onClose={() => setCreditsOpen(false)} />
     </section>
   );
 }

@@ -68,6 +68,7 @@ import { AmbientPropBeacon, HotspotMarker, SceneExitMarker } from './Interaction
 import { ExplorationHUD } from './ExplorationHUD';
 import { TouchControls } from './TouchControls';
 import { RiverRoadWorld } from './RiverRoadWorld';
+import { useDeviceProfile } from '../../hooks/useDeviceProfile';
 import {
   Temporal3DViewport,
   type ProjectedStageAnchors,
@@ -332,6 +333,7 @@ export function ExplorationStage({
   const audioCaptions = settings?.audioCaptions ?? true;
 
   const isS1E1 = episode.id === 's1e1';
+  const deviceProfile = useDeviceProfile();
   const hasRadio = state.inventory.includes('item_radio');
   const hasToken = state.inventory.includes('item_token');
   const [webGlActive, setWebGlActive] = useState<boolean>(false);
@@ -1508,6 +1510,8 @@ export function ExplorationStage({
   }, [aimWorld, lampOrigin]);
 
   const handleStagePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    // When WebGL is active, let Temporal3DViewport's raycast aim handler stay authoritative across ALL episodes
+    if (webGlActive) return;
     const el = stageOuterRef.current;
     if (!el) return;
     const rect = el.getBoundingClientRect();
@@ -1549,7 +1553,8 @@ export function ExplorationStage({
 
   const handleStageBackgroundClick = (e: React.MouseEvent<HTMLDivElement>) => {
     if ((e.target as HTMLElement).closest('button, [data-stage-ui="true"]')) return;
-    if (isS1E1 && webGlActive) return;
+    // Prevent competing legacy 2D click navigation across ALL 15 episodes when WebGL raycast is active
+    if (webGlActive) return;
     if (openingActive || closeUpHotspot || overlay === 'puzzle' || overlay === 'decide' || overlay === 'brief') return;
 
     const el = stageOuterRef.current;
@@ -1732,6 +1737,7 @@ export function ExplorationStage({
       {/* Walk-Plane Depth-Sorted Era Puzzle Hardware */}
       {(() => {
         const proj = isHybrid3D ? projectedAnchors?.puzzle : null;
+        if (isHybrid3D && proj && !proj.visible) return null;
         const leftPct = proj ? proj.xPct : scene.puzzleAnchor.x;
         const topPct = proj ? proj.yPct : puzzleDepthMetrics.screenYPct;
         return (
@@ -1766,6 +1772,7 @@ export function ExplorationStage({
       {/* Subtle Ambient Props */}
       {ambientProps.map((prop) => {
         const proj = isHybrid3D ? projectedAnchors?.props?.[prop.id] : null;
+        if (isHybrid3D && proj && !proj.visible) return null;
         const cx = proj ? proj.xPct : Math.max(8, Math.min(92, prop.x));
         const cy = proj ? proj.yPct : Math.max(24, Math.min(76, prop.y));
         const isToggled = prop.toggleKey ? Boolean(propStates[prop.toggleKey]) : false;
@@ -1792,6 +1799,7 @@ export function ExplorationStage({
       {/* Diegetic Optical Reticle Hotspots */}
       {roomHotspots.map((hs, idx) => {
         const proj = isHybrid3D ? projectedAnchors?.hotspots?.[hs.id] : null;
+        if (isHybrid3D && proj && !proj.visible) return null;
         const cx = proj ? proj.xPct : Math.max(8, Math.min(91, hs.x));
         const cy = proj ? proj.yPct : Math.max(24, Math.min(76, hs.y));
         const done = inspected.includes(hs.id);
@@ -2177,26 +2185,31 @@ export function ExplorationStage({
           className="pointer-events-none absolute bottom-3 left-3 right-3 z-25 flex flex-wrap items-end justify-between gap-2"
         >
           <div className="flex flex-wrap items-center gap-2">
-            <div className="pointer-events-auto hidden sm:flex items-center gap-2 bg-[#06090e]/78 px-3 py-1.5 font-mono text-[10px] text-[#9fb0c2] backdrop-blur-none">
-              <span>Move: WASD / Arrows or Click · Shift: Brisk</span>
-              <span aria-hidden="true">·</span>
-              <span>E: Interact</span>
-              <span aria-hidden="true">·</span>
-              <span>F: Lamp</span>
-              <span aria-hidden="true">·</span>
-              <span>R: Radio</span>
-            </div>
+            {!deviceProfile.showTouchControls && (
+              <div className="pointer-events-auto hidden sm:flex items-center gap-2 bg-[#06090e]/78 px-3 py-1.5 font-mono text-[10px] text-[#9fb0c2] backdrop-blur-none">
+                <span>Move: WASD / Arrows or Click · Shift: Brisk</span>
+                <span aria-hidden="true">·</span>
+                <span>E: Interact</span>
+                <span aria-hidden="true">·</span>
+                <span>F: Lamp</span>
+                <span aria-hidden="true">·</span>
+                <span>R: Radio</span>
+              </div>
+            )}
 
-            <TouchControls
-              canInteract={Boolean(nearestTarget)}
-              interactLabel={nearestTarget?.label}
-              onDirectionChange={(dir, active) => {
-                inputRef.current[dir] = active;
-              }}
-              onInteract={() => {
-                if (nearestTarget) executeWorldTarget(nearestTarget);
-              }}
-            />
+            {deviceProfile.showTouchControls && (
+              <TouchControls
+                canInteract={Boolean(nearestTarget)}
+                interactLabel={nearestTarget?.label}
+                disabled={modalBlocked || tabHidden || openingActive}
+                onDirectionChange={(dir, active) => {
+                  inputRef.current[dir] = active;
+                }}
+                onInteract={() => {
+                  if (nearestTarget) executeWorldTarget(nearestTarget);
+                }}
+              />
+            )}
           </div>
 
           {milestoneSequence &&

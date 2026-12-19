@@ -305,3 +305,199 @@ export function buildStorytellingDetail3D(
   g.add(tag);
   return { group: g };
 }
+
+export interface PuddleRippleState {
+  scale: number;
+  opacity: number;
+}
+
+/**
+ * Pure deterministic expanding rain-ripple curve for wet-asphalt puddles.
+ */
+export function computePuddleRippleState(
+  timeSec: number,
+  seed = 0,
+  cycleSec = 2.4
+): PuddleRippleState {
+  const phase = ((timeSec + seed * 0.67) % cycleSec + cycleSec) % cycleSec;
+  const p = phase / cycleSec;
+  return {
+    scale: 0.25 + p * 0.95,
+    opacity: Math.max(0, (1 - p) * (1 - p) * 0.42),
+  };
+}
+
+export interface PuddleRippleHandle {
+  group: THREE.Group;
+  update: (timeSec: number, reducedMotion: boolean) => void;
+}
+
+/**
+ * Low-poly concentric puddle ripples responding to rainfall & sodium glow.
+ */
+export function buildPuddleRipple3D(
+  tr: SceneBuilderTracker,
+  radius = 0.68,
+  tintHex = 0x9ee0d8,
+  seed = 1
+): PuddleRippleHandle {
+  const group = new THREE.Group();
+  const puddleMat = tr.mat(
+    new THREE.MeshStandardMaterial({
+      color: 0x0b1620,
+      roughness: 0.08,
+      metalness: 0.65,
+      transparent: true,
+      opacity: 0.68,
+    })
+  );
+  const puddleDisc = new THREE.Mesh(tr.geo(new THREE.CircleGeometry(radius, 12)), puddleMat);
+  puddleDisc.rotation.x = -Math.PI / 2;
+  puddleDisc.position.y = 0.012;
+  group.add(puddleDisc);
+
+  const rings: { mesh: THREE.Mesh; mat: THREE.MeshBasicMaterial; offset: number }[] = [];
+  for (let i = 0; i < 2; i++) {
+    const rMat = tr.mat(
+      new THREE.MeshBasicMaterial({
+        color: tintHex,
+        transparent: true,
+        opacity: 0.25,
+        depthWrite: false,
+      })
+    );
+    const ring = new THREE.Mesh(
+      tr.geo(new THREE.RingGeometry(radius * 0.45, radius * 0.51, 14)),
+      rMat
+    );
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.y = 0.016;
+    group.add(ring);
+    rings.push({ mesh: ring, mat: rMat, offset: seed + i * 1.18 });
+  }
+
+  return {
+    group,
+    update: (timeSec, reducedMotion) => {
+      for (const r of rings) {
+        if (reducedMotion) {
+          r.mesh.scale.setScalar(0.65);
+          r.mat.opacity = 0.14;
+        } else {
+          const st = computePuddleRippleState(timeSec, r.offset);
+          r.mesh.scale.setScalar(st.scale);
+          r.mat.opacity = st.opacity;
+        }
+      }
+    },
+  };
+}
+
+export interface AmbientDustHandle {
+  points: THREE.Points;
+  update: (timeSec: number, reducedMotion: boolean) => void;
+}
+
+/**
+ * Restrained drifting interior dust motes illuminated by lamp cones.
+ */
+export function buildAmbientDustDrift3D(
+  tr: SceneBuilderTracker,
+  count = 24,
+  spreadX = 7.5,
+  spreadY = 3.2,
+  spreadZ = 4.5,
+  tintHex = 0xf4cf8b
+): AmbientDustHandle {
+  const safeCount = Math.max(4, Math.min(64, count));
+  const positions = new Float32Array(safeCount * 3);
+  const baseY = new Float32Array(safeCount);
+  const phases = new Float32Array(safeCount);
+
+  for (let i = 0; i < safeCount; i++) {
+    const rx = (deterministicRand(91, i) - 0.5) * spreadX;
+    const ry = 0.35 + deterministicRand(92, i) * spreadY;
+    const rz = (deterministicRand(93, i) - 0.5) * spreadZ;
+    positions[i * 3] = rx;
+    positions[i * 3 + 1] = ry;
+    positions[i * 3 + 2] = rz;
+    baseY[i] = ry;
+    phases[i] = deterministicRand(94, i) * Math.PI * 2;
+  }
+
+  const geo = tr.geo(new THREE.BufferGeometry());
+  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  const mat = tr.mat(
+    new THREE.PointsMaterial({
+      color: tintHex,
+      size: 0.055,
+      transparent: true,
+      opacity: 0.34,
+      depthWrite: false,
+    })
+  );
+  const points = new THREE.Points(geo, mat);
+
+  return {
+    points,
+    update: (timeSec, reducedMotion) => {
+      if (reducedMotion) return;
+      const attr = geo.attributes.position as THREE.BufferAttribute;
+      const arr = attr.array as Float32Array;
+      for (let i = 0; i < safeCount; i++) {
+        const ph = phases[i];
+        arr[i * 3 + 1] = baseY[i] + Math.sin(timeSec * 0.48 + ph) * 0.14;
+      }
+      attr.needsUpdate = true;
+    },
+  };
+}
+
+export interface MachineryDialHandle {
+  group: THREE.Group;
+  update: (timeSec: number, reducedMotion: boolean, humIntensity?: number) => void;
+}
+
+/**
+ * Subtle oscillating analog needle / relay rotor for substation & archive equipment.
+ */
+export function buildAnimatedMachineryDial3D(
+  tr: SceneBuilderTracker,
+  mats: NoirMaterialLibrary,
+  radius = 0.18
+): MachineryDialHandle {
+  const group = new THREE.Group();
+  const housing = new THREE.Mesh(
+    tr.geo(new THREE.CylinderGeometry(radius, radius, 0.06, 10)),
+    mats.paintedSteelDark
+  );
+  housing.rotation.x = Math.PI / 2;
+  group.add(housing);
+
+  const faceMat = tr.mat(new THREE.MeshBasicMaterial({ color: 0xe6d4ad }));
+  const face = new THREE.Mesh(tr.geo(new THREE.CircleGeometry(radius * 0.82, 10)), faceMat);
+  face.position.z = 0.032;
+  group.add(face);
+
+  const needleGeo = tr.geo(new THREE.BoxGeometry(0.015, radius * 0.72, 0.01));
+  needleGeo.translate(0, radius * 0.28, 0);
+  const needle = new THREE.Mesh(
+    needleGeo,
+    tr.mat(new THREE.MeshBasicMaterial({ color: 0x9e3226 }))
+  );
+  needle.position.z = 0.038;
+  group.add(needle);
+
+  return {
+    group,
+    update: (timeSec, reducedMotion, humIntensity = 1) => {
+      if (reducedMotion) {
+        needle.rotation.z = -0.35;
+        return;
+      }
+      needle.rotation.z =
+        -0.4 + Math.sin(timeSec * 3.1) * 0.22 * humIntensity + Math.cos(timeSec * 11.4) * 0.04;
+    },
+  };
+}
+

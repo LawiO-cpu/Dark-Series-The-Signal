@@ -561,6 +561,34 @@ export function computeNpcTargets(params: {
 }
 
 /**
+ * Pure physically grounded contact shadow scale helper (shrinks & softens slightly during crouch/turn).
+ */
+export function computeContactShadowScale(pose: CharacterPose): { sx: number; sz: number; opacity: number } {
+  if (pose === 'crouch') return { sx: 1.24, sz: 1.18, opacity: 0.78 };
+  if (pose === 'pickup' || pose === 'inspect') return { sx: 1.12, sz: 1.08, opacity: 0.72 };
+  if (pose === 'brisk') return { sx: 1.06, sz: 0.94, opacity: 0.64 };
+  if (pose === 'turn') return { sx: 0.92, sz: 0.96, opacity: 0.6 };
+  return { sx: 1.0, sz: 1.0, opacity: 0.68 };
+}
+
+/**
+ * Pure damped stopping-settle pitch & pelvis dip so characters feel weighted when halting from a walk.
+ */
+export function computeStopSettleOffset(
+  prevSpeed: number,
+  currentSpeed: number,
+  reducedMotion = false
+): { pitchImpulse: number; pelvisDip: number } {
+  if (reducedMotion) return { pitchImpulse: 0, pelvisDip: 0 };
+  const decel = Math.max(0, prevSpeed - currentSpeed);
+  const k = Math.min(1, decel / 4.5);
+  return {
+    pitchImpulse: k * 0.085,
+    pelvisDip: k * 0.024,
+  };
+}
+
+/**
  * Smooth frame-rate-independent damping onto a 3D rig (zero allocations).
  */
 export function applyMotionTargetsToRig(
@@ -578,31 +606,33 @@ export function applyMotionTargetsToRig(
     showCompass?: boolean;
   }
 ): void {
-  const lambda = 12;
+  const lambdaBody = 12;
+  const lambdaHead = 8.5; // Natural neck inertia slightly lags torso rotation
+  const lambdaLimbs = 13;
   const targetYaw = facing === 'right' ? Math.PI * 0.44 : -Math.PI * 0.44;
-  rig.root.rotation.y = THREE.MathUtils.damp(rig.root.rotation.y, targetYaw, 14, dt);
+  rig.root.rotation.y = THREE.MathUtils.damp(rig.root.rotation.y, targetYaw, 11.5, dt);
 
-  rig.pelvis.position.y = THREE.MathUtils.damp(rig.pelvis.position.y, targets.pelvisY, lambda, dt);
-  rig.torso.rotation.x = THREE.MathUtils.damp(rig.torso.rotation.x, targets.torsoPitch, lambda, dt);
-  rig.torso.rotation.z = THREE.MathUtils.damp(rig.torso.rotation.z, targets.torsoRoll, lambda, dt);
-  rig.headGroup.rotation.x = THREE.MathUtils.damp(rig.headGroup.rotation.x, targets.headPitch, lambda, dt);
-  rig.headGroup.rotation.y = THREE.MathUtils.damp(rig.headGroup.rotation.y, targets.headYaw, lambda, dt);
+  rig.pelvis.position.y = THREE.MathUtils.damp(rig.pelvis.position.y, targets.pelvisY, lambdaBody, dt);
+  rig.torso.rotation.x = THREE.MathUtils.damp(rig.torso.rotation.x, targets.torsoPitch, lambdaBody, dt);
+  rig.torso.rotation.z = THREE.MathUtils.damp(rig.torso.rotation.z, targets.torsoRoll, lambdaBody, dt);
+  rig.headGroup.rotation.x = THREE.MathUtils.damp(rig.headGroup.rotation.x, targets.headPitch, lambdaHead, dt);
+  rig.headGroup.rotation.y = THREE.MathUtils.damp(rig.headGroup.rotation.y, targets.headYaw, lambdaHead, dt);
 
-  rig.leftHip.rotation.x = THREE.MathUtils.damp(rig.leftHip.rotation.x, targets.leftHipX, lambda, dt);
-  rig.leftKnee.rotation.x = THREE.MathUtils.damp(rig.leftKnee.rotation.x, targets.leftKneeX, lambda, dt);
-  rig.rightHip.rotation.x = THREE.MathUtils.damp(rig.rightHip.rotation.x, targets.rightHipX, lambda, dt);
-  rig.rightKnee.rotation.x = THREE.MathUtils.damp(rig.rightKnee.rotation.x, targets.rightKneeX, lambda, dt);
+  rig.leftHip.rotation.x = THREE.MathUtils.damp(rig.leftHip.rotation.x, targets.leftHipX, lambdaLimbs, dt);
+  rig.leftKnee.rotation.x = THREE.MathUtils.damp(rig.leftKnee.rotation.x, targets.leftKneeX, lambdaLimbs, dt);
+  rig.rightHip.rotation.x = THREE.MathUtils.damp(rig.rightHip.rotation.x, targets.rightHipX, lambdaLimbs, dt);
+  rig.rightKnee.rotation.x = THREE.MathUtils.damp(rig.rightKnee.rotation.x, targets.rightKneeX, lambdaLimbs, dt);
 
-  rig.leftShoulder.rotation.x = THREE.MathUtils.damp(rig.leftShoulder.rotation.x, targets.leftShoulderX, lambda, dt);
-  rig.leftShoulder.rotation.z = THREE.MathUtils.damp(rig.leftShoulder.rotation.z, targets.leftShoulderZ, lambda, dt);
-  rig.leftElbow.rotation.x = THREE.MathUtils.damp(rig.leftElbow.rotation.x, targets.leftElbowX, lambda, dt);
+  rig.leftShoulder.rotation.x = THREE.MathUtils.damp(rig.leftShoulder.rotation.x, targets.leftShoulderX, lambdaBody, dt);
+  rig.leftShoulder.rotation.z = THREE.MathUtils.damp(rig.leftShoulder.rotation.z, targets.leftShoulderZ, lambdaBody, dt);
+  rig.leftElbow.rotation.x = THREE.MathUtils.damp(rig.leftElbow.rotation.x, targets.leftElbowX, lambdaBody, dt);
 
-  rig.rightShoulder.rotation.x = THREE.MathUtils.damp(rig.rightShoulder.rotation.x, targets.rightShoulderX, lambda, dt);
-  rig.rightShoulder.rotation.z = THREE.MathUtils.damp(rig.rightShoulder.rotation.z, targets.rightShoulderZ, lambda, dt);
-  rig.rightElbow.rotation.x = THREE.MathUtils.damp(rig.rightElbow.rotation.x, targets.rightElbowX, lambda, dt);
+  rig.rightShoulder.rotation.x = THREE.MathUtils.damp(rig.rightShoulder.rotation.x, targets.rightShoulderX, lambdaBody, dt);
+  rig.rightShoulder.rotation.z = THREE.MathUtils.damp(rig.rightShoulder.rotation.z, targets.rightShoulderZ, lambdaBody, dt);
+  rig.rightElbow.rotation.x = THREE.MathUtils.damp(rig.rightElbow.rotation.x, targets.rightElbowX, lambdaBody, dt);
 
-  rig.scarfSeg1.rotation.x = THREE.MathUtils.damp(rig.scarfSeg1.rotation.x, targets.scarf1X, 9, dt);
-  rig.scarfSeg2.rotation.x = THREE.MathUtils.damp(rig.scarfSeg2.rotation.x, targets.scarf2X, 8, dt);
+  rig.scarfSeg1.rotation.x = THREE.MathUtils.damp(rig.scarfSeg1.rotation.x, targets.scarf1X, 8.2, dt);
+  rig.scarfSeg2.rotation.x = THREE.MathUtils.damp(rig.scarfSeg2.rotation.x, targets.scarf2X, 6.8, dt);
 
   rig.flashlightProp.visible = options.showFlashlight;
   rig.radioProp.visible = options.showRadio;
