@@ -39,6 +39,7 @@ import {
   Tv,
 } from 'lucide-react';
 import {
+  buildArcadeShareUrl,
   copyArcadeChallengeLink,
   fetchArcadeLeaderboard,
   loadArcadeInitials,
@@ -49,6 +50,8 @@ import {
   type ArcadeLeaderboardEntry,
   type ArcadeLeaderboardGameId,
 } from './arcadeSocial';
+import { ArcadeSocialShareBar } from './ArcadeSocialShareBar';
+import { useLanguage } from '../../i18n/LanguageContext';
 
 interface ArcadeScreenProps {
   arcade: ArcadeStats;
@@ -56,6 +59,7 @@ interface ArcadeScreenProps {
   hasCab09Evidence?: boolean;
   playerName: string;
   returnLabel: string;
+  initialGame?: ArcadeGameId | null;
   onRecordScore: (gameId: ArcadeGameId, score: number, mazeStage?: number) => void;
   onCaptureCab09Flicker?: () => void;
   onUnlockCabinet09?: () => void;
@@ -258,6 +262,7 @@ export function ArcadeScreen({
   hasCab09Evidence = false,
   playerName,
   returnLabel,
+  initialGame = null,
   onRecordScore,
   onCaptureCab09Flicker,
   onUnlockCabinet09,
@@ -265,6 +270,7 @@ export function ArcadeScreen({
   onObserveArcadeAnomaly,
   onReturnToStory,
 }: ArcadeScreenProps) {
+  const { locale } = useLanguage();
   const [lobbyTab, setLobbyTab] = useState<LobbyTab>('cabinets');
   const [idleAnomaly, setIdleAnomaly] = useState<{
     id: 'an_arcade_cab06_hum' | 'an_arcade_cab09_glow' | 'an_arcade_score_2052';
@@ -273,7 +279,7 @@ export function ArcadeScreen({
     logged?: boolean;
   } | null>(null);
   const [filter, setFilter] = useState<'all' | 'quick' | 'relax' | 'challenge' | 'ascii'>('all');
-  const [activeGame, setActiveGame] = useState<ArcadeGameId | null>(null);
+  const [activeGame, setActiveGame] = useState<ArcadeGameId | null>(initialGame);
   const [running, setRunning] = useState(false);
   const [paused, setPaused] = useState(false);
 
@@ -1550,6 +1556,7 @@ export function ArcadeScreen({
                                     hud.score >= rivalCfg.rivalScore
                                       ? `★ PASSED ${rivalCfg.rivalName} (${formatScore(rivalCfg.rivalScore)})`
                                       : `RIVAL: ${rivalCfg.rivalName} · ${formatScore(rivalCfg.rivalScore)}`,
+                                  locale,
                                 });
                                 setShareStatus(
                                   res.method === 'shared'
@@ -1569,7 +1576,12 @@ export function ArcadeScreen({
                             type="button"
                             onClick={async () => {
                               soundEngine.playArcadeClick();
-                              const ok = await copyArcadeChallengeLink(meta.title, hud.score, initials || 'OBS');
+                              const ok = await copyArcadeChallengeLink(
+                                meta.title,
+                                hud.score,
+                                initials || 'OBS',
+                                buildArcadeShareUrl({ kind: 'arcade', gameId: activeGame })
+                              );
                               setShareStatus(ok ? 'Challenge link copied!' : 'Copy unavailable.');
                             }}
                             className="inline-flex min-h-[34px] items-center gap-1 border border-[#3a4a5f] bg-[#111924] px-2 font-mono text-[10px] text-[#cbd5e1] hover:border-[#f4cf8b]"
@@ -1583,6 +1595,12 @@ export function ArcadeScreen({
                             {postMsg ?? shareStatus}
                           </p>
                         )}
+                        <ArcadeSocialShareBar
+                          compact
+                          url={buildArcadeShareUrl({ kind: 'arcade', gameId: activeGame })}
+                          title={`${meta.title} — ${hud.score.toLocaleString()} PTS`}
+                          text={`${sanitizeArcadeInitials(initials || 'OBS')} scored ${hud.score.toLocaleString()} on ${meta.title} in Orbit Arcade (86.6 FM). Click to play & beat it!`}
+                        />
                       </div>
                     )}
                     <div className="flex flex-wrap justify-center gap-2.5 pt-1">
@@ -2264,6 +2282,7 @@ export function ArcadeScreen({
                           initials: clean,
                           score: totalScore,
                           extraStat: `${arcade.badges.length}/${ARCADE_BADGES.length} BADGES`,
+                          locale,
                         });
                         setShareStatus('Total score card exported.');
                       } catch {

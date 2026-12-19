@@ -10,6 +10,7 @@ import {
 } from 'firebase/firestore';
 import { db } from '../../firebase';
 import type { ArcadeGameId } from '../../types/game';
+import { TRANSLATIONS, type SupportedLocale } from '../../i18n/translations';
 
 export type ArcadeLeaderboardGameId = ArcadeGameId | 'teaser';
 
@@ -150,9 +151,11 @@ export interface ScoreCardOptions {
   rank?: string;
   extraStat?: string;
   rivalLabel?: string;
+  locale?: SupportedLocale;
 }
 
 export async function renderArcadeScoreCardBlob(opts: ScoreCardOptions): Promise<Blob> {
+  const tr = TRANSLATIONS[opts.locale ?? 'en'].share;
   const W = 1200;
   const H = 630;
   const canvas = document.createElement('canvas');
@@ -238,7 +241,7 @@ export async function renderArcadeScoreCardBlob(opts: ScoreCardOptions): Promise
   ctx.textAlign = 'left';
   ctx.font = '600 16px "IBM Plex Mono", monospace';
   ctx.fillStyle = '#8fa3b8';
-  ctx.fillText('PLAYER INITIALS', 124, 238);
+  ctx.fillText(tr.cardInitials, 124, 238);
 
   for (let i = 0; i < 3; i++) {
     const bx = 124 + i * 62;
@@ -257,7 +260,7 @@ export async function renderArcadeScoreCardBlob(opts: ScoreCardOptions): Promise
   ctx.textAlign = 'left';
   ctx.font = '600 16px "IBM Plex Mono", monospace';
   ctx.fillStyle = '#7ae6db';
-  ctx.fillText(opts.medal ? `FINAL SCORE · ${opts.medal} MEDAL` : 'FINAL SCORE', 124, 366);
+  ctx.fillText(opts.medal ? `${tr.cardFinalScore} · ${opts.medal}` : tr.cardFinalScore, 124, 366);
 
   ctx.save();
   ctx.shadowColor = 'rgba(244, 207, 139, 0.5)';
@@ -272,7 +275,7 @@ export async function renderArcadeScoreCardBlob(opts: ScoreCardOptions): Promise
     ctx.textAlign = 'center';
     ctx.font = '600 15px "IBM Plex Mono", monospace';
     ctx.fillStyle = '#93a6bb';
-    ctx.fillText('GRADE', W - 220, 260);
+    ctx.fillText(tr.cardGrade, W - 220, 260);
     ctx.font = '700 96px "Cormorant Garamond", Georgia, serif';
     ctx.fillStyle = '#f7cf80';
     ctx.fillText(opts.rank, W - 220, 344);
@@ -292,8 +295,8 @@ export async function renderArcadeScoreCardBlob(opts: ScoreCardOptions): Promise
   const footerLeft = opts.rivalLabel
     ? opts.rivalLabel
     : opts.bestScore && opts.bestScore > opts.score
-    ? `PERSONAL BEST: ${opts.bestScore.toLocaleString()}`
-    : 'CAN YOU BEAT THIS SIGNAL?';
+    ? `${tr.cardPersonalBest}: ${opts.bestScore.toLocaleString()}`
+    : tr.cardChallenge;
   ctx.fillText(footerLeft, 78, 536);
 
   ctx.textAlign = 'right';
@@ -357,12 +360,110 @@ export async function shareOrDownloadScoreCard(
   return { method: 'downloaded', filename };
 }
 
-export async function copyArcadeChallengeLink(gameTitle: string, score: number, initials: string): Promise<boolean> {
+export type ArcadeShareTarget =
+  | { kind: 'runner' }
+  | { kind: 'break'; trioId?: string; games?: ArcadeGameId[] }
+  | { kind: 'arcade'; gameId?: ArcadeGameId };
+
+export function buildArcadeShareUrl(target: ArcadeShareTarget): string {
   const baseUrl =
     typeof window !== 'undefined'
       ? `${window.location.origin}${window.location.pathname}`
-      : 'https://signal1986.app';
-  const text = `${sanitizeArcadeInitials(initials)} scored ${score.toLocaleString()} on ${gameTitle} — DARK Series: Signal 1986 (${baseUrl}?launch=arcade)`;
+      : 'https://signal1986.app/';
+  const params = new URLSearchParams();
+  if (target.kind === 'runner') {
+    params.set('launch', 'runner');
+  } else if (target.kind === 'break') {
+    params.set('launch', 'break');
+    if (target.games && target.games.length === 3) {
+      params.set('games', target.games.join(','));
+    } else if (target.trioId) {
+      params.set('trio', target.trioId);
+    }
+  } else {
+    params.set('launch', 'arcade');
+    if (target.gameId) params.set('game', target.gameId);
+  }
+  return `${baseUrl}?${params.toString()}`;
+}
+
+export interface SocialShareLink {
+  id: 'x' | 'whatsapp' | 'telegram' | 'reddit' | 'facebook' | 'linkedin';
+  label: string;
+  href: string;
+}
+
+export function buildSocialShareTargets(params: {
+  url: string;
+  title: string;
+  text: string;
+}): SocialShareLink[] {
+  const u = encodeURIComponent(params.url);
+  const t = encodeURIComponent(params.text);
+  const title = encodeURIComponent(params.title);
+  const combined = encodeURIComponent(`${params.text} ${params.url}`);
+  return [
+    {
+      id: 'x',
+      label: 'X',
+      href: `https://twitter.com/intent/tweet?text=${t}&url=${u}`,
+    },
+    {
+      id: 'whatsapp',
+      label: 'WhatsApp',
+      href: `https://wa.me/?text=${combined}`,
+    },
+    {
+      id: 'telegram',
+      label: 'Telegram',
+      href: `https://t.me/share/url?url=${u}&text=${t}`,
+    },
+    {
+      id: 'reddit',
+      label: 'Reddit',
+      href: `https://www.reddit.com/submit?url=${u}&title=${title}`,
+    },
+    {
+      id: 'facebook',
+      label: 'Facebook',
+      href: `https://www.facebook.com/sharer/sharer.php?u=${u}`,
+    },
+    {
+      id: 'linkedin',
+      label: 'LinkedIn',
+      href: `https://www.linkedin.com/sharing/share-offsite/?url=${u}`,
+    },
+  ];
+}
+
+export async function shareArcadeLinkNative(params: {
+  title: string;
+  text: string;
+  url: string;
+}): Promise<boolean> {
+  if (typeof navigator === 'undefined' || typeof navigator.share !== 'function') {
+    return false;
+  }
+  try {
+    await navigator.share({
+      title: params.title,
+      text: params.text,
+      url: params.url,
+    });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function copyArcadeChallengeLink(
+  gameTitle: string,
+  score: number,
+  initials: string,
+  launchUrl?: string
+): Promise<boolean> {
+  const url = launchUrl ?? buildArcadeShareUrl({ kind: 'arcade' });
+  const text = `${sanitizeArcadeInitials(initials)} scored ${score.toLocaleString()} on ${gameTitle} — click to play in DARK Series: Signal 1986: ${url}`;
   try {
     if (navigator.clipboard?.writeText) {
       await navigator.clipboard.writeText(text);
@@ -373,3 +474,4 @@ export async function copyArcadeChallengeLink(gameTitle: string, score: number, 
   }
   return false;
 }
+

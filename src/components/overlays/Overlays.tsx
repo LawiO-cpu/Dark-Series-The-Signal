@@ -3,6 +3,7 @@ import { EPISODES } from '../../data/episodes';
 import { EVIDENCE_NODES } from '../../data/world';
 import { DIFFICULTY_META } from '../../data/puzzleLore';
 import { PsychologicalSettingsBlock } from '../psychological/PsychologicalSettingsBlock';
+import { LanguageSwitcher } from '../ui/LanguageSwitcher';
 import type {
   AccessibilitySettings,
   EpisodeDef,
@@ -147,6 +148,9 @@ export function LandingSettingsModal({
         </div>
 
         <div className="min-h-0 flex-1 space-y-2.5 overflow-y-auto cockpit-scroll px-4 py-3 text-sm sm:space-y-3 sm:px-6 sm:py-4">
+          <div className="border-b border-[#1f2733] pb-3">
+            <LanguageSwitcher variant="grid" />
+          </div>
           <SettingToggle
             label="High Visibility"
             desc="Sharper borders and higher text contrast; disables grain"

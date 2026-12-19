@@ -21,5 +21,12 @@ export const DIRTY_DOZEN_CASES = [
   { id: 18, target: 'user_saves/user_uid', op: 'update', actor: 'unverified_email_user', payload: { casePct: 100 }, expected: 'PERMISSION_DENIED' },
   { id: 19, target: 'telemetry_events/evt_geo_bad', op: 'create', actor: 'visitor', payload: { countryCode: 'usa', surface: 'admin' }, expected: 'PERMISSION_DENIED' },
   { id: 20, target: 'world_signals/sig_geo_bad', op: 'create', actor: 'visitor', payload: { region: 'x'.repeat(80), surface: 'operator' }, expected: 'PERMISSION_DENIED' },
+  { id: 21, target: 'arcade_scores/runner_zero123', op: 'create', actor: 'visitor', payload: { gameId: 'runner', initials: 'OBS', score: 0 }, expected: 'PERMISSION_DENIED' },
+  { id: 22, target: 'arcade_scores/runner_badinit', op: 'create', actor: 'visitor', payload: { gameId: 'runner', initials: 'obs1', score: 420 }, expected: 'PERMISSION_DENIED' },
+  { id: 23, target: 'arcade_scores/runner_shadow', op: 'create', actor: 'visitor', payload: { gameId: 'runner', initials: 'OBS', score: 420, verified: true }, expected: 'PERMISSION_DENIED' },
+  { id: 24, target: 'arcade_scores/runner_abc123', op: 'update', actor: 'visitor', payload: { score: 999999 }, expected: 'PERMISSION_DENIED' },
+  { id: 25, target: 'arcade_scores/runner_abc123', op: 'get', actor: 'visitor', expected: 'PERMISSION_DENIED' },
+  { id: 26, target: 'arcade_scores', op: 'list', actor: 'visitor', payload: { limit: 100 }, expected: 'PERMISSION_DENIED' },
+  { id: 27, target: 'world_signals/sig_short', op: 'get', actor: 'visitor', expected: 'PERMISSION_DENIED' },
+  { id: 28, target: 'user_saves/user_uid', op: 'create', actor: 'signed_in_user', payload: { casePct: 50.5, cycle: 1.5 }, expected: 'PERMISSION_DENIED' },
 ] as const;
-

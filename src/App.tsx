@@ -251,6 +251,11 @@ const SignalRunTeaserModal = lazy(() =>
     default: m.SignalRunTeaserModal,
   }))
 );
+const OrbitBreakModeModal = lazy(() =>
+  import('./components/arcade/OrbitBreakModeModal').then((m) => ({
+    default: m.OrbitBreakModeModal,
+  }))
+);
 
 const loadDetectiveTools = () => import('./components/overlays/DetectiveTools');
 const GlobalSearchModal = lazy(() => loadDetectiveTools().then((m) => ({ default: m.GlobalSearchModal })));
@@ -312,6 +317,10 @@ export default function App() {
   const [psychDebugOpen, setPsychDebugOpen] = useState(false);
   const [mediaStudioOpen, setMediaStudioOpen] = useState(false);
   const [signalRunTeaserOpen, setSignalRunTeaserOpen] = useState(false);
+  const [breakModeOpen, setBreakModeOpen] = useState(false);
+  const [breakModeInitialTrio, setBreakModeInitialTrio] = useState<string | null>(null);
+  const [breakModeInitialGames, setBreakModeInitialGames] = useState<ArcadeGameId[] | null>(null);
+  const [arcadeInitialGame, setArcadeInitialGame] = useState<ArcadeGameId | null>(null);
   const [psychPreviewEvent, setPsychPreviewEvent] = useState<
     | { kind: 'anomaly'; anomaly: EnvironmentalAnomalyDef }
     | { kind: 'echo'; echo: TemporalEchoDef }
@@ -712,12 +721,47 @@ export default function App() {
     const launch = params.get('launch');
     if (!launch) return;
     launchShortcutHandledRef.current = true;
+    const validGames = new Set<string>([
+      'maze',
+      'runner',
+      'breakout',
+      'pong',
+      'snake',
+      'fisher',
+      'defender',
+      'nullascii',
+      'drive',
+    ]);
     if (launch === 'runner') {
       setSignalRunTeaserOpen(true);
+    } else if (launch === 'break') {
+      const trioParam = params.get('trio');
+      const gamesParam = params.get('games');
+      if (gamesParam) {
+        const parsed = gamesParam
+          .split(',')
+          .map((s) => s.trim())
+          .filter((s): s is ArcadeGameId => validGames.has(s));
+        if (parsed.length === 3) {
+          setBreakModeInitialGames(parsed);
+          setBreakModeInitialTrio(null);
+        }
+      } else if (trioParam) {
+        setBreakModeInitialTrio(trioParam);
+        setBreakModeInitialGames(null);
+      }
+      setBreakModeOpen(true);
     } else if (launch === 'arcade') {
+      const gameParam = params.get('game');
+      if (gameParam && validGames.has(gameParam)) {
+        setArcadeInitialGame(gameParam as ArcadeGameId);
+      }
       openArcadeWithTransition();
     }
     params.delete('launch');
+    params.delete('trio');
+    params.delete('games');
+    params.delete('game');
     const rest = params.toString();
     const nextUrl = `${window.location.pathname}${rest ? `?${rest}` : ''}${window.location.hash}`;
     window.history.replaceState({}, '', nextUrl);
@@ -901,6 +945,7 @@ export default function App() {
     psychDebugOpen ||
     mediaStudioOpen ||
     signalRunTeaserOpen ||
+    breakModeOpen ||
     puzzleFocus ||
     mobileMoreOpen ||
     Boolean(activeDreamSeq);
@@ -1007,6 +1052,7 @@ export default function App() {
         else if (psychDebugOpen) setPsychDebugOpen(false);
         else if (mediaStudioOpen) setMediaStudioOpen(false);
         else if (signalRunTeaserOpen) setSignalRunTeaserOpen(false);
+        else if (breakModeOpen) setBreakModeOpen(false);
         else if (puzzleFocus) setPuzzleFocus(false);
         else if (terminalOpen) setTerminalOpen(false);
         else if (assistOpen) setAssistOpen(false);
@@ -1055,6 +1101,7 @@ export default function App() {
     psychDebugOpen,
     mediaStudioOpen,
     signalRunTeaserOpen,
+    breakModeOpen,
     terminalOpen,
     assistOpen,
     moreOpen,
@@ -3411,6 +3458,7 @@ export default function App() {
             onOpenSettings={() => setLandingSettingsOpen(true)}
             onOpenGlobalMap={() => setGlobalMapOpen(true)}
             onOpenSignalRunTeaser={() => setSignalRunTeaserOpen(true)}
+            onOpenBreakMode={() => setBreakModeOpen(true)}
           />
         )}
 
@@ -3522,6 +3570,7 @@ export default function App() {
               hasCab09Evidence={state.discoveredEvidence.includes('ev_cab09_dashreel')}
               playerName={state.playerName}
               returnLabel={`${episode.code} · ${episode.locationLabel}`}
+              initialGame={arcadeInitialGame}
               onRecordScore={handleRecordArcadeScore}
               onCaptureCab09Flicker={handleCaptureCab09Flicker}
               onUnlockCabinet09={handleUnlockCabinet09}
@@ -4787,6 +4836,30 @@ export default function App() {
               onStartEpisodeOne={() => {
                 setSignalRunTeaserOpen(false);
                 handleInstantPlay();
+              }}
+            />
+          </Suspense>
+        </SectionErrorBoundary>
+      )}
+
+      {breakModeOpen && (
+        <SectionErrorBoundary label="Orbit Arcade Break Mode">
+          <Suspense fallback={null}>
+            <OrbitBreakModeModal
+              isOpen={breakModeOpen}
+              audioEnabled={settings.audioEnabled}
+              reducedMotion={settings.reducedMotion}
+              hasSave={state.started}
+              initialTrioId={breakModeInitialTrio}
+              initialGames={breakModeInitialGames}
+              onClose={() => setBreakModeOpen(false)}
+              onEnterMainGame={() => {
+                setBreakModeOpen(false);
+                handleInstantPlay();
+              }}
+              onOpenFullArcade={() => {
+                setBreakModeOpen(false);
+                openArcadeWithTransition();
               }}
             />
           </Suspense>

@@ -33,6 +33,8 @@ import { computeCaseResolution, computeRoute } from '../../state/gameReducer';
 import { soundEngine } from '../../audio/soundEngine';
 import { CoverArt, EndingArt } from '../visuals/SceneArt';
 import { CharacterPortrait } from '../visuals/CharacterPortraits';
+import { LanguageSwitcher } from '../ui/LanguageSwitcher';
+import { useLanguage } from '../../i18n/LanguageContext';
 import { OscilloscopeCanvas } from '../visuals/SignalVisualizers';
 import { AsciiMagicStage } from '../visuals/AsciiMagicStage';
 
@@ -187,6 +189,7 @@ export function LandingScreen({
   onOpenSettings,
   onOpenGlobalMap,
   onOpenSignalRunTeaser,
+  onOpenBreakMode,
 }: {
   state: GameState;
   hasSave: boolean;
@@ -203,7 +206,9 @@ export function LandingScreen({
   onOpenSettings: () => void;
   onOpenGlobalMap?: () => void;
   onOpenSignalRunTeaser?: () => void;
+  onOpenBreakMode?: () => void;
 }) {
+  const { t } = useLanguage();
   const ep = EPISODES[state.currentEpisodeIndex] ?? EPISODES[0];
   const route = computeRoute(state);
   const casePct = computeCaseResolution(state);
@@ -320,7 +325,7 @@ export function LandingScreen({
             DARK SERIES <span className="text-[#d99b43]">·</span> SIGNAL 1986
           </span>
           <span className="hidden text-[10px] tracking-[0.14em] text-[#667282] xl:inline">
-            15 EPISODES · 15 PUZZLES · 9 ARCADE · 6 ENDINGS
+            {t.landing.utilityMeta}
           </span>
           {cycleTier.isSecondCycle && (
             <span className="border border-[#d99b43]/60 bg-[#17120a] px-2 py-0.5 text-[10px] tabular-nums tracking-[0.14em] text-[#eab867]">
@@ -334,13 +339,13 @@ export function LandingScreen({
             <button
               type="button"
               onClick={onOpenGlobalMap}
-              aria-label="Global Signal Network"
+              aria-label={t.landing.globalNetwork || 'Global Signal Network'}
               className="inline-flex min-h-[44px] min-w-0 flex-1 items-center justify-center gap-1.5 whitespace-nowrap border border-[#253040] bg-[#0c1118] px-2.5 py-1 font-mono text-[10px] tabular-nums text-[#cbd5e1] transition-colors touch-manipulation hover:border-[#5ce1d4] hover:text-[#f0f4f8] sm:min-h-[34px] sm:flex-none sm:px-3 sm:py-1.5 sm:text-[11px]"
             >
               <Globe2 className="h-3.5 w-3.5 shrink-0 text-[#5ce1d4]" />
               <span className="truncate">
-                <span className="hidden sm:inline">Global Signal Network</span>
-                <span className="sm:hidden">Signal Network</span>
+                <span className="hidden sm:inline">{t.landing.globalNetwork || 'Global Signal Network'}</span>
+                <span className="sm:hidden">{t.landing.globalNetworkShort}</span>
                 {relaySummary && relaySummary.liveCount > 0
                   ? ` · ${relaySummary.liveCount} live`
                   : relaySummary && relaySummary.recentCount > 0
@@ -351,13 +356,14 @@ export function LandingScreen({
               </span>
             </button>
           )}
+          <LanguageSwitcher variant="compact" />
           <button
             type="button"
             onClick={onOpenSettings}
             className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1.5 whitespace-nowrap border border-[#253040] bg-[#0c1118] px-3 py-1 font-mono text-[10px] text-[#cbd5e1] transition-colors touch-manipulation hover:border-[#d99b43] hover:text-[#f0f4f8] sm:min-h-[34px] sm:px-3 sm:py-1.5 sm:text-[11px]"
           >
             <SlidersHorizontal className="h-3.5 w-3.5 shrink-0 text-[#d99b43]" />
-            <span>Settings</span>
+            <span>{t.landing.settings}</span>
           </button>
         </div>
       </div>
@@ -420,12 +426,12 @@ export function LandingScreen({
                   ) : (
                     <VolumeX className="h-3.5 w-3.5 shrink-0 text-[#eab867]" />
                   )}
-                  <span>Stop 86.6 FM</span>
+                  <span>{t.landing.stopRadio}</span>
                 </>
               ) : (
                 <>
                   <Radio className="h-3.5 w-3.5 shrink-0 text-[#70c7c4]" />
-                  <span>Tune 86.6 FM</span>
+                  <span>{t.landing.tuneRadio}</span>
                 </>
               )}
             </button>
@@ -494,26 +500,26 @@ export function LandingScreen({
           )}
 
           <p className="font-mono text-[10px] tracking-[0.2em] text-[#d99b43] sm:text-[11px] sm:tracking-[0.22em]">
-            ORIGINAL TEMPORAL MYSTERY
+            {t.landing.eyebrow}
           </p>
 
           <h1
             className="font-display text-[clamp(1.95rem,7.8vw,3.1rem)] font-semibold leading-[1.02] tracking-tight text-[#f0f4f8] lg:text-[clamp(2.4rem,4.5vw,4.1rem)]"
             style={{ textWrap: 'balance' }}
           >
-            Every signal
+            {t.landing.heroLine1}
             <br />
-            <em className="font-normal italic text-[#e8c68c]">has already happened.</em>
+            <em className="font-normal italic text-[#e8c68c]">{t.landing.heroLine2}</em>
           </h1>
 
           <p className="max-w-lg text-sm leading-relaxed text-[#a9b4c2] sm:text-base">
-            Follow an impossible 86.6 FM broadcast across four years. Find Daniel. Decide whether the loop deserves to survive.
+            {t.landing.heroSub}
           </p>
 
           {hasSave && (
             <div className="flex flex-col gap-2 border border-[#2b3647] bg-[#0c1118] px-3 py-2.5 sm:flex-row sm:items-center sm:justify-between sm:gap-3 sm:px-3.5">
               <div className="min-w-0 flex-1">
-                <span className="font-mono text-[10px] tracking-widest text-[#d99b43]">WELCOME BACK</span>
+                <span className="font-mono text-[10px] tracking-widest text-[#d99b43]">{t.landing.welcomeBack}</span>
                 <strong className="block truncate text-sm text-[#f0f4f8]">{state.playerName || 'Investigator'}</strong>
                 <p className="truncate text-[11px] text-[#cbd5e1]">
                   S{ep.season} E{ep.episodeNum} · {ep.title}
@@ -527,17 +533,17 @@ export function LandingScreen({
               <div className="grid grid-cols-3 gap-2 border-t border-[#1b2432] pt-2 font-mono text-left tabular-nums sm:flex sm:shrink-0 sm:gap-4 sm:border-t-0 sm:pt-0 sm:text-right">
                 <div>
                   <strong className="block text-xs text-[#eab867]">{route.id}</strong>
-                  <small className="text-[10px] text-[#667282]">ROUTE</small>
+                  <small className="text-[10px] text-[#667282]">{t.landing.routeLabel}</small>
                 </div>
                 <div>
                   <strong className="block text-xs text-[#f0f4f8]">{casePct}%</strong>
-                  <small className="text-[10px] text-[#667282]">CASE</small>
+                  <small className="text-[10px] text-[#667282]">{t.landing.caseLabel}</small>
                 </div>
                 <div>
                   <strong className="block text-xs" style={{ color: achSummary.rank.accent }}>
                     {achSummary.unlockedCount}/{achSummary.totalCount}
                   </strong>
-                  <small className="text-[10px] text-[#667282]">BADGES</small>
+                  <small className="text-[10px] text-[#667282]">{t.landing.badgesLabel}</small>
                 </div>
               </div>
             </div>
@@ -552,7 +558,7 @@ export function LandingScreen({
                     onClick={onContinue}
                     className="inline-flex min-h-[44px] items-center justify-center gap-2 whitespace-nowrap bg-[#d99b43] px-4 py-2.5 text-xs font-semibold tracking-[0.14em] text-[#07090d] transition-colors touch-manipulation hover:bg-[#eab867] sm:min-h-[42px] sm:px-6 sm:py-3 sm:tracking-[0.16em]"
                   >
-                    CONTINUE INVESTIGATION
+                    {t.landing.continueBtn}
                     <ArrowRight className="h-4 w-4 shrink-0" />
                   </button>
                   <button
@@ -560,7 +566,7 @@ export function LandingScreen({
                     onClick={onNewGame}
                     className="min-h-[44px] whitespace-nowrap border border-[#2c3849] bg-[#0e141d] px-4 py-2.5 text-xs font-semibold tracking-[0.14em] text-[#e6eaef] transition-colors touch-manipulation hover:border-[#d99b43] sm:min-h-[42px] sm:px-5 sm:py-3 sm:tracking-[0.16em]"
                   >
-                    {cycleTier.isSecondCycle ? 'SECOND CYCLE (NG+)' : 'NEW GAME'}
+                    {cycleTier.isSecondCycle ? t.landing.secondCycleBtn : t.landing.newGameBtn}
                   </button>
                 </>
               ) : (
@@ -570,7 +576,7 @@ export function LandingScreen({
                     onClick={onInstantPlay}
                     className="inline-flex min-h-[44px] items-center justify-center gap-2 whitespace-nowrap bg-[#d99b43] px-5 py-2.5 text-xs font-semibold tracking-[0.14em] text-[#07090d] transition-colors touch-manipulation hover:bg-[#eab867] sm:min-h-[42px] sm:px-7 sm:py-3 sm:tracking-[0.16em]"
                   >
-                    START EPISODE 1
+                    {t.landing.startEp1Btn}
                     <ArrowRight className="h-4 w-4 shrink-0" />
                   </button>
                   <button
@@ -578,14 +584,14 @@ export function LandingScreen({
                     onClick={onNewGame}
                     className="min-h-[44px] whitespace-nowrap border border-[#2c3849] bg-[#0e141d] px-4 py-2.5 text-xs font-medium tracking-[0.1em] text-[#cbd5e1] transition-colors touch-manipulation hover:border-[#d99b43] hover:text-[#f0f4f8] sm:min-h-[42px] sm:px-5 sm:py-3"
                   >
-                    Customize Name &amp; Difficulty
+                    {t.landing.customizeBtn}
                   </button>
                 </>
               )}
             </div>
             {!hasSave && (
               <p className="font-mono text-[10px] tracking-[0.06em] text-[#8392a5]">
-                Play free · ~3 min opening · Instant local autosave
+                {t.landing.freeNote}
               </p>
             )}
           </div>
@@ -660,34 +666,82 @@ export function LandingScreen({
               <div className="flex min-w-0 flex-1 items-center justify-between gap-3">
                 <div className="min-w-0 space-y-0.5">
                   <p className="font-mono text-[9px] font-semibold tracking-[0.14em] text-[#7ae6db] uppercase sm:text-[10px]">
-                    Instant Play · 30s Mini-Game
+                    {t.landing.signalRunnerEyebrow || 'Instant Play · 30s Mini-Game'}
                   </p>
                   <p className="arcade-marquee-title font-display text-lg font-bold leading-tight tracking-[0.06em] text-[#fff2d4] group-hover:text-[#fde6a6] sm:text-xl">
                     SIGNAL RUNNER
                   </p>
                   <p className="line-clamp-2 text-[11px] leading-snug text-[#a9b9ca] sm:truncate">
-                    Jump fractures, duck static arcs &amp; grab amber 86.6 fragments
+                    {t.landing.signalRunnerDesc || 'Jump fractures, duck static arcs & grab amber 86.6 fragments'}
                   </p>
                 </div>
                 <span className="arcade-dome-btn-amber inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1.5 rounded-[8px] px-4 py-2 font-mono text-[10px] font-bold tracking-[0.14em] uppercase sm:min-h-[42px]">
-                  Play
+                  {t.landing.playBtn}
                   <ArrowRight className="h-3.5 w-3.5" />
                 </span>
               </div>
             </button>
           )}
 
+          {onOpenBreakMode && (
+            <button
+              type="button"
+              onClick={onOpenBreakMode}
+              className="arcade-cabinet-shell group relative flex w-full items-center justify-between gap-3 overflow-hidden rounded-[10px] px-3 py-2.5 text-left transition-all touch-manipulation hover:border-[#7ae6db]/75 sm:px-3.5 sm:py-2.5"
+            >
+              <div className="flex min-w-0 items-center gap-3">
+                {/* Miniature 3-Cabinet CRT Selector Pips */}
+                <div className="hidden shrink-0 items-center gap-1 rounded-[8px] border border-[#243244] bg-[#030509] p-1 shadow-[inset_0_2px_10px_rgba(0,0,0,0.95)] sm:flex">
+                  {[
+                    { num: '02', color: '#70c7c4' },
+                    { num: '03', color: '#f4cf8b' },
+                    { num: '07', color: '#df7867' },
+                  ].map((cab) => (
+                    <span
+                      key={cab.num}
+                      className="relative flex h-8 w-8 items-center justify-center overflow-hidden rounded-[5px] border border-[#24364a] bg-[#060b14] font-mono text-[9px] font-bold tracking-[0.06em]"
+                      style={{ color: cab.color }}
+                    >
+                      {cab.num}
+                      <span
+                        aria-hidden="true"
+                        className="arcade-crt-glass pointer-events-none absolute inset-0 opacity-70"
+                      />
+                    </span>
+                  ))}
+                </div>
+
+                <div className="min-w-0 space-y-0.5">
+                  <p className="font-mono text-[9px] font-semibold tracking-[0.16em] text-[#f4cf8b] uppercase">
+                    ORBIT ARCADE · 1986
+                  </p>
+                  <p className="arcade-marquee-title font-display text-base font-bold leading-tight tracking-[0.06em] text-[#e6fbf8] group-hover:text-[#fff2d4] sm:text-lg">
+                    {t.arcade.breakTitle}
+                  </p>
+                  <p className="line-clamp-1 text-[11px] leading-snug text-[#9fb2c7]">
+                    {t.landing.breakModeDesc}
+                  </p>
+                </div>
+              </div>
+
+              <span className="arcade-dome-btn-teal inline-flex min-h-[42px] shrink-0 items-center justify-center gap-1.5 rounded-[8px] px-3.5 py-2 font-mono text-[10px] font-bold tracking-[0.14em] uppercase">
+                {t.landing.playThreeBtn}
+                <ArrowRight className="h-3.5 w-3.5" />
+              </span>
+            </button>
+          )}
+
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[#939fae] sm:gap-x-4">
             <button type="button" onClick={onOpenChapters} className="inline-flex min-h-[40px] items-center underline-offset-4 hover:text-[#eab867] hover:underline sm:min-h-0">
-              Chapter Select
+              {t.landing.chapterSelect}
             </button>
             <span aria-hidden="true">·</span>
             <button type="button" onClick={onOpenGallery} className="inline-flex min-h-[40px] items-center underline-offset-4 hover:text-[#eab867] hover:underline sm:min-h-0">
-              Ending Gallery
+              {t.landing.endingGallery}
             </button>
             <span aria-hidden="true">·</span>
             <button type="button" onClick={() => setCreditsOpen(true)} className="inline-flex min-h-[40px] items-center underline-offset-4 hover:text-[#eab867] hover:underline sm:min-h-0">
-              Credits
+              {t.landing.credits}
             </button>
             <span className="hidden text-[#4e5968] sm:inline" aria-hidden="true">|</span>
             <span className="font-mono text-[10px] text-[#7c8a9b]">
@@ -699,7 +753,7 @@ export function LandingScreen({
                       ? `, ${topRelayNode.region}`
                       : ''
                   }, ${topRelayNode.countryCode}${topRelayEp ? ` · ${topRelayEp.code}` : ''}`
-                : 'Offline local autosave'}
+                : t.landing.offlineAutosave}
             </span>
           </div>
         </div>

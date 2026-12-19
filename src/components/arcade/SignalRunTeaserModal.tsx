@@ -15,6 +15,7 @@ import {
 import { useGamepad } from '../../hooks/useGamepad';
 import { soundEngine } from '../../audio/soundEngine';
 import {
+  buildArcadeShareUrl,
   fetchArcadeLeaderboard,
   loadArcadeInitials,
   sanitizeArcadeInitials,
@@ -23,6 +24,8 @@ import {
   submitArcadeLeaderboardScore,
   type ArcadeLeaderboardEntry,
 } from './arcadeSocial';
+import { ArcadeSocialShareBar } from './ArcadeSocialShareBar';
+import { useLanguage } from '../../i18n/LanguageContext';
 
 interface SignalRunTeaserModalProps {
   isOpen: boolean;
@@ -178,12 +181,14 @@ export const SignalRunTeaserModal: React.FC<SignalRunTeaserModalProps> = ({
   onClose,
   onStartEpisodeOne,
 }) => {
+  const { locale, t } = useLanguage();
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
 
   const [phase, setPhase] = useState<Phase>('intro');
   const [muted, setMuted] = useState(!audioEnabled);
+  const [shareOpen, setShareOpen] = useState(false);
   const [hudRound, setHudRound] = useState<1 | 2 | 3>(1);
   const [hudScore, setHudScore] = useState(0);
   const [hudCombo, setHudCombo] = useState(1);
@@ -1399,9 +1404,9 @@ export const SignalRunTeaserModal: React.FC<SignalRunTeaserModalProps> = ({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="arcade-cabinet-shell relative my-auto flex max-h-[calc(100dvh-1rem)] w-full max-w-[820px] flex-col overflow-y-auto rounded-[10px] text-slate-100">
+      <div className="arcade-cabinet-shell relative my-auto flex max-h-[calc(100dvh-0.75rem)] w-full max-w-[820px] flex-col overflow-y-auto rounded-[10px] text-slate-100">
         {/* Backlit Frosted Acrylic Marquee Lightbox */}
-        <header className="arcade-marquee-lightbox relative shrink-0 px-3 py-2.5 sm:px-5 sm:py-3">
+        <header className="arcade-marquee-lightbox relative shrink-0 px-3 py-2 sm:px-4 sm:py-2.5">
           <div className="relative z-10 flex items-center justify-between gap-2.5">
             {/* Left Stereo Speaker Grille (desktop) */}
             <div className="hidden h-9 w-12 shrink-0 flex-col justify-center rounded-[2px] border border-[#243244] arcade-speaker-grille md:flex" aria-hidden="true" />
@@ -1425,6 +1430,23 @@ export const SignalRunTeaserModal: React.FC<SignalRunTeaserModalProps> = ({
               <div className="hidden h-9 w-12 shrink-0 flex-col justify-center rounded-[2px] border border-[#243244] arcade-speaker-grille md:flex" aria-hidden="true" />
               <button
                 type="button"
+                onClick={() => {
+                  playSfx('click');
+                  setShareOpen((o) => !o);
+                }}
+                aria-label="Share Signal Runner click-to-play link"
+                aria-expanded={shareOpen}
+                className={`inline-flex min-h-[44px] items-center justify-center gap-1 rounded-[4px] border px-2 font-mono text-[9px] font-bold tracking-[0.08em] uppercase transition-colors touch-manipulation sm:min-h-[38px] ${
+                  shareOpen
+                    ? 'border-[#f4cf8b] bg-[#211708] text-[#fce3ad]'
+                    : 'border-white/20 bg-[#070c14]/85 text-[#9ee0d8] hover:border-[#7ae6db]'
+                }`}
+              >
+                <Share2 className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">{t.arcade.shareBtn}</span>
+              </button>
+              <button
+                type="button"
                 onClick={() => setMuted((m) => !m)}
                 aria-label={muted ? 'Unmute teaser audio' : 'Mute teaser audio'}
                 className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-[4px] border border-white/20 bg-[#070c14]/85 text-slate-200 transition-colors touch-manipulation hover:border-[#f4cf8b] hover:text-white sm:min-h-[38px] sm:min-w-[38px]"
@@ -1442,6 +1464,17 @@ export const SignalRunTeaserModal: React.FC<SignalRunTeaserModalProps> = ({
             </div>
           </div>
         </header>
+
+        {shareOpen && (
+          <div className="border-b border-[#223244] bg-[#050911] px-3 py-2 sm:px-5">
+            <ArcadeSocialShareBar
+              compact
+              url={buildArcadeShareUrl({ kind: 'runner' })}
+              title="Signal Runner — DARK Series: Signal 1986"
+              text={t.arcade.runnerShareText}
+            />
+          </div>
+        )}
 
         {/* Cabinet Interior Body */}
         {phase === 'intro' && (
@@ -1875,6 +1908,7 @@ export const SignalRunTeaserModal: React.FC<SignalRunTeaserModalProps> = ({
                                 hudScore >= RIVAL_SCORE
                                   ? `★ PASSED ${RIVAL_NAME} (${RIVAL_SCORE})`
                                   : `RIVAL: ${RIVAL_NAME} · ${RIVAL_SCORE}`,
+                              locale,
                             });
                             setShareMsg(
                               res.method === 'shared'
@@ -1896,6 +1930,12 @@ export const SignalRunTeaserModal: React.FC<SignalRunTeaserModalProps> = ({
                         {postMsg ?? shareMsg}
                       </p>
                     )}
+                    <ArcadeSocialShareBar
+                      compact
+                      url={buildArcadeShareUrl({ kind: 'runner' })}
+                      title={`Signal Runner — ${hudScore.toLocaleString()} PTS`}
+                      text={`${sanitizeArcadeInitials(initials || 'OBS')} scored ${hudScore.toLocaleString()} on Signal Runner (86.6 FM). Click to play & beat it!`}
+                    />
                     <button
                       type="button"
                       onClick={() => {
