@@ -90,6 +90,13 @@ export function useGamepad(options: UseGamepadOptions = {}) {
   const [connected, setConnected] = useState(false);
   const [controllerName, setControllerName] = useState<string | null>(null);
   const [inputMode, setInputMode] = useState<InputMode>('keyboard');
+  const inputModeRef = useRef<InputMode>('keyboard');
+  const setInputModeIfChanged = (next: InputMode) => {
+    if (inputModeRef.current !== next) {
+      inputModeRef.current = next;
+      setInputMode(next);
+    }
+  };
   const axesRef = useRef<GamepadAxesSample>({ x: 0, y: 0, rx: 0, ry: 0, magnitude: 0 });
   const connectedRef = useRef(false);
   const onActionRef = useRef(onAction);
@@ -103,8 +110,8 @@ export function useGamepad(options: UseGamepadOptions = {}) {
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
-    const onKey = () => setInputMode('keyboard');
-    const onTouch = () => setInputMode('touch');
+    const onKey = () => setInputModeIfChanged('keyboard');
+    const onTouch = () => setInputModeIfChanged('touch');
     window.addEventListener('keydown', onKey, { passive: true });
     window.addEventListener('touchstart', onTouch, { passive: true });
     return () => {
@@ -122,7 +129,7 @@ export function useGamepad(options: UseGamepadOptions = {}) {
       connectedRef.current = true;
       setConnected(true);
       setControllerName(e.gamepad.id || 'Standard Controller');
-      setInputMode('gamepad');
+      setInputModeIfChanged('gamepad');
     };
     const onDisconnected = () => {
       const pads = navigator.getGamepads().filter((p): p is Gamepad => Boolean(p && p.connected));
@@ -131,7 +138,7 @@ export function useGamepad(options: UseGamepadOptions = {}) {
         axesRef.current = { x: 0, y: 0, rx: 0, ry: 0, magnitude: 0 };
         setConnected(false);
         setControllerName(null);
-        setInputMode('keyboard');
+        setInputModeIfChanged('keyboard');
         onDisconnectRef.current?.();
       }
     };
@@ -152,7 +159,7 @@ export function useGamepad(options: UseGamepadOptions = {}) {
           connectedRef.current = false;
           setConnected(false);
           setControllerName(null);
-          setInputMode('keyboard');
+          setInputModeIfChanged('keyboard');
           onDisconnectRef.current?.();
         }
         axesRef.current = { x: 0, y: 0, rx: 0, ry: 0, magnitude: 0 };
@@ -172,7 +179,7 @@ export function useGamepad(options: UseGamepadOptions = {}) {
       axesRef.current = { x: left.x, y: left.y, rx: right.x, ry: right.y, magnitude: left.magnitude };
 
       if (left.magnitude > 0.3 || right.magnitude > 0.3) {
-        setInputMode('gamepad');
+        setInputModeIfChanged('gamepad');
       }
 
       const activeMap = buttonMapRef.current;
@@ -182,7 +189,7 @@ export function useGamepad(options: UseGamepadOptions = {}) {
         const pressed = Boolean(btn?.pressed || (typeof btn?.value === 'number' && btn.value > 0.55));
         if (pressed && !prevButtons.has(idx)) {
           prevButtons.add(idx);
-          setInputMode('gamepad');
+          setInputModeIfChanged('gamepad');
           onActionRef.current?.(action);
         } else if (!pressed && prevButtons.has(idx)) {
           prevButtons.delete(idx);

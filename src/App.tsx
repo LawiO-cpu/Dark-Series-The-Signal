@@ -363,6 +363,9 @@ export default function App() {
   const [achievementQueue, setAchievementQueue] = useState<string[]>([]);
   const [caption, setCaption] = useState<string | null>(null);
   const [unlockBanner, setUnlockBanner] = useState<{ title: string; text: string; action: () => void } | null>(null);
+  const [unlockBannerVisible, setUnlockBannerVisible] = useState(false);
+  const [unlockBannerPaused, setUnlockBannerPaused] = useState(false);
+  const unlockCloseTimerRef = useRef<number | null>(null);
   const [mapFocus, setMapFocus] = useState<MapFocusTarget | null>(null);
   const [highlightedHotspotId, setHighlightedHotspotId] = useState<string | null>(null);
   const [storyTabRequest, setStoryTabRequest] = useState<{
@@ -395,12 +398,44 @@ export default function App() {
       if (pulseTimerRef.current !== null) window.clearTimeout(pulseTimerRef.current);
       if (highlightTimerRef.current !== null) window.clearTimeout(highlightTimerRef.current);
       if (memoryShiftTimerRef.current !== null) window.clearTimeout(memoryShiftTimerRef.current);
+      if (unlockCloseTimerRef.current !== null) window.clearTimeout(unlockCloseTimerRef.current);
     };
   }, []);
 
   const showToast = useCallback((type: string, title: string, body: string) => {
     setToast({ type, title, body });
   }, []);
+
+  const dismissUnlockBanner = useCallback(() => {
+    setUnlockBannerVisible(false);
+    if (unlockCloseTimerRef.current !== null) window.clearTimeout(unlockCloseTimerRef.current);
+    unlockCloseTimerRef.current = window.setTimeout(() => {
+      setUnlockBanner(null);
+      unlockCloseTimerRef.current = null;
+    }, 240);
+  }, []);
+
+  useEffect(() => {
+    if (!unlockBanner) {
+      setUnlockBannerVisible(false);
+      return;
+    }
+    if (unlockCloseTimerRef.current !== null) {
+      window.clearTimeout(unlockCloseTimerRef.current);
+      unlockCloseTimerRef.current = null;
+    }
+    const enterRaf = window.requestAnimationFrame(() => setUnlockBannerVisible(true));
+    if (unlockBannerPaused) {
+      return () => window.cancelAnimationFrame(enterRaf);
+    }
+    const t = window.setTimeout(() => {
+      dismissUnlockBanner();
+    }, 5200);
+    return () => {
+      window.cancelAnimationFrame(enterRaf);
+      window.clearTimeout(t);
+    };
+  }, [unlockBanner, unlockBannerPaused, dismissUnlockBanner]);
 
   useEffect(() => {
     if (!toast) return;
@@ -2760,19 +2795,25 @@ export default function App() {
   };
 
   /* ---------------- PSYCHOLOGICAL IMMERSION & ATMOSPHERE DIRECTOR (v1.33.0) ---------------- */
+  const episodeRef = useRef(episode);
+  episodeRef.current = episode;
+  const settingsRef = useRef(settings);
+  settingsRef.current = settings;
+
   // Track deliberate location visits & surface return-visit Environmental Memory shifts
   useEffect(() => {
     if (screen !== 'game') return;
-    const visitKey = `${episode.id}:${episode.locationId}`;
+    const epNow = episodeRef.current;
+    const visitKey = `${epNow.id}:${epNow.locationId}`;
     if (lastVisitedEpKeyRef.current === visitKey) return;
     lastVisitedEpKeyRef.current = visitKey;
-    const arch = resolveEpisodeArchetype(episode.id, episode.locationId);
+    const arch = resolveEpisodeArchetype(epNow.id, epNow.locationId);
     const snapshot = stateRef.current;
     const preview = recordLocationVisit(
       getPsychologicalState(snapshot),
-      episode.locationId,
+      epNow.locationId,
       arch,
-      episode
+      epNow
     );
 
     if (memoryShiftTimerRef.current !== null) {
@@ -2782,8 +2823,8 @@ export default function App() {
 
     setState((p) => {
       const curPsych = getPsychologicalState(p);
-      const { next } = recordLocationVisit(curPsych, episode.locationId, arch, episode);
-      const tension = computePsychologicalTension(p, episode, 0, settings);
+      const { next } = recordLocationVisit(curPsych, epNow.locationId, arch, epNow);
+      const tension = computePsychologicalTension(p, epNow, 0, settingsRef.current);
       return {
         ...p,
         psychological: { ...next, tensionLevel: tension.level, tensionScore: tension.score },
@@ -2798,7 +2839,7 @@ export default function App() {
     } else {
       setActiveMemoryShift(null);
     }
-  }, [episode, screen, settings]);
+  }, [episode.id, episode.locationId, screen]);
 
   const handleSceneDwellChange = useCallback(
     (
@@ -4084,24 +4125,7 @@ export default function App() {
                   : 'px-4 py-5 sm:px-6 lg:px-8 lg:py-6'
               }`}
             >
-              {/* System Unlock Banner */}
-              {unlockBanner && (
-                <div className="mb-3 shrink-0 flex flex-wrap items-center justify-between gap-3 border border-[#d99b43]/60 bg-[#15120b] px-4 py-2.5">
-                  <div>
-                    <span className="font-mono text-[10px] tracking-widest text-[#d99b43]">NEW INVESTIGATION TOOL</span>
-                    <strong className="block text-sm text-[#f0f4f8]">{unlockBanner.title}</strong>
-                    <p className="text-xs text-[#cbd5e1]">{unlockBanner.text}</p>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <button type="button" onClick={unlockBanner.action} className="border border-[#d99b43] px-3.5 py-1.5 font-mono text-xs text-[#f7dfad] hover:bg-[#d99b43] hover:text-[#07090d]">
-                      Open
-                    </button>
-                    <button type="button" onClick={() => setUnlockBanner(null)} aria-label="Dismiss" className="p-1 text-[#939fae]">
-                      <X className="h-4 w-4" />
-                    </button>
-                  </div>
-                </div>
-              )}
+              {/* Floating Pop-In / Pop-Out System Unlock Toast (no layout shift) */}
 
               {/* First Night Guide is now rendered inline inside StoryPanel for S1 E1 */}
 
@@ -5106,6 +5130,52 @@ export default function App() {
           <span className="block font-mono text-[10px] tracking-[0.18em] text-[#d99b43]">{toast.type}</span>
           <strong className="block text-sm font-medium text-[#f0f4f8]">{toast.title}</strong>
           <span className="block text-xs leading-snug text-[#9fb0c2]">{toast.body}</span>
+        </div>
+      )}
+      {/* FLOATING POP-IN / POP-OUT INVESTIGATION TOOL TOAST (zero layout shift, auto-dismisses, pauses on hover) */}
+      {unlockBanner && (
+        <div
+          role="status"
+          aria-live="polite"
+          onMouseEnter={() => setUnlockBannerPaused(true)}
+          onMouseLeave={() => setUnlockBannerPaused(false)}
+          onFocus={() => setUnlockBannerPaused(true)}
+          onBlur={() => setUnlockBannerPaused(false)}
+          className={`fixed top-[58px] right-3 z-[85] w-[min(23rem,calc(100vw-1.5rem))] border border-[#d99b43]/70 border-l-2 border-l-[#eab867] bg-[#120f0a]/97 px-3.5 py-2.5 shadow-[0_14px_36px_rgba(0,0,0,0.75)] transition-all duration-200 ease-out sm:right-4 ${
+            unlockBannerVisible ? 'translate-y-0 scale-100 opacity-100' : '-translate-y-3 scale-[0.98] opacity-0 pointer-events-none'
+          }`}
+        >
+          <div className="flex items-start justify-between gap-2.5">
+            <div className="min-w-0">
+              <span className="block font-mono text-[10px] tracking-[0.16em] text-[#d99b43]">
+                NEW INVESTIGATION TOOL
+              </span>
+              <strong className="mt-0.5 block text-sm leading-tight text-[#f0f4f8]">
+                {unlockBanner.title}
+              </strong>
+              <p className="mt-0.5 text-xs leading-snug text-[#cbd5e1]">{unlockBanner.text}</p>
+            </div>
+            <button
+              type="button"
+              onClick={dismissUnlockBanner}
+              aria-label="Dismiss"
+              className="shrink-0 p-1 text-[#939fae] hover:text-[#f0f4f8]"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+          <div className="mt-2 flex items-center justify-between gap-2">
+            <span className="font-mono text-[10px] text-[#8b7a5e]">
+              {unlockBannerPaused ? 'Paused' : 'Auto-dismissing'}
+            </span>
+            <button
+              type="button"
+              onClick={unlockBanner.action}
+              className="border border-[#d99b43] bg-[#1e170c] px-3 py-1 font-mono text-[11px] font-medium text-[#f7dfad] transition-colors hover:bg-[#d99b43] hover:text-[#07090d]"
+            >
+              Open
+            </button>
+          </div>
         </div>
       )}
     </div>

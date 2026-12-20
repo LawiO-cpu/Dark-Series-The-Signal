@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { Hotspot, YearKey } from '../../types/game';
 import { soundEngine } from '../../audio/soundEngine';
 import { Disc, Radio, Sparkles, X } from 'lucide-react';
@@ -20,6 +20,8 @@ export function OpeningCinematicCurtain({
   onSkipOrComplete,
 }: OpeningCinematicCurtainProps) {
   const [phase, setPhase] = useState<'dark' | 'reveal' | 'fading'>('dark');
+  const onSkipOrCompleteRef = useRef(onSkipOrComplete);
+  onSkipOrCompleteRef.current = onSkipOrComplete;
 
   useEffect(() => {
     if (!visible) return;
@@ -44,7 +46,7 @@ export function OpeningCinematicCurtain({
     }, reducedMotion ? 1800 : 4100);
 
     const doneTimer = window.setTimeout(() => {
-      onSkipOrComplete();
+      onSkipOrCompleteRef.current();
     }, reducedMotion ? 2300 : 4850);
 
     return () => {
@@ -53,7 +55,7 @@ export function OpeningCinematicCurtain({
       window.clearTimeout(fadeTimer);
       window.clearTimeout(doneTimer);
     };
-  }, [visible, audioEnabled, reducedMotion, onSkipOrComplete]);
+  }, [visible, audioEnabled, reducedMotion]);
 
   useEffect(() => {
     if (!visible) return;
@@ -61,12 +63,12 @@ export function OpeningCinematicCurtain({
       if (e.key === 'Escape' || e.key === ' ' || e.key === 'Enter') {
         e.preventDefault();
         soundEngine.playClick();
-        onSkipOrComplete();
+        onSkipOrCompleteRef.current();
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [visible, onSkipOrComplete]);
+  }, [visible]);
 
   if (!visible) return null;
 

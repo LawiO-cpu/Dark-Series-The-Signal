@@ -3,6 +3,7 @@ import {
   resolveViewportCameraProfile,
   type CameraProfileId,
 } from '../logic/cameraDirectorProfiles';
+import { detectTouchCapability } from '../logic/unifiedInputController';
 
 export interface DeviceProfile {
   width: number;
@@ -12,7 +13,7 @@ export interface DeviceProfile {
   isShortLandscape: boolean;
   isCoarsePointer: boolean;
   hasTouch: boolean;
-  /** True whenever handheld touch controls should remain available (including phone landscape!). */
+  /** True whenever touch controls should be shown based on real touch capability (incl. landscape phones & touchscreen laptops). */
   showTouchControls: boolean;
   /** True for compact phone/tablet layouts using bottom-sheet/collapsible HUD ergonomics. */
   isCompactLayout: boolean;
@@ -39,12 +40,11 @@ function readDeviceProfile(): DeviceProfile {
   const aspect = width / height;
   const isPortrait = aspect < 0.92;
   const isShortLandscape = !isPortrait && height <= 500;
-  const isCoarsePointer =
-    typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches;
-  const hasTouch =
-    isCoarsePointer ||
-    (typeof navigator !== 'undefined' && (navigator.maxTouchPoints ?? 0) > 0);
-  const showTouchControls = hasTouch || isShortLandscape || width < 768;
+  const touchCap = detectTouchCapability();
+  const isCoarsePointer = touchCap.isCoarsePointer || touchCap.anyCoarsePointer;
+  const hasTouch = touchCap.hasTouch;
+  // Driven strictly by touch capability (covers phones, tablets, and touchscreen laptops in any orientation)
+  const showTouchControls = hasTouch || isShortLandscape;
   const isCompactLayout = isPortrait || isShortLandscape || width < 900;
   const cameraProfile = resolveViewportCameraProfile(width, height, hasTouch);
 
@@ -74,7 +74,22 @@ export function useDeviceProfile(): DeviceProfile {
     let rafId = 0;
     const update = () => {
       cancelAnimationFrame(rafId);
-      rafId = requestAnimationFrame(() => setProfile(readDeviceProfile()));
+      rafId = requestAnimationFrame(() => {
+        const next = readDeviceProfile();
+        setProfile((prev) =>
+          prev.width === next.width &&
+          prev.height === next.height &&
+          prev.isPortrait === next.isPortrait &&
+          prev.isShortLandscape === next.isShortLandscape &&
+          prev.isCoarsePointer === next.isCoarsePointer &&
+          prev.hasTouch === next.hasTouch &&
+          prev.showTouchControls === next.showTouchControls &&
+          prev.isCompactLayout === next.isCompactLayout &&
+          prev.cameraProfile === next.cameraProfile
+            ? prev
+            : next
+        );
+      });
     };
     window.addEventListener('resize', update);
     window.addEventListener('orientationchange', update);

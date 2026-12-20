@@ -1,4 +1,14 @@
 import assert from 'node:assert/strict';
+import {
+  buildFallbackCanvasGradeFilter,
+  getGraphicsRenderSpec,
+  inferRoomWeather,
+  resolveLightingProfile,
+} from '../src/assets/3d/lighting/lightingDirector3D';
+import {
+  createBeveledBoxGeometry,
+  createIrregularPuddleGeometry,
+} from '../src/assets/3d/geometry/chamferedGeometry';
 import { EPISODES } from '../src/data/episodes';
 import {
   ACHIEVEMENTS,
@@ -133,14 +143,22 @@ import {
 import * as THREE from 'three';
 import type { NoirMaterialLibrary } from '../src/assets/3d/materials/noirMaterials';
 import {
+  applyMotionTargetsToRig,
   computeContactShadowScale,
+  computeFootPlantPelvisY,
   computeInvestigatorTargets,
   computeNpcAwareness,
   computeNpcTargets,
   computeStopSettleOffset,
+  createLocomotionMachineState,
   getCharacterPerformanceProfile,
   resolveDefaultIdleActivity,
+  stepLocomotionStateMachine,
 } from '../src/assets/3d/animations/locomotionBlender';
+import {
+  CHARACTER_GLTF_ASSET_MAP,
+  matchClipToLocomotionState,
+} from '../src/assets/3d/animations/gltfClipAdapter';
 import {
   applyMaterialMorphBlend,
   computeTemporalMorphState,
@@ -209,6 +227,21 @@ import {
 import fs from 'node:fs';
 import path from 'node:path';
 import {
+  CHARACTER_ART_BIBLE,
+  resolveCharacterArtSpec,
+} from '../src/assets/3d/characters/characterArtBible';
+import {
+  createCharacterPbrMaterials,
+  getSharedCharacterTextures,
+} from '../src/assets/3d/materials/characterMaterials3D';
+import {
+  ALL_CHARACTER_EXPRESSIONS,
+  computeBlinkAmount,
+  computeFacialExpressionTargets,
+  resolveCharacterExpression,
+} from '../src/assets/3d/animations/facialExpressions';
+import { resolveCharacterLightSpec } from '../src/assets/3d/lighting/lightingDirector3D';
+import {
   DEFAULT_SETTINGS,
   buildNewCycleState,
   computeCaseResolution,
@@ -244,7 +277,13 @@ import {
   findNavigationPath,
   findNearestInteractable,
   resolveExitSpawn,
+  segmentIntersectsObstacle,
 } from '../src/logic/navigationEngine';
+import {
+  UnifiedInputController,
+  applyAnalogDeadZone,
+  normalizeMoveVector,
+} from '../src/logic/unifiedInputController';
 import {
   computeSpatialAudioMix,
   createInitialCameraDirector,
@@ -253,8 +292,10 @@ import {
   stepCharacterKinematics,
 } from '../src/logic/explorationEngine';
 import {
+  applyCameraDeadZone,
   classifyProjectedNdc,
   computeAdaptiveCameraFrame,
+  computeCameraCompositionTarget,
   resolveViewportCameraProfile,
 } from '../src/logic/cameraDirectorProfiles';
 import {
@@ -3852,6 +3893,746 @@ test('Global Signal Network 2.0 — Historical persistence lifecycle, 5-range fi
   assert.ok(rulesSrc.includes('function isValidWorldSignal'));
   assert.ok(rulesSrc.includes('allow update: if false;'));
   assert.equal(rulesSrc.includes("'email'"), true); // Only inside AdminMember check
+});
+
+test('v1.48.1 Unified Movement — Input controller, diagonal normalization, dead zones, displacement-driven gait, obstacle stalling & 3D walkable raycast', () => {
+  const root = process.cwd();
+
+  // 1. Dead zone & vector normalization helpers
+  const insideDz = applyAnalogDeadZone(0.1, 0.08, 0.18, 1);
+  assert.equal(insideDz.magnitude, 0, 'Input inside radial dead zone must yield zero output');
+  const diagVec = normalizeMoveVector(1, 1);
+  assert.ok(Math.abs(diagVec.magnitude - 1) < 0.001, 'Diagonal vector must normalize to unit length');
+  assert.ok(Math.abs(diagVec.x - Math.SQRT1_2) < 0.001 && Math.abs(diagVec.y - Math.SQRT1_2) < 0.001);
+
+  // 2. UnifiedInputController: diagonal normalization, manual cancel of click-to-walk, brisk clearing & full reset
+  const ctrl = new UnifiedInputController({ deadZone: 0.18 });
+  ctrl.setWaypoints(
+    [
+      { x: 40, depth: 0.5 },
+      { x: 55, depth: 0.5 },
+    ],
+    { brisk: true, pendingTargetId: 'hs_test' }
+  );
+  let frame = ctrl.resolveFrame();
+  assert.equal(frame.source, 'waypoint');
+  assert.equal(frame.input.brisk, true, 'Double-click waypoint run sets autoWalkBrisk');
+
+  // Advance through path completion: brisk MUST clear automatically
+  ctrl.advanceWaypoint();
+  assert.equal(ctrl.getSnapshot().autoWalkBrisk, true);
+  const done = ctrl.advanceWaypoint();
+  assert.equal(done.finishedTargetId, 'hs_test');
+  assert.equal(ctrl.getSnapshot().autoWalkBrisk, false, 'autoWalkBrisk must clear when path completes');
+
+  // Manual keyboard diagonal input cancels active waypoint & brisk immediately
+  ctrl.setWaypoints([{ x: 70, depth: 0.5 }], { brisk: true, pendingTargetId: 'hs_other' });
+  ctrl.setKeyboardDir('right', true);
+  ctrl.setKeyboardDir('up', true);
+  frame = ctrl.resolveFrame();
+  assert.equal(frame.source, 'keyboard');
+  assert.equal(ctrl.getWaypoints().length, 0, 'Manual input must cancel click-to-walk immediately');
+  assert.equal(ctrl.getSnapshot().autoWalkBrisk, false, 'Manual cancel must clear autoWalkBrisk');
+  assert.ok(Math.abs((frame.input.moveMagnitude ?? 0) - 1) < 0.001, 'Keyboard diagonal moveMagnitude must equal 1');
+
+  // Analog gamepad inside dead zone produces zero movement
+  ctrl.clearKeyboard();
+  ctrl.setGamepadSample(0.08, 0.05, 0.18, 1);
+  frame = ctrl.resolveFrame();
+  assert.equal(frame.source, 'none');
+  assert.equal(frame.input.moveMagnitude, 0);
+
+  // Touch analog move + resetAll guarantees zero stuck state
+  ctrl.setTouchAnalog(0.7, 0.7);
+  ctrl.setTouchBrisk(true);
+  assert.equal(ctrl.resolveFrame().source, 'touch');
+  ctrl.resetAll();
+  frame = ctrl.resolveFrame();
+  assert.equal(frame.source, 'none');
+  assert.equal(frame.input.brisk, false);
+  assert.equal(frame.input.left, false);
+  assert.equal(frame.input.right, false);
+
+  // 3. Kinematics: diagonal physical speed matches cardinal speed & clean stop has zero creep
+  const s1e1 = episodeById.get('s1e1')!;
+  const bend = resolveExplorationScene(s1e1, 'bend');
+
+  let card = createInitialKinematics(bend, { x: 40, depth: 0.5, facing: 'right' });
+  let diag = createInitialKinematics(bend, { x: 40, depth: 0.5, facing: 'right' });
+  let cardSpeed = 0;
+  let diagSpeed = 0;
+  for (let i = 0; i < 30; i++) {
+    const cr = stepCharacterKinematics(
+      card,
+      { left: false, right: true, up: false, down: false, brisk: false, targetX: null, targetDepth: null, waypoints: [] },
+      bend,
+      1 / 60,
+      { flashlightOn: false, radioOpen: false, isInspecting: false }
+    );
+    card = cr.state;
+    cardSpeed = cr.actualSpeedMps;
+
+    const dr = stepCharacterKinematics(
+      diag,
+      { left: false, right: true, up: true, down: false, brisk: false, targetX: null, targetDepth: null, waypoints: [] },
+      bend,
+      1 / 60,
+      { flashlightOn: false, radioOpen: false, isInspecting: false }
+    );
+    diag = dr.state;
+    diagSpeed = dr.actualSpeedMps;
+  }
+  assert.ok(
+    Math.abs(cardSpeed - diagSpeed) < 0.15,
+    `Diagonal physical speed (${diagSpeed.toFixed(2)}) must match cardinal speed (${cardSpeed.toFixed(2)})`
+  );
+
+  // Release stops cleanly with zero residual velocity
+  for (let i = 0; i < 30; i++) {
+    const stop = stepCharacterKinematics(
+      card,
+      { left: false, right: false, up: false, down: false, brisk: false, targetX: null, targetDepth: null, waypoints: [] },
+      bend,
+      1 / 60,
+      { flashlightOn: false, radioOpen: false, isInspecting: false }
+    );
+    card = stop.state;
+  }
+  assert.equal(card.vx, 0, 'Character velocity must snap cleanly to zero after release');
+  assert.equal(card.isMoving, false);
+
+  // 4. Displacement-driven footsteps & obstacle stalling detection
+  // River Road drainage boulder blocks x=70..76 at depth=0.84..0.98
+  let stalled = createInitialKinematics(bend, { x: 69.3, depth: 0.9, facing: 'right' });
+  let sawBlocked = false;
+  let pulsesWhileBlocked = 0;
+  for (let i = 0; i < 40; i++) {
+    const res = stepCharacterKinematics(
+      stalled,
+      { left: false, right: false, up: false, down: false, brisk: false, targetX: 74, targetDepth: 0.9, waypoints: [{ x: 74, depth: 0.9 }] },
+      bend,
+      1 / 60,
+      { flashlightOn: false, radioOpen: false, isInspecting: false }
+    );
+    stalled = res.state;
+    if (res.displacementMeters < 0.004 && res.stepPulse) pulsesWhileBlocked += 1;
+    if (res.blockedPath) sawBlocked = true;
+  }
+  assert.equal(pulsesWhileBlocked, 0, 'Blocked character must not emit footsteps in place');
+  assert.equal(sawBlocked, true, 'Stalled waypoint path must emit blockedPath so navigation cancels cleanly');
+
+  // 5. Exact Liang–Barsky segment vs obstacle check (diagonal miss vs hit)
+  const obs = { minX: 40, maxX: 50, minDepth: 0.4, maxDepth: 0.6 };
+  assert.equal(segmentIntersectsObstacle(30, 0.2, 42, 0.85, obs), false, 'Diagonal segment bypassing obstacle should not report hit');
+  assert.equal(segmentIntersectsObstacle(30, 0.5, 60, 0.5, obs), true, 'Horizontal segment crossing obstacle must report hit');
+
+  // 6. Source invariants across viewport, touch controls, device profile & stage
+  const vpSrc = fs.readFileSync(path.join(root, 'src/components/exploration/Temporal3DViewport.tsx'), 'utf8');
+  assert.ok(vpSrc.includes('walkable_surface_proxy'));
+  assert.ok(vpSrc.includes('intersectObjects(bundle.walkableMeshes, false)'));
+
+  const touchSrc = fs.readFileSync(path.join(root, 'src/components/exploration/TouchControls.tsx'), 'utf8');
+  for (const token of ['onAnalogMove', 'dpad', 'OPACITY_STEPS', 'pagehide', 'h-12 w-12', 'onToggleFlashlight', 'onToggleRadio', 'onToggleCamera']) {
+    assert.ok(touchSrc.includes(token), `TouchControls.tsx missing v1.48.1 invariant: ${token}`);
+  }
+
+  const profileSrc = fs.readFileSync(path.join(root, 'src/hooks/useDeviceProfile.ts'), 'utf8');
+  assert.ok(profileSrc.includes('detectTouchCapability'));
+
+  const stageSrc = fs.readFileSync(path.join(root, 'src/components/exploration/ExplorationStage.tsx'), 'utf8');
+  assert.ok(stageSrc.includes('UnifiedInputController'));
+  assert.ok(stageSrc.includes('clearAllMovementInputs'));
+  assert.ok(stageSrc.includes('photoModeOpen'));
+  assert.ok(stageSrc.includes('blockedPath'));
+});
+
+test('v1.48.2 Noir Render Pipeline — Lighting director, presets, beveled/puddle geometry, PBR maps, live NPC swap & graded Photo Mode', () => {
+  const root = process.cwd();
+
+  // 1. S1E1 benchmark profiles & complete coverage across all 15 episodes & rooms
+  const s1e1Bend = resolveLightingProfile('s1e1', 'bend', 1986);
+  const s1e1Tree = resolveLightingProfile('s1e1', 'treeline', 1986);
+  assert.equal(s1e1Bend.profileId, 's1e1:bend:1986:rain');
+  assert.equal(s1e1Tree.profileId, 's1e1:treeline:1986:rain');
+  assert.notEqual(s1e1Bend.key.colorHex, s1e1Tree.key.colorHex, 'S1E1 rooms must have distinct lighting profiles');
+  assert.ok(s1e1Bend.rim.intensity > 1.0 && s1e1Bend.fill.intensity > 0.35);
+
+  let roomsChecked = 0;
+  for (const ep of EPISODES) {
+    const rooms = new Set<string>(ep.rooms?.map((r) => r.id) ?? ['bend']);
+    for (const roomId of rooms) {
+      roomsChecked += 1;
+      const weather = inferRoomWeather(ep.id, roomId, ep.year);
+      const prof = resolveLightingProfile(ep.id, roomId, ep.year, weather);
+      assert.ok(prof.key.intensity > 0 && prof.fill.intensity > 0 && prof.rim.intensity > 0);
+      assert.ok(prof.hemi.intensity > 0 && prof.fog.density > 0 && prof.fog.density < 0.08);
+      assert.ok(prof.shadow.normalBias > 0 && prof.shadow.bias < 0 && prof.shadow.radius > 1);
+      assert.ok(prof.grade.exposure > 0.8 && prof.grade.exposure < 1.6);
+      const fb = buildFallbackCanvasGradeFilter(prof.grade);
+      assert.ok(fb.cssFilter.includes('contrast(') && fb.cssFilter.includes('saturate('));
+      assert.ok(fb.vignetteOpacity >= 0 && fb.vignetteOpacity <= 0.6);
+    }
+  }
+  assert.ok(roomsChecked >= 15, `Expected to validate all episode rooms, checked ${roomsChecked}`);
+
+  // 2. Graphics presets & software WebGL degradation policy
+  const perf = getGraphicsRenderSpec('performance', false);
+  const bal = getGraphicsRenderSpec('balanced', false);
+  const cin = getGraphicsRenderSpec('cinematic', false);
+  const sw = getGraphicsRenderSpec('cinematic', true);
+
+  assert.equal(perf.allowPostProcessing, false);
+  assert.equal(perf.allowTransmission, false);
+  assert.equal(perf.allowShadows, false);
+
+  assert.equal(bal.allowPostProcessing, true);
+  assert.equal(bal.allowBloom, true);
+  assert.equal(bal.allowTransmission, false);
+  assert.equal(bal.shadowMapSize, 1024);
+
+  assert.equal(cin.allowPostProcessing, true);
+  assert.equal(cin.allowBloom, true);
+  assert.equal(cin.allowTransmission, true);
+  assert.equal(cin.grainEnabled, true);
+  assert.ok(cin.shadowMapSize <= 1536, 'Shadow map resolution must stay capped <= 1536');
+
+  assert.equal(sw.allowPostProcessing, false, 'Software WebGL must skip post-processing for responsiveness');
+  assert.equal(sw.allowTransmission, false);
+  assert.equal(sw.maxDpr, 1);
+
+  // 3. Procedural chamfered box & irregular rain puddle geometries are finite & textured
+  const bevel = createBeveledBoxGeometry(1.2, 0.8, 0.6, 0.025, 1);
+  const bPos = bevel.attributes.position;
+  const bNorm = bevel.attributes.normal;
+  assert.ok(bPos && bPos.count > 24, 'Beveled box should contain chamfered faces beyond a 24-vert cube');
+  assert.ok(bNorm && bNorm.count === bPos.count);
+  for (let i = 0; i < bPos.count; i++) {
+    assert.ok(Number.isFinite(bPos.getX(i)) && Number.isFinite(bPos.getY(i)) && Number.isFinite(bPos.getZ(i)));
+  }
+  bevel.dispose();
+
+  const puddle = createIrregularPuddleGeometry(1986, 1.4, 0.9, 20);
+  const pPos = puddle.attributes.position;
+  const pUv = puddle.attributes.uv;
+  assert.ok(pPos && pPos.count >= 20);
+  assert.ok(pUv && pUv.count === pPos.count);
+  puddle.dispose();
+
+  // 4. Temporal3DViewport invariants: no speakerId scene rebuild, lighting director, EffectComposer & Photo Mode parity
+  const vpSrc = fs.readFileSync(path.join(root, 'src/components/exploration/Temporal3DViewport.tsx'), 'utf8');
+  assert.equal(
+    /\[props\.episodeId,\s*props\.roomId,\s*props\.year,\s*props\.graphicsPreset,\s*props\.speakerId\]/.test(vpSrc),
+    false,
+    'props.speakerId must NOT trigger full WebGL/scene reconstruction'
+  );
+  for (const token of [
+    'resolveLightingProfile',
+    'createNoirEnvironmentMap',
+    'getGraphicsRenderSpec',
+    'EffectComposer',
+    'UnrealBloomPass',
+    'OutputPass',
+    'ShaderPass',
+    'createNoirGradingShader',
+    'buildFallbackCanvasGradeFilter',
+    'desiredNpcArchetype !== currentNpcArchetype',
+    'walkable_surface_proxy',
+    'intersectObjects(bundle.walkableMeshes, false)',
+  ]) {
+    assert.ok(vpSrc.includes(token), `Temporal3DViewport.tsx missing v1.48.2 invariant: ${token}`);
+  }
+
+  // 5. PBR material maps, S1E1 benchmark scene & shared beveled prop rollout invariants
+  const matSrc = fs.readFileSync(path.join(root, 'src/assets/3d/materials/noirMaterials.ts'), 'utf8');
+  for (const token of ['SRGBColorSpace', 'NoColorSpace', 'normalMap', 'clearcoatRoughnessMap', 'metalnessMap', 'sheen', 'allowTransmission', 'updateWaterRipples']) {
+    assert.ok(matSrc.includes(token), `noirMaterials.ts missing PBR invariant: ${token}`);
+  }
+
+  const riverSrc = fs.readFileSync(path.join(root, 'src/assets/3d/environments/riverRoadScene3D.ts'), 'utf8');
+  for (const token of ['createIrregularPuddleGeometry', 'createVolumetricShaftMaterial', 'createGroundLightPoolMaterial', 'createContactShadowPlane', 'createBeveledBoxGeometry']) {
+    assert.ok(riverSrc.includes(token), `riverRoadScene3D.ts missing benchmark invariant: ${token}`);
+  }
+
+  const propsSrc = fs.readFileSync(path.join(root, 'src/assets/3d/environments/roomProps3D.ts'), 'utf8');
+  assert.ok(propsSrc.includes('createBeveledBoxGeometry'), 'Shared roomProps3D builders must apply selective bevels');
+
+  const ldSrc = fs.readFileSync(path.join(root, 'src/assets/3d/lighting/lightingDirector3D.ts'), 'utf8');
+  assert.ok(ldSrc.includes('(col - 0.45) * uContrast + 0.45'), 'Grading shader must use sRGB mid-grey pivot after OutputPass');
+});
+
+test('v1.48.3 Character Studio — ShadowMap fix, articulated rigs, locomotion state machine, foot planting, eye tracking & glTF clip adapter', () => {
+  const root = process.cwd();
+
+  // 1. Removed THREE.PCFSoftShadowMap must be gone from both 3D viewports
+  const vpSrc = fs.readFileSync(path.join(root, 'src/components/exploration/Temporal3DViewport.tsx'), 'utf8');
+  const atlasSrc = fs.readFileSync(path.join(root, 'src/components/panels/BlackwoodAtlas3DViewport.tsx'), 'utf8');
+  assert.equal(vpSrc.includes('PCFSoftShadowMap'), false, 'Temporal3DViewport must not use removed PCFSoftShadowMap');
+  assert.equal(atlasSrc.includes('PCFSoftShadowMap'), false, 'BlackwoodAtlas3DViewport must not use removed PCFSoftShadowMap');
+  assert.ok(vpSrc.includes('THREE.PCFShadowMap'));
+  assert.ok(atlasSrc.includes('THREE.PCFShadowMap'));
+
+  // 2. All 9 canonical archetypes across eras build cleanly with ankles, eyes, coatHem, hand sockets & toolProp
+  const stdMat = new THREE.MeshStandardMaterial({ color: 0x334455, flatShading: true });
+  const basicMat = new THREE.MeshBasicMaterial({ color: 0x112233 });
+  const stubShadowTex = new THREE.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1);
+  stubShadowTex.needsUpdate = true;
+  const stubMats = {
+    wetAsphalt: stdMat,
+    weatheredConcrete: stdMat,
+    rustedMetal: stdMat,
+    paintedSteelDark: stdMat,
+    paintedSteelCruiser: stdMat,
+    paintedSteelBike: stdMat,
+    oldTimber: stdMat,
+    warmTimber: stdMat,
+    brick: stdMat,
+    paper: stdMat,
+    ceramicTile: stdMat,
+    pineBark: stdMat,
+    pineFoliageDark: stdMat,
+    pineFoliageMid: stdMat,
+    gravel: stdMat,
+    mud: stdMat,
+    grass: stdMat,
+    glass: stdMat,
+    fabricCoat: stdMat,
+    fabricScarf: stdMat,
+    leather: stdMat,
+    analogueElectronics: stdMat,
+    brass: stdMat,
+    copperWire: stdMat,
+    puddleWater: stdMat,
+    skinNoir: stdMat,
+    sodiumBulb: basicMat,
+    headlightGlow: basicMat,
+    radioCyanGlow: basicMat,
+    crtGlow: basicMat,
+    anomalyShard: stdMat,
+    temporalCorruption: stdMat,
+    eraAccent: stdMat,
+    dispose: () => {},
+  } as unknown as NoirMaterialLibrary;
+
+  const archetypes: CharacterArchetypeId[] = [
+    'investigator',
+    'voss',
+    'maren',
+    'emil',
+    'hannah',
+    'daniel',
+    'lukas',
+    'jonas',
+    'operator',
+  ];
+  const eras = [1920, 1953, 1986, 2019] as const;
+
+  for (const id of archetypes) {
+    const props = getCharacterBodyProportions(id);
+    assert.ok(props.shoulderWidthScale > 0.8 && props.hipWidthScale > 0.8 && props.headScale > 0.9);
+    const rig = buildCharacterRig3D(id, eras[archetypes.indexOf(id) % eras.length], stubMats, stubShadowTex);
+    assert.ok(rig.leftAnkle && rig.rightAnkle, `${id} missing ankle joints`);
+    assert.ok(rig.leftEye && rig.rightEye, `${id} missing eye-tracking pivots`);
+    assert.ok(rig.coatHem, `${id} missing articulated coatHem`);
+    assert.ok(rig.leftHandSocket && rig.rightHandSocket, `${id} missing hand sockets`);
+    assert.ok(rig.toolProp, `${id} missing machinery toolProp`);
+    assert.equal(rig.propSockets.notebook, rig.leftHandSocket, 'Notebook must seat in left hand socket');
+    assert.equal(rig.propSockets.flashlight, rig.rightHandSocket, 'Flashlight must seat in right hand socket');
+    assert.equal(rig.propSockets.radio, rig.rightHandSocket, 'Radio must seat in right hand socket');
+    assert.equal(rig.propSockets.camera, rig.rightHandSocket, 'Camera must seat in right hand socket');
+    assert.equal(rig.propSockets.tool, rig.rightHandSocket, 'Tool must seat in right hand socket');
+
+    // Verify equipment visibility toggling via applyMotionTargetsToRig
+    const opTarget = computeInvestigatorTargets({
+      pose: 'operate',
+      stridePhase: 0,
+      breathPhase: 0.6,
+      flashlightOn: false,
+      archetype: id,
+    });
+    applyMotionTargetsToRig(rig, opTarget, 1 / 60, 'right', {
+      showFlashlight: false,
+      showRadio: false,
+      showTool: true,
+    });
+    assert.equal(rig.toolProp.visible, true);
+    assert.equal(rig.flashlightProp.visible, false);
+
+    rig.geometriesToDispose.forEach((g) => g.dispose());
+    rig.materialsToDispose.forEach((m) => m.dispose());
+  }
+  stubShadowTex.dispose();
+  stdMat.dispose();
+  basicMat.dispose();
+
+  // 3. Shared locomotion state machine: anticipate -> walk -> brisk -> stop -> idle & instant cancel
+  let st = createLocomotionMachineState();
+  assert.equal(st.currentState, 'idle');
+
+  st = stepLocomotionStateMachine(st, { pose: 'walk', actualSpeedMps: 1.8, stridePhase: 0.3 }, 1 / 60);
+  assert.equal(st.currentState, 'anticipate', 'Starting from rest triggers brief visual anticipation');
+
+  for (let i = 0; i < 12; i++) {
+    st = stepLocomotionStateMachine(st, { pose: 'walk', actualSpeedMps: 1.9, stridePhase: i * 0.25 }, 1 / 60);
+  }
+  assert.equal(st.currentState, 'walk');
+
+  st = stepLocomotionStateMachine(st, { pose: 'brisk', actualSpeedMps: 3.1, stridePhase: 3.2 }, 1 / 60);
+  assert.equal(st.currentState, 'brisk');
+
+  st = stepLocomotionStateMachine(st, { pose: 'idle', actualSpeedMps: 0.0, stridePhase: 3.2 }, 1 / 60);
+  assert.equal(st.currentState, 'stop', 'Stopping from brisk enters weighted stop settle');
+
+  for (let i = 0; i < 20; i++) {
+    st = stepLocomotionStateMachine(st, { pose: 'idle', actualSpeedMps: 0.0, stridePhase: 3.2 }, 1 / 60);
+  }
+  assert.equal(st.currentState, 'idle');
+
+  // Contextual pose must cancel immediately when player begins moving (zero cinematic lock)
+  st = stepLocomotionStateMachine(st, { pose: 'operate', actualSpeedMps: 0, stridePhase: 0, isOperating: true }, 1 / 60);
+  assert.equal(st.currentState, 'operate');
+  st = stepLocomotionStateMachine(
+    st,
+    { pose: 'operate', actualSpeedMps: 1.6, stridePhase: 0.2, isOperating: true, movementActive: true },
+    1 / 60
+  );
+  assert.ok(st.currentState === 'anticipate' || st.currentState === 'walk', 'Movement must interrupt operate immediately');
+
+  // 4. Frame-rate stability (30 Hz vs 60 Hz vs 120 Hz converge cleanly to finite bounds)
+  for (const hz of [30, 60, 120]) {
+    let sim = createLocomotionMachineState();
+    const dt = 1 / hz;
+    for (let i = 0; i < hz; i++) {
+      sim = stepLocomotionStateMachine(sim, { pose: 'walk', actualSpeedMps: 2.0, stridePhase: i * dt * 4.2 }, dt);
+      assert.ok(Number.isFinite(sim.speedBlend) && Number.isFinite(sim.transitionAlpha));
+    }
+    assert.equal(sim.currentState, 'walk');
+  }
+
+  // 5. Foot-plant FK solver keeps stance grounded and avoids hovering/sinking
+  const idleY = computeFootPlantPelvisY({ leftHipX: 0, leftKneeX: 0.04, leftAnkleX: -0.02, rightHipX: 0, rightKneeX: 0.04, rightAnkleX: -0.02 });
+  const crouchY = computeFootPlantPelvisY({ leftHipX: -0.92, leftKneeX: 1.65, leftAnkleX: -0.45, rightHipX: -0.45, rightKneeX: 1.18, rightAnkleX: -0.35 });
+  assert.ok(idleY >= 0.7 && idleY <= 0.74, `Standing pelvisY should be ~0.72, got ${idleY}`);
+  assert.ok(crouchY < idleY, 'Crouched pelvisY must drop below standing height');
+
+  // 6. NPC eye tracking stays anatomically clamped under extreme look inputs
+  const npcExtreme = computeNpcTargets({
+    archetype: 'maren',
+    emote: 'idle',
+    breathPhase: 0.5,
+    isTalking: false,
+    lookYaw: 2.5,
+    lookPitch: -1.8,
+  });
+  assert.ok(Math.abs(npcExtreme.eyeYaw) <= 0.28 && Math.abs(npcExtreme.eyePitch) <= 0.16);
+  assert.ok(Math.abs(npcExtreme.headYaw) <= 0.48 && Math.abs(npcExtreme.headPitch) <= 0.34);
+
+  // 7. Optional glTF adapter defaults empty (zero 404s without Blender) & maps clips accurately
+  assert.equal(Object.keys(CHARACTER_GLTF_ASSET_MAP).length, 0, 'Default glTF asset map must stay empty when no GLB assets are bundled');
+  const clips = ['Rig_Idle', 'Rig_Walk', 'Rig_FastRun', 'Rig_Interact', 'Rig_Talk'];
+  assert.equal(matchClipToLocomotionState(clips, 'idle'), 'Rig_Idle');
+  assert.equal(matchClipToLocomotionState(clips, 'walk'), 'Rig_Walk');
+  assert.equal(matchClipToLocomotionState(clips, 'brisk'), 'Rig_FastRun');
+  assert.equal(matchClipToLocomotionState(clips, 'operate'), 'Rig_Interact');
+  assert.equal(matchClipToLocomotionState(clips, 'converse'), 'Rig_Talk');
+  assert.equal(matchClipToLocomotionState([], 'idle'), null);
+
+  // 8. Viewport integrates locomotion state machine & optional glTF adapter
+  assert.ok(vpSrc.includes('stepLocomotionStateMachine'));
+  assert.ok(vpSrc.includes('loadOptionalGltfCharacter'));
+  assert.ok(vpSrc.includes('computeContactShadowScale'));
+});
+
+test("v1.48.4 Director's Camera — Composition profiles, dead zones, establishing/two-shot/discovery framing, marker culling, resize sync & environment craftsmanship", () => {
+  const root = path.resolve(import.meta.dirname, '..');
+
+  // 1. All viewport camera profiles & gameplay shot modes behave distinctly and stay bounded
+  const base = { baseFov: 36, baseCamY: 2.15, baseZDist: 10.6, baseLookY: 1.05 };
+  const desktop = computeAdaptiveCameraFrame({ ...base, width: 1280, height: 720 });
+  const ultrawide = computeAdaptiveCameraFrame({ ...base, width: 2560, height: 1080 });
+  const tabLand = computeAdaptiveCameraFrame({ ...base, width: 1024, height: 768, isTouchDevice: true });
+  const tabPort = computeAdaptiveCameraFrame({ ...base, width: 768, height: 1024, isTouchDevice: true });
+  const mobLand = computeAdaptiveCameraFrame({ ...base, width: 844, height: 390, isTouchDevice: true });
+  const mobPort = computeAdaptiveCameraFrame({ ...base, width: 390, height: 844, isTouchDevice: true });
+  const establishing = computeAdaptiveCameraFrame({ ...base, width: 1280, height: 720, establishingActive: true });
+  const dialogue = computeAdaptiveCameraFrame({ ...base, width: 1280, height: 720, dialogueOpen: true });
+  const evidence = computeAdaptiveCameraFrame({ ...base, width: 1280, height: 720, inspectingEvidence: true });
+  const photo = computeAdaptiveCameraFrame({ ...base, width: 1280, height: 720, photoModeActive: true });
+
+  assert.equal(desktop.profileId, 'desktop_widescreen');
+  assert.equal(ultrawide.profileId, 'desktop_ultrawide');
+  assert.equal(tabLand.profileId, 'tablet_landscape');
+  assert.equal(tabPort.profileId, 'tablet_portrait');
+  assert.equal(mobLand.profileId, 'mobile_landscape');
+  assert.equal(mobPort.profileId, 'mobile_portrait');
+  assert.equal(establishing.profileId, 'establishing');
+  assert.equal(dialogue.profileId, 'dialogue');
+  assert.equal(evidence.profileId, 'evidence_inspection');
+  assert.equal(photo.profileId, 'photo_mode');
+  assert.ok(establishing.zDist > desktop.zDist, 'Establishing shot pulls wider than standard desktop');
+  assert.ok(mobPort.zDist > desktop.zDist && mobPort.fov > desktop.fov, 'Portrait mobile reframes wider & farther');
+  assert.ok(evidence.zDist < desktop.zDist, 'Evidence inspection moves closer');
+
+  // 2. Accessibility & camera stability preferences suppress sway, look-ahead, and fog
+  const stableFrame = computeAdaptiveCameraFrame({
+    ...base,
+    width: 1280,
+    height: 720,
+    establishingActive: true,
+    cameraStability: true,
+  });
+  assert.notEqual(stableFrame.profileId, 'establishing', 'Stable camera skips establishing pull-back');
+  assert.equal(stableFrame.lookAheadScale, 0);
+  assert.equal(stableFrame.swayScale, 0);
+  assert.ok(stableFrame.deadZoneX >= 0.95);
+
+  const reducedFrame = computeAdaptiveCameraFrame({
+    ...base,
+    width: 1280,
+    height: 720,
+    reducedMotion: true,
+  });
+  assert.equal(reducedFrame.swayScale, 0);
+  assert.equal(reducedFrame.lookAheadScale, 0);
+
+  const hiVisFrame = computeAdaptiveCameraFrame({
+    ...base,
+    width: 1280,
+    height: 720,
+    highVisibility: true,
+  });
+  assert.ok(hiVisFrame.fogScale <= 0.62, `High-visibility mode must soften fog haze, got ${hiVisFrame.fogScale}`);
+
+  // 3. Dead-zone filter holds camera steady on micro-shifts and tracks beyond threshold
+  assert.equal(applyCameraDeadZone(1.0, 1.35, 0.55), 1.0, 'Inside dead zone holds steady');
+  assert.equal(applyCameraDeadZone(1.0, 0.55, 0.55), 1.0, 'On dead zone boundary holds steady');
+  const outside = applyCameraDeadZone(1.0, 3.0, 0.55);
+  assert.ok(Math.abs(outside - 2.45) < 1e-6, `Expected dead-zone edge follow 2.45, got ${outside}`);
+
+  // 4. Composition framing: establishing, dialogue two-shot, discovery lead, nearby POI bias
+  const estX = computeCameraCompositionTarget({
+    playerWorldX: -4.0,
+    nearbyPointsX: [0, 2, 4],
+    establishingActive: true,
+    profileId: 'establishing',
+    panFollowScale: 1,
+    baseTargetX: -4.0,
+  });
+  assert.ok(estX > -4.0, 'Establishing shot leans toward room landmark cluster');
+
+  const twoShotX = computeCameraCompositionTarget({
+    playerWorldX: -2.0,
+    npcWorldX: 4.0,
+    dialogueOpen: true,
+    profileId: 'dialogue',
+    panFollowScale: 1,
+    baseTargetX: -2.0,
+  });
+  assert.ok(twoShotX > -1.0 && twoShotX < 2.5, `Dialogue two-shot must frame midpoint, got ${twoShotX}`);
+
+  const discX = computeCameraCompositionTarget({
+    playerWorldX: 0,
+    discoveryTargetX: 3.5,
+    profileId: 'desktop_widescreen',
+    panFollowScale: 1,
+    baseTargetX: 0,
+  });
+  assert.ok(discX > 0 && discX <= 2.1, `Discovery framing leads moderately toward target, got ${discX}`);
+
+  const poiX = computeCameraCompositionTarget({
+    playerWorldX: 0,
+    nearbyPointsX: [3.2, 4.1],
+    profileId: 'desktop_widescreen',
+    panFollowScale: 1,
+    baseTargetX: 0,
+  });
+  assert.ok(poiX > 0, 'Nearby interaction points gently bias lead space');
+
+  // 5. stepCameraDirector honors dead zone, cameraStability & two-shot midpoint
+  const s1e1Scene = resolveExplorationScene(EPISODES[0], 'bend');
+  const cam0 = createInitialCameraDirector(s1e1Scene, 50, 0.5);
+  const stableStep = stepCameraDirector(cam0, 51.2, 0.5, 'right', s1e1Scene, 1 / 60, {
+    reducedMotion: false,
+    cinematicCamera: true,
+    cameraStability: true,
+    discoveryFocus: false,
+    dialogueFocus: false,
+    anomalyIntensity: 0.8,
+  });
+  assert.equal(stableStep.distortion, 0, 'cameraStability suppresses camera distortion');
+  assert.equal(stableStep.zoom, 1, 'cameraStability keeps zoom fixed at 1');
+
+  const camNeutral = createInitialCameraDirector(s1e1Scene, 50, 0.5, false);
+  const estStep = stepCameraDirector(camNeutral, 50, 0.5, 'right', s1e1Scene, 0.05, {
+    reducedMotion: false,
+    cinematicCamera: true,
+    discoveryFocus: false,
+    dialogueFocus: false,
+    establishingFocus: true,
+    anomalyIntensity: 0,
+  });
+  assert.ok(estStep.zoom < 1, `Establishing mode smoothly pulls zoom wider than 1, got ${estStep.zoom}`);
+
+  // 6. Off-screen & behind-camera marker culling (never clamps genuine off-screen markers)
+  assert.equal(classifyProjectedNdc(0, 0, 1.4).visible, false, 'Behind-camera Z>1 must hide');
+  assert.equal(classifyProjectedNdc(-1.3, 0, 0.2).visible, false, 'Off-left must hide');
+  assert.equal(classifyProjectedNdc(1.3, 0, 0.2).visible, false, 'Off-right must hide');
+  assert.equal(classifyProjectedNdc(0, 0.1, 0.2).visible, true, 'In-frame anchor remains visible');
+
+  // 7. Source-level invariants: NPC/player marker culling, resize anchor invalidation & environment craftsmanship
+  const stageSrc = fs.readFileSync(path.join(root, 'src/components/exploration/ExplorationStage.tsx'), 'utf8');
+  const vpSrc = fs.readFileSync(path.join(root, 'src/components/exploration/Temporal3DViewport.tsx'), 'utf8');
+  const roomPropsSrc = fs.readFileSync(path.join(root, 'src/assets/3d/environments/roomProps3D.ts'), 'utf8');
+  const atmoSrc = fs.readFileSync(path.join(root, 'src/assets/3d/atmosphere/atmosphereSystem3D.ts'), 'utf8');
+  const rrSrc = fs.readFileSync(path.join(root, 'src/assets/3d/environments/riverRoadScene3D.ts'), 'utf8');
+
+  // Both NPC and playerHead check proj.visible before rendering overlays
+  const visChecks = stageSrc.match(/if \(isHybrid3D && proj && !proj\.visible\) return null;/g) ?? [];
+  assert.ok(visChecks.length >= 5, `Expected >=5 3D visibility culling checks (NPC, player, puzzle, props, hotspots), found ${visChecks.length}`);
+  assert.ok(vpSrc.includes('forceAnchorReproject = true'), 'ResizeObserver must invalidate anchor projection cache');
+  assert.ok(vpSrc.includes('updateInteriorAmbientMotion'), 'Viewport must tick interior curtain ambient drift');
+  assert.ok(vpSrc.includes('computeCameraCompositionTarget'), 'Viewport must use Director composition helper');
+  assert.ok(vpSrc.includes('applyCameraDeadZone'), 'Viewport must apply horizontal dead zone');
+  assert.ok(roomPropsSrc.includes('window_curtain_l') && roomPropsSrc.includes('exit_threshold_l'), 'Room shell includes curtains and doorway threshold glow');
+  assert.ok(roomPropsSrc.includes('updateInteriorAmbientMotion'), 'roomProps3D exports curtain ambient drift updater');
+  assert.ok(atmoSrc.includes('rippleMesh') && atmoSrc.includes('windGust'), 'Atmosphere includes rain ripples and cohesive wind gust');
+  assert.ok(rrSrc.includes('lanternLight') && rrSrc.includes('rippleMesh'), 'River Road includes treeline exit lantern and puddle rain ripples');
+
+  // 8. Canonical S1E1 evidence & puzzle coordinates remain intact & reachable
+  const bend = resolveExplorationScene(EPISODES[0], 'bend');
+  const treeline = resolveExplorationScene(EPISODES[0], 'treeline');
+  const bendMinX = Math.min(...bend.corridors.map((c) => c.minX));
+  const bendMaxX = Math.max(...bend.corridors.map((c) => c.maxX));
+  const treeMinX = Math.min(...treeline.corridors.map((c) => c.minX));
+  const treeMaxX = Math.max(...treeline.corridors.map((c) => c.maxX));
+  assert.ok(bendMinX <= 34 && bendMaxX >= 64, 'S1E1 bend bike & radio reachable');
+  assert.ok(treeline.puzzleAnchor.x >= treeMinX && treeline.puzzleAnchor.x <= treeMaxX, 'S1E1 treeline receiver reachable');
+});
+
+test('v1.49.0 Character Renaissance — Art Bible, era variants, PBR materials, 9 facial expressions, blinking, sculpted rigs across quality tiers & character lighting', () => {
+  const root = path.resolve(import.meta.dirname, '..');
+  const archetypes: CharacterArchetypeId[] = [
+    'investigator',
+    'voss',
+    'maren',
+    'emil',
+    'hannah',
+    'daniel',
+    'lukas',
+    'jonas',
+    'operator',
+  ];
+
+  // 1. All 9 canonical characters defined with distinct silhouettes, hairstyles & skin tones
+  const hairStyles = new Set<string>();
+  for (const id of archetypes) {
+    const spec = CHARACTER_ART_BIBLE[id];
+    assert.ok(spec, `Missing Character Art Bible entry for ${id}`);
+    assert.ok(spec.heightScale >= 0.85 && spec.heightScale <= 1.1);
+    assert.ok(spec.signatureAccessories.length >= 4);
+    hairStyles.add(spec.hairStyle);
+  }
+  assert.ok(hairStyles.size >= 8, `Expected >=8 distinct hairstyles, got ${hairStyles.size}`);
+
+  // Era continuity variants (Voss 1953/1986, Maren 1953/1986/2019, Investigator across eras)
+  const voss1953 = resolveCharacterArtSpec('voss', 1953);
+  const voss1986 = resolveCharacterArtSpec('voss', 1986);
+  assert.equal(voss1953.headwear, 'fedora');
+  assert.equal(voss1986.headwear, 'police_cap');
+  assert.notEqual(voss1953.hairHex, voss1986.hairHex, 'Voss ages visibly between 1953 and 1986');
+
+  const maren1986 = resolveCharacterArtSpec('maren', 1986);
+  const maren2019 = resolveCharacterArtSpec('maren', 2019);
+  assert.notEqual(maren1986.hairHex, maren2019.hairHex, 'Maren turns silver-streaked in 2019');
+
+  // 2. Shared character PBR material module is Node-safe and creates complete material sets
+  const texSet = getSharedCharacterTextures();
+  assert.ok(texSet && 'woolAlbedo' in texSet && 'leatherRoughness' in texSet);
+  for (const quality of ['performance', 'balanced', 'cinematic'] as const) {
+    const cMats = createCharacterPbrMaterials(voss1986, { quality });
+    assert.ok(cMats.coatMat && cMats.skinMat && cMats.scarfMat && cMats.hairMat && cMats.eyelidMat);
+    assert.equal(cMats.coatMat.sheen > 0, quality !== 'performance');
+    cMats.materialsToDispose.forEach((m) => m.dispose());
+  }
+
+  // 3. All 9 requested emotions produce distinct, finite facial targets & honor reducedMotion blinks
+  assert.equal(ALL_CHARACTER_EXPRESSIONS.length, 9);
+  const signatures = new Set<string>();
+  for (const expr of ALL_CHARACTER_EXPRESSIONS) {
+    const ft = computeFacialExpressionTargets({
+      expression: expr,
+      timeSec: 1.2,
+      archetype: 'voss',
+      isTalking: false,
+      reducedMotion: false,
+    });
+    assert.ok(Number.isFinite(ft.leftBrowY) && Number.isFinite(ft.rightBrowY));
+    assert.ok(Number.isFinite(ft.leftBrowTilt) && Number.isFinite(ft.rightBrowTilt));
+    assert.ok(Number.isFinite(ft.mouthOpen) && Number.isFinite(ft.mouthCurve));
+    signatures.add(`${ft.leftBrowY.toFixed(4)}|${ft.rightBrowY.toFixed(4)}|${ft.leftBrowTilt.toFixed(3)}|${ft.mouthCurve.toFixed(3)}`);
+  }
+  assert.equal(signatures.size, 9, 'Every canonical emotion must produce a distinct facial signature');
+
+  // Deterministic blinking fires inside blink window & suppresses under reducedMotion
+  let maxBlink = 0;
+  for (let i = 0; i < 60; i++) {
+    maxBlink = Math.max(maxBlink, computeBlinkAmount(i * 0.1, 0, 1, false));
+  }
+  assert.ok(maxBlink > 0.7, `Expected natural blink peak > 0.7, got ${maxBlink}`);
+  assert.equal(computeBlinkAmount(0.06, 0, 1, true), 0, 'reducedMotion must suppress blinking');
+
+  assert.equal(
+    resolveCharacterExpression({ archetype: 'voss', evidenceReaction: 'anachronism' }),
+    'temporal_disorientation'
+  );
+  assert.equal(
+    resolveCharacterExpression({ archetype: 'maren', evidenceReaction: 'match' }),
+    'recognition'
+  );
+  assert.equal(
+    resolveCharacterExpression({ archetype: 'voss', emote: 'guarded' }),
+    'suspicion'
+  );
+
+  // 4. All 9 character rigs build cleanly across performance/balanced/cinematic with sculpted face nodes
+  const stubMat = new THREE.MeshBasicMaterial();
+  const stubTex = new THREE.Texture();
+  const stubMats = new Proxy({} as Record<string, THREE.Material>, {
+    get: () => stubMat,
+  }) as unknown as Parameters<typeof buildCharacterRig3D>[2];
+
+  for (const id of archetypes) {
+    const perfRig = buildCharacterRig3D(id, 1986, stubMats, stubTex, { quality: 'performance' });
+    const cineRig = buildCharacterRig3D(id, 1986, stubMats, stubTex, { quality: 'cinematic' });
+    assert.ok(cineRig.leftBrow && cineRig.rightBrow && cineRig.leftEyelid && cineRig.rightEyelid && cineRig.mouthLine && cineRig.hairSwayGroup);
+    assert.ok(
+      cineRig.geometriesToDispose.length >= perfRig.geometriesToDispose.length,
+      `Cinematic tier (${cineRig.geometriesToDispose.length}) should have >= Performance micro-detail (${perfRig.geometriesToDispose.length}) for ${id}`
+    );
+    perfRig.geometriesToDispose.forEach((g) => g.dispose());
+    perfRig.materialsToDispose.forEach((m) => m.dispose());
+    cineRig.geometriesToDispose.forEach((g) => g.dispose());
+    cineRig.materialsToDispose.forEach((m) => m.dispose());
+  }
+  stubMat.dispose();
+  stubTex.dispose();
+
+  // 5. Dedicated character lighting specs cover exteriors, interiors, underground & anomalies
+  const bendProfile = resolveLightingProfile('s1e1', 'bend', 1986);
+  const tunnelProfile = resolveLightingProfile('s2e2', 'tunnel', 1953);
+  const chamberProfile = resolveLightingProfile('s3e5', 'chamber', 2019);
+  const bendCharLight = resolveCharacterLightSpec(bendProfile);
+  const tunnelCharLight = resolveCharacterLightSpec(tunnelProfile);
+  const chamberCharLight = resolveCharacterLightSpec(chamberProfile);
+  assert.ok(tunnelCharLight.fillIntensity > bendCharLight.fillIntensity, 'Dark underground tunnels boost soft face fill');
+  assert.ok(chamberCharLight.rimIntensity > tunnelCharLight.rimIntensity, 'Anomaly chamber boosts silhouette rim separation');
+
+  // 6. Viewport & locomotion wiring verification
+  const vpSrc = fs.readFileSync(path.join(root, 'src/components/exploration/Temporal3DViewport.tsx'), 'utf8');
+  const locoSrc = fs.readFileSync(path.join(root, 'src/assets/3d/animations/locomotionBlender.ts'), 'utf8');
+  assert.ok(vpSrc.includes('charKeyFillLight') && vpSrc.includes('charRimLight'), 'Viewport must mount dedicated character fill/rim rig');
+  assert.ok(vpSrc.includes('quality: activePreset'), 'Viewport must pass graphicsPreset quality tier to character rigs');
+  assert.ok(locoSrc.includes('computeFacialExpressionTargets') && locoSrc.includes('rig.leftEyelid'), 'Locomotion blender drives blinking eyelids & brows');
+  assert.equal(Object.keys(CHARACTER_GLTF_ASSET_MAP).length, 0, 'Keep glTF asset map empty when no Blender GLB assets exist');
 });
 
 console.log(`\nAll ${passed} integrity & logic suites passed.`);

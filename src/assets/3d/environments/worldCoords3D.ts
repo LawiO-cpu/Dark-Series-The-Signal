@@ -1,9 +1,26 @@
 export const WORLD_X_MIN_PCT = 0;
 export const WORLD_X_MAX_PCT = 100;
-export const WORLD_X_SCALE = 0.28; // xPct 0..100 -> -14m..+14m
-export const WORLD_Z_DEPTH = 4.4; // depth 0..1 -> -2.2m..+2.2m
+export const WORLD_X_SCALE = 0.28; // xPct 0..100 -> -14m..+14m (28m span)
+export const WORLD_Z_DEPTH = 4.4; // depth 0..1 -> -2.2m..+2.2m (4.4m span)
+
+/** Shared physical locomotion constants (meters & seconds) across 3D and 2.5D. */
+export const WALK_SPEED_MPS = 3.4;
+export const BRISK_SPEED_MPS = 5.0;
+export const ACCEL_MPS2 = 24.0;
+export const DECEL_MPS2 = 28.0;
+export const REVERSE_ACCEL_MPS2 = 38.0;
+export const PLAYER_RADIUS_M = 0.28;
 
 const OUTDOOR_ROOMS = new Set(['bend', 'treeline', 'door', 'rafters', 'mast']);
+
+export function isOutdoorRoom(roomId: string): boolean {
+  return OUTDOOR_ROOMS.has(roomId);
+}
+
+/** Converts a world-percentage displacement into physical horizontal distance (meters). */
+export function worldDisplacementMeters(dxPct: number, dDepth: number): number {
+  return Math.hypot(dxPct * WORLD_X_SCALE, dDepth * WORLD_Z_DEPTH);
+}
 
 /**
  * Deterministic terrain elevation shared across all 15 episodes & 23 rooms.

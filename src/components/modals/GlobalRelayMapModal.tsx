@@ -242,16 +242,19 @@ export function GlobalRelayMapModal({
     }
   }, [timelineSeries.length]);
 
+  const timelineIndexRef = useRef(timelineIndex);
+  timelineIndexRef.current = timelineIndex;
+
   useEffect(() => {
     if (!timelinePlaying || !timelineActive || timelineSeries.length < 2) return;
     const timer = window.setInterval(() => {
-      setTimelineIndex((prev) => {
-        if (prev >= timelineSeries.length - 1) {
-          setTimelinePlaying(false);
-          return prev;
-        }
-        return prev + 1;
-      });
+      const next = timelineIndexRef.current + 1;
+      if (next >= timelineSeries.length) {
+        setTimelinePlaying(false);
+        return;
+      }
+      timelineIndexRef.current = next;
+      setTimelineIndex(next);
     }, reducedMotion ? 1100 : 650);
     return () => window.clearInterval(timer);
   }, [reducedMotion, timelineActive, timelinePlaying, timelineSeries.length]);

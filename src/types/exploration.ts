@@ -16,6 +16,7 @@ export type CharacterPose =
   | 'pickup'
   | 'present_evidence'
   | 'reflective_pause'
+  | 'operate'
   | 'nervous';
 
 export type HeldEquipmentId =
@@ -176,6 +177,12 @@ export interface CharacterKinematicsState {
   surface: SurfaceMaterial;
   screenScale: number;
   screenYPct: number;
+  /** Physical displacement-derived speed in meters/sec (v1.48.1). */
+  actualSpeedMps?: number;
+  /** Actual horizontal+depth displacement in meters from the last step. */
+  lastDisplacementM?: number;
+  /** Consecutive ticks where attempted waypoint movement yielded negligible displacement. */
+  blockedTicks?: number;
 }
 
 export interface CharacterInputState {
@@ -187,6 +194,12 @@ export interface CharacterInputState {
   targetX: number | null;
   targetDepth: number | null;
   waypoints: { x: number; depth: number }[];
+  /** Optional continuous analog vector [-1..1] normalized after radial dead zone. */
+  moveX?: number;
+  moveY?: number;
+  moveMagnitude?: number;
+  /** Optional radial dead zone override (0.04..0.45). */
+  deadZone?: number;
 }
 
 export interface CameraDirectorState {

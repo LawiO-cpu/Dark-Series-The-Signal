@@ -129,25 +129,67 @@ export function screenYToDepth(scene: ExplorationSceneDef, viewYPct: number): nu
   return Math.max(0.08, Math.min(0.95, raw));
 }
 
+/**
+ * Exact Liang–Barsky / slab segment-vs-AABB intersection test in normalized
+ * corridor coordinates so diagonal paths only detour when they genuinely
+ * intersect an obstacle (with optional player-radius margin).
+ */
+export function segmentIntersectsObstacle(
+  ax: number,
+  ad: number,
+  bx: number,
+  bd: number,
+  obs: { minX: number; maxX: number; minDepth: number; maxDepth: number },
+  marginX = 0.6,
+  marginDepth = 0.025
+): boolean {
+  const minX = obs.minX - marginX;
+  const maxX = obs.maxX + marginX;
+  const minD = obs.minDepth - marginDepth;
+  const maxD = obs.maxDepth + marginDepth;
+
+  const dx = bx - ax;
+  const dd = bd - ad;
+  let tMin = 0;
+  let tMax = 1;
+
+  if (Math.abs(dx) < 1e-6) {
+    if (ax < minX || ax > maxX) return false;
+  } else {
+    const inv = 1 / dx;
+    let t1 = (minX - ax) * inv;
+    let t2 = (maxX - ax) * inv;
+    if (t1 > t2) [t1, t2] = [t2, t1];
+    tMin = Math.max(tMin, t1);
+    tMax = Math.min(tMax, t2);
+    if (tMin > tMax) return false;
+  }
+
+  if (Math.abs(dd) < 1e-6) {
+    if (ad < minD || ad > maxD) return false;
+  } else {
+    const inv = 1 / dd;
+    let t1 = (minD - ad) * inv;
+    let t2 = (maxD - ad) * inv;
+    if (t1 > t2) [t1, t2] = [t2, t1];
+    tMin = Math.max(tMin, t1);
+    tMax = Math.min(tMax, t2);
+    if (tMin > tMax) return false;
+  }
+
+  return tMax >= tMin;
+}
+
 export function findNavigationPath(
   scene: ExplorationSceneDef,
   start: { x: number; depth: number },
   goal: { x: number; depth: number }
 ): { x: number; depth: number }[] {
   const clampedGoal = clampToWalkableCorridors(scene, goal.x, goal.depth);
-  // If direct line of sight does not cross any obstacle, walk directly
-  const crossesObstacle = scene.obstacles.some((obs) => {
-    const minSegX = Math.min(start.x, clampedGoal.x);
-    const maxSegX = Math.max(start.x, clampedGoal.x);
-    const minSegD = Math.min(start.depth, clampedGoal.depth);
-    const maxSegD = Math.max(start.depth, clampedGoal.depth);
-    return (
-      maxSegX > obs.minX &&
-      minSegX < obs.maxX &&
-      maxSegD > obs.minDepth &&
-      minSegD < obs.maxDepth
-    );
-  });
+  // If direct line of sight does not genuinely intersect any obstacle, walk directly
+  const crossesObstacle = scene.obstacles.some((obs) =>
+    segmentIntersectsObstacle(start.x, start.depth, clampedGoal.x, clampedGoal.depth, obs)
+  );
 
   if (!crossesObstacle || scene.navNodes.length === 0) {
     return [{ x: clampedGoal.x, depth: clampedGoal.depth }];

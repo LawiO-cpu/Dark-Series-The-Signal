@@ -80,6 +80,12 @@ export function CassettePlayerDeck({
   const secretTriggeredRef = useRef<Set<string>>(new Set());
   const playingRef = useRef(false);
   const explicitStopOnUnmountRef = useRef(false);
+  const onPlaybackChangeRef = useRef(onPlaybackChange);
+  onPlaybackChangeRef.current = onPlaybackChange;
+  const onDiscoverReverseSecretRef = useRef(onDiscoverReverseSecret);
+  onDiscoverReverseSecretRef.current = onDiscoverReverseSecret;
+  const onCompleteRef = useRef(onComplete);
+  onCompleteRef.current = onComplete;
 
   const canSpeak = typeof window !== 'undefined' && 'speechSynthesis' in window;
   const voiceActive = onToggleVoice ? voiceEnabled : localVoice;
@@ -136,9 +142,9 @@ export function CassettePlayerDeck({
 
   // Keep parent background mini-player synchronized
   useEffect(() => {
-    if (!onPlaybackChange || !activeTape) return;
+    if (!onPlaybackChangeRef.current || !activeTape) return;
     if (playing) {
-      onPlaybackChange({
+      onPlaybackChangeRef.current({
         id: activeTape.id,
         title: activeTape.title,
         label: activeTape.label,
@@ -147,7 +153,7 @@ export function CassettePlayerDeck({
         slow: slowMode,
       });
     }
-  }, [playing, activeTape, reverseMode, slowMode, onPlaybackChange]);
+  }, [playing, activeTape, reverseMode, slowMode]);
 
   // On unmount: if user navigated away while playing, hand off soft tape hiss to App mini-bar;
   // if user explicitly clicked Close or paused, stop hiss cleanly.
@@ -194,9 +200,9 @@ export function CassettePlayerDeck({
     if (!alreadySeen) {
       secretTriggeredRef.current.add(tapeSecret.tapeId);
       soundEngine.playReverseSwell();
-      onDiscoverReverseSecret?.(tapeSecret);
+      onDiscoverReverseSecretRef.current?.(tapeSecret);
     }
-  }, [tapeSecret, secretModeMatches, playing, elapsed, reversedIds, onDiscoverReverseSecret]);
+  }, [tapeSecret, secretModeMatches, playing, elapsed, reversedIds]);
 
   // Synchronized optional radio-style TTS readout per transcript line
   const activeLineIdx = activeTape
@@ -243,13 +249,13 @@ export function CassettePlayerDeck({
     if (elapsed >= activeTape.durationSec) {
       setPlaying(false);
       soundEngine.playCassetteClick(false);
-      onPlaybackChange?.(null);
+      onPlaybackChangeRef.current?.(null);
       if (completedRef.current !== activeTape.id) {
         completedRef.current = activeTape.id;
-        onComplete(activeTape.id);
+        onCompleteRef.current(activeTape.id);
       }
     }
-  }, [elapsed, playing, activeTape, onComplete, onPlaybackChange]);
+  }, [elapsed, playing, activeTape]);
 
   const switchTape = (nextId: string) => {
     if (nextId === activeTape?.id) return;

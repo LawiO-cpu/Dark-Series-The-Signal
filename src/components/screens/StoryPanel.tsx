@@ -639,10 +639,27 @@ export function StoryPanel({
     onDwellChange,
   ]);
 
+  const psychStateRef = useRef(state);
+  psychStateRef.current = state;
+  const psychSettingsRef = useRef(settings);
+  psychSettingsRef.current = settings;
+  const psychEpisodeRef = useRef(episode);
+  psychEpisodeRef.current = episode;
+  const dwellSecondsRef = useRef(dwellSeconds);
+  dwellSecondsRef.current = dwellSeconds;
+  const onConsumeExternalPreviewRef = useRef(onConsumeExternalPreview);
+  onConsumeExternalPreviewRef.current = onConsumeExternalPreview;
+  const onAnomalyTriggeredRef = useRef(onAnomalyTriggered);
+  onAnomalyTriggeredRef.current = onAnomalyTriggered;
+  const onEchoTriggeredRef = useRef(onEchoTriggered);
+  onEchoTriggeredRef.current = onEchoTriggered;
+  const onSilenceTriggeredRef = useRef(onSilenceTriggered);
+  onSilenceTriggeredRef.current = onSilenceTriggered;
+
   // Consume isolated debug-panel previews without modifying production saves/evidence
   useEffect(() => {
     if (!externalPreviewEvent) return;
-    const eff = getEffectivePsychSettings(settings);
+    const eff = getEffectivePsychSettings(psychSettingsRef.current);
     if (anomalyTimerRef.current !== null) window.clearTimeout(anomalyTimerRef.current);
     setPreviewEventMode(true);
     setActiveAnomaly(null);
@@ -685,8 +702,8 @@ export function StoryPanel({
         setPreviewEventMode(false);
       }, 4600);
     }
-    onConsumeExternalPreview?.();
-  }, [externalPreviewEvent, onConsumeExternalPreview, settings]);
+    onConsumeExternalPreviewRef.current?.();
+  }, [externalPreviewEvent]);
 
   // Central Atmosphere Director: schedules contextual anomalies, temporal echoes, or pure silence
   useEffect(() => {
@@ -706,28 +723,31 @@ export function StoryPanel({
 
     if (!gate.allowed || (isCockpit && activeTab !== 'scene')) {
       if (!previewEventMode) {
-        setActiveAnomaly(null);
-        setActiveEcho(null);
-        setActiveSilenceCaption(null);
+        setActiveAnomaly((prev) => (prev ? null : prev));
+        setActiveEcho((prev) => (prev ? null : prev));
+        setActiveSilenceCaption((prev) => (prev ? null : prev));
       }
       return;
     }
 
     if (activeAnomaly || activeEcho || activeSilenceCaption) return;
 
-    const eff = getEffectivePsychSettings(settings);
+    const curSettings = psychSettingsRef.current;
+    const eff = getEffectivePsychSettings(curSettings);
     if (!eff.toggles.optionalAnomalies) return;
 
-    const baseDelay = getNextAtmosphereIntervalMs(currentTension.level, settings);
+    const baseDelay = getNextAtmosphereIntervalMs(currentTension.level, curSettings);
     const delayMs = baseDelay + Math.floor(Math.random() * 14000);
 
     const schedule = window.setTimeout(() => {
+      const latestSettings = psychSettingsRef.current;
+      const latestEff = getEffectivePsychSettings(latestSettings);
       const picked = selectNextAtmosphericEvent({
-        state,
-        episode,
+        state: psychStateRef.current,
+        episode: psychEpisodeRef.current,
         archetype: envProfile.archetype,
-        settings,
-        dwellSeconds,
+        settings: latestSettings,
+        dwellSeconds: dwellSecondsRef.current,
         lastRefId: lastEventRefId.current,
       });
       if (!picked) return;
@@ -736,13 +756,13 @@ export function StoryPanel({
 
       if (picked.kind === 'silence') {
         lastEventRefId.current = 'pure_silence';
-        setActiveSilenceCaption(eff.audioCaptions ? picked.caption : null);
+        setActiveSilenceCaption(latestEff.audioCaptions ? picked.caption : null);
         soundEngine.triggerAtmosphericSilence(
           picked.holdMs,
           1400,
-          eff.audioCaptions ? picked.caption : undefined
+          latestEff.audioCaptions ? picked.caption : undefined
         );
-        onSilenceTriggered?.(envProfile.archetype);
+        onSilenceTriggeredRef.current?.(envProfile.archetype);
         anomalyTimerRef.current = window.setTimeout(() => {
           setActiveSilenceCaption(null);
           anomalyTimerRef.current = null;
@@ -754,11 +774,11 @@ export function StoryPanel({
         lastEventRefId.current = picked.echo.id;
         setActiveEcho(picked.echo);
         soundEngine.playPsychologicalLayer(picked.echo.audioCue, {
-          intensity01: eff.audioGainScale * 0.85,
-          caption: eff.audioCaptions ? picked.echo.audioCaption : undefined,
-          allowLowFreq: eff.toggles.lowFrequencyAudio,
+          intensity01: latestEff.audioGainScale * 0.85,
+          caption: latestEff.audioCaptions ? picked.echo.audioCaption : undefined,
+          allowLowFreq: latestEff.toggles.lowFrequencyAudio,
         });
-        onEchoTriggered?.(picked.echo, envProfile.archetype);
+        onEchoTriggeredRef.current?.(picked.echo, envProfile.archetype);
         anomalyTimerRef.current = window.setTimeout(() => {
           setActiveEcho(null);
           anomalyTimerRef.current = null;
@@ -775,12 +795,12 @@ export function StoryPanel({
       }
       soundEngine.playPsychologicalLayer(anom.audioCue, {
         pan: anom.stereoPan,
-        intensity01: eff.audioGainScale,
-        caption: eff.audioCaptions ? anom.audioCaption : undefined,
-        allowSudden: eff.toggles.suddenSounds,
-        allowLowFreq: eff.toggles.lowFrequencyAudio,
+        intensity01: latestEff.audioGainScale,
+        caption: latestEff.audioCaptions ? anom.audioCaption : undefined,
+        allowSudden: latestEff.toggles.suddenSounds,
+        allowLowFreq: latestEff.toggles.lowFrequencyAudio,
       });
-      onAnomalyTriggered?.(anom, envProfile.archetype);
+      onAnomalyTriggeredRef.current?.(anom, envProfile.archetype);
       // Give players comfortable time to read/click investigation buttons on investigable anomalies
       const stayMs = anom.investigable ? Math.max(anom.durationMs, 11500) : anom.durationMs;
       anomalyTimerRef.current = window.setTimeout(() => {
@@ -799,19 +819,13 @@ export function StoryPanel({
     activeSilenceCaption,
     activeTab,
     currentTension.level,
-    dwellSeconds,
     envProfile.archetype,
-    episode,
+    episode.id,
     evidenceInspectGate,
     isCockpit,
     mandatoryChoiceGate,
     modalBlocked,
-    onAnomalyTriggered,
-    onEchoTriggered,
-    onSilenceTriggered,
     previewEventMode,
-    settings,
-    state,
     tabHidden,
   ]);
 
@@ -2400,82 +2414,51 @@ export function StoryPanel({
       <section
         className={`relative overflow-hidden ${
           compact
-            ? 'space-y-3.5'
+            ? 'space-y-2'
             : 'border border-[#2b3647] bg-[#090d14] p-5 space-y-4'
-        } ${emMeta ? `bg-gradient-to-br ${emMeta.bgTint}` : ''}`}
+        } ${emMeta && !compact ? `bg-gradient-to-br ${emMeta.bgTint}` : ''}`}
         aria-label="Active conversation"
       >
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#1a222d] pb-2 font-mono text-[10px]">
-          <div className="flex items-center gap-2 text-[#d99b43]">
-            <MessageSquare className="h-3.5 w-3.5" />
-            <span>{activeDialogueNode ? activeDialogueNode.context : 'CONVERSATION COMPLETE'}</span>
+        {!compact ? (
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#1a222d] pb-2 font-mono text-[10px]">
+            <div className="flex items-center gap-2 text-[#d99b43]">
+              <MessageSquare className="h-3.5 w-3.5" />
+              <span>{activeDialogueNode ? activeDialogueNode.context : 'CONVERSATION COMPLETE'}</span>
+            </div>
+            <div className="flex items-center gap-3 text-[#939fae]">
+              {transcript.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setShowTranscript((v) => !v)}
+                  className="hover:text-[#eab867]"
+                >
+                  {showTranscript ? 'Hide Transcript' : `Transcript (${transcript.length})`}
+                </button>
+              )}
+              {activeDialogueNode && !conversationPaused && (
+                <span>1–{effectiveDialogueOptions.length} keys</span>
+              )}
+            </div>
           </div>
-          <div className="flex items-center gap-3 text-[#939fae]">
-            {transcript.length > 0 && (
-              <button
-                type="button"
-                onClick={() => setShowTranscript((v) => !v)}
-                className="hover:text-[#eab867]"
-              >
-                {showTranscript ? 'Hide Transcript' : `Transcript (${transcript.length})`}
-              </button>
-            )}
-            {activeDialogueNode && !conversationPaused && (
-              <span>1–{effectiveDialogueOptions.length} keys</span>
-            )}
-          </div>
-        </div>
-
-        {activeDialogueNode ? (
-          <div
-            className={
-              compact
-                ? 'space-y-3'
-                : 'grid gap-4 sm:grid-cols-[172px_1fr]'
-            }
-          >
-            <div
-              className={
-                compact
-                  ? 'flex flex-wrap items-center gap-3 border border-[#1f2836] bg-[#080c12]/90 p-2.5'
-                  : 'flex items-center gap-3 sm:flex-col sm:items-start'
-              }
-            >
-              <CharacterPortrait
-                personId={activeDialogueNode.personId}
-                size={compact ? 'sm' : 'md'}
-                affinity={state.relations[activeDialogueNode.personId]}
-                emotion={cs?.emotion}
-                year={episode.year}
-              />
-              <div className="min-w-0 flex-1 space-y-1">
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <strong className="truncate text-sm text-[#f0f4f8]">
-                    {activeDialogueNode.speaker}
-                  </strong>
-                  <span className="border border-[#263244] bg-[#070a0f] px-1 py-0.5 font-mono text-[10px] leading-none text-[#939fae]">
-                    {episode.year}
-                  </span>
-                  {(() => {
-                    const activeTag = (state.personTags ?? {})[activeDialogueNode.personId];
-                    if (activeTag) {
-                      const tm = INVESTIGATOR_TAG_META[activeTag];
-                      return (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            soundEngine.playClick();
-                            setTagPickerOpen((v) => !v);
-                          }}
-                          title="Your hunch tag — click to change"
-                          className={`inline-flex items-center gap-1 border px-1.5 py-0.5 font-mono text-[10px] leading-none transition-opacity hover:opacity-90 ${tm.badgeCls}`}
-                        >
-                          <span className={`h-1.5 w-1.5 rounded-full ${tm.dotCls}`} />
-                          {tm.label}
-                        </button>
-                      );
-                    }
-                    if (!onSetPersonTag) return null;
+        ) : (
+          activeDialogueNode && (
+            <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 font-mono text-[10px]">
+              <div className="flex flex-wrap items-center gap-1.5">
+                {relDesc && emMeta && (
+                  <>
+                    <span
+                      title={relDesc.detail}
+                      className={`border px-1.5 py-0.5 leading-none ${relDesc.toneCls}`}
+                    >
+                      {relDesc.label}
+                    </span>
+                    <span className={emMeta.color}>· {emMeta.label}</span>
+                  </>
+                )}
+                {(() => {
+                  const activeTag = (state.personTags ?? {})[activeDialogueNode.personId];
+                  if (activeTag) {
+                    const tm = INVESTIGATOR_TAG_META[activeTag];
                     return (
                       <button
                         type="button"
@@ -2483,71 +2466,192 @@ export function StoryPanel({
                           soundEngine.playClick();
                           setTagPickerOpen((v) => !v);
                         }}
-                        title="Stamp a personal hunch tag on this person"
-                        className="inline-flex items-center gap-1 border border-[#243040] bg-[#0a0f16] px-1.5 py-0.5 font-mono text-[10px] leading-none text-[#7c8a9b] hover:border-[#d99b43] hover:text-[#eab867]"
+                        title="Your hunch tag — click to change"
+                        className={`inline-flex items-center gap-1 border px-1.5 py-0.5 leading-none transition-opacity hover:opacity-90 ${tm.badgeCls}`}
                       >
-                        <Tag className="h-2.5 w-2.5" />
-                        Tag
+                        <span className={`h-1.5 w-1.5 rounded-full ${tm.dotCls}`} />
+                        {tm.label}
                       </button>
                     );
-                  })()}
-                </div>
-                <small className="block text-xs text-[#939fae]">{activeDialogueNode.role}</small>
-                {relDesc && emMeta && (
-                  <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-                    <span
-                      title={relDesc.detail}
-                      className={`border px-1.5 py-0.5 font-mono text-[10px] leading-none ${relDesc.toneCls}`}
+                  }
+                  if (!onSetPersonTag) return null;
+                  return (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        soundEngine.playClick();
+                        setTagPickerOpen((v) => !v);
+                      }}
+                      title="Stamp a personal hunch tag on this person"
+                      className="inline-flex items-center gap-1 border border-[#243040] bg-[#0a0f16] px-1.5 py-0.5 leading-none text-[#7c8a9b] hover:border-[#d99b43] hover:text-[#eab867]"
                     >
-                      {relDesc.label}
-                    </span>
-                    <span className={`font-mono text-[10px] ${emMeta.color}`}>
-                      · {emMeta.label}
-                    </span>
-                  </div>
-                )}
-                {showDetailedRelStats && cs && (
-                  <div className="mt-1.5 grid grid-cols-2 gap-x-2.5 gap-y-1 border-t border-[#1a222d] pt-1.5 font-mono text-[10px] tabular-nums text-[#939fae]">
-                    <span>TRUST {cs.trust}</span>
-                    <span>SUSP {cs.suspicion}</span>
-                    <span>COOP {cs.cooperation}</span>
-                    <span>BOND {cs.attachment}</span>
-                  </div>
-                )}
-                {tagPickerOpen && onSetPersonTag && (
-                  <div className="mt-1.5 flex flex-wrap items-center gap-1">
-                    {INVESTIGATOR_TAG_ORDER.map((tagKey) => {
-                      const cur = (state.personTags ?? {})[activeDialogueNode.personId] === tagKey;
-                      const tm = INVESTIGATOR_TAG_META[tagKey];
-                      return (
-                        <button
-                          key={tagKey}
-                          type="button"
-                          aria-pressed={cur}
-                          onClick={() => {
-                            soundEngine.playClick();
-                            onSetPersonTag(activeDialogueNode.personId, cur ? null : tagKey);
-                            setTagPickerOpen(false);
-                          }}
-                          className={`border px-1.5 py-0.5 font-mono text-[10px] leading-none transition-colors ${
-                            cur
-                              ? tm.activeCls
-                              : 'border-[#253040] bg-[#080c12] text-[#939fae] hover:border-[#3a485d] hover:text-[#e6eaef]'
-                          }`}
-                        >
-                          {tm.label}
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
-                {activeDialogueNode.echoText && compact && (
-                  <p className="mt-1 font-mono text-[10px] text-[#5ba4a4]">
+                      <Tag className="h-2.5 w-2.5" />
+                      Tag
+                    </button>
+                  );
+                })()}
+                {activeDialogueNode.echoText && (
+                  <span className="truncate text-[#5ba4a4]">
                     ◇ {activeDialogueNode.echoText}
-                  </p>
+                  </span>
                 )}
               </div>
+              <div className="flex shrink-0 items-center gap-2.5 text-[#8fa0b3]">
+                {transcript.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setShowTranscript((v) => !v)}
+                    className="hover:text-[#eab867]"
+                  >
+                    {showTranscript ? 'Hide Log' : `Log (${transcript.length})`}
+                  </button>
+                )}
+                {!conversationPaused && <span>1–{effectiveDialogueOptions.length}</span>}
+              </div>
             </div>
+          )
+        )}
+
+        {activeDialogueNode ? (
+          <div
+            className={
+              compact
+                ? 'space-y-2'
+                : 'grid gap-4 sm:grid-cols-[172px_1fr]'
+            }
+          >
+            {compact && tagPickerOpen && onSetPersonTag && (
+              <div className="flex flex-wrap items-center gap-1">
+                {INVESTIGATOR_TAG_ORDER.map((tagKey) => {
+                  const cur = (state.personTags ?? {})[activeDialogueNode.personId] === tagKey;
+                  const tm = INVESTIGATOR_TAG_META[tagKey];
+                  return (
+                    <button
+                      key={tagKey}
+                      type="button"
+                      aria-pressed={cur}
+                      onClick={() => {
+                        soundEngine.playClick();
+                        onSetPersonTag(activeDialogueNode.personId, cur ? null : tagKey);
+                        setTagPickerOpen(false);
+                      }}
+                      className={`border px-1.5 py-0.5 font-mono text-[10px] leading-none transition-colors ${
+                        cur
+                          ? tm.activeCls
+                          : 'border-[#253040] bg-[#080c12] text-[#939fae] hover:border-[#3a485d] hover:text-[#e6eaef]'
+                      }`}
+                    >
+                      {tm.label}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+            {!compact && (
+              <div className="flex items-center gap-3 sm:flex-col sm:items-start">
+                <CharacterPortrait
+                  personId={activeDialogueNode.personId}
+                  size="md"
+                  affinity={state.relations[activeDialogueNode.personId]}
+                  emotion={cs?.emotion}
+                  year={episode.year}
+                />
+                <div className="min-w-0 flex-1 space-y-1">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <strong className="truncate text-sm text-[#f0f4f8]">
+                      {activeDialogueNode.speaker}
+                    </strong>
+                    <span className="border border-[#263244] bg-[#070a0f] px-1 py-0.5 font-mono text-[10px] leading-none text-[#939fae]">
+                      {episode.year}
+                    </span>
+                    {(() => {
+                      const activeTag = (state.personTags ?? {})[activeDialogueNode.personId];
+                      if (activeTag) {
+                        const tm = INVESTIGATOR_TAG_META[activeTag];
+                        return (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              soundEngine.playClick();
+                              setTagPickerOpen((v) => !v);
+                            }}
+                            title="Your hunch tag — click to change"
+                            className={`inline-flex items-center gap-1 border px-1.5 py-0.5 font-mono text-[10px] leading-none transition-opacity hover:opacity-90 ${tm.badgeCls}`}
+                          >
+                            <span className={`h-1.5 w-1.5 rounded-full ${tm.dotCls}`} />
+                            {tm.label}
+                          </button>
+                        );
+                      }
+                      if (!onSetPersonTag) return null;
+                      return (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            soundEngine.playClick();
+                            setTagPickerOpen((v) => !v);
+                          }}
+                          title="Stamp a personal hunch tag on this person"
+                          className="inline-flex items-center gap-1 border border-[#243040] bg-[#0a0f16] px-1.5 py-0.5 font-mono text-[10px] leading-none text-[#7c8a9b] hover:border-[#d99b43] hover:text-[#eab867]"
+                        >
+                          <Tag className="h-2.5 w-2.5" />
+                          Tag
+                        </button>
+                      );
+                    })()}
+                  </div>
+                  <small className="block text-xs text-[#939fae]">{activeDialogueNode.role}</small>
+                  {relDesc && emMeta && (
+                    <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                      <span
+                        title={relDesc.detail}
+                        className={`border px-1.5 py-0.5 font-mono text-[10px] leading-none ${relDesc.toneCls}`}
+                      >
+                        {relDesc.label}
+                      </span>
+                      <span className={`font-mono text-[10px] ${emMeta.color}`}>
+                        · {emMeta.label}
+                      </span>
+                    </div>
+                  )}
+                  {showDetailedRelStats && cs && (
+                    <div className="mt-1.5 grid grid-cols-2 gap-x-2.5 gap-y-1 border-t border-[#1a222d] pt-1.5 font-mono text-[10px] tabular-nums text-[#939fae]">
+                      <span>TRUST {cs.trust}</span>
+                      <span>SUSP {cs.suspicion}</span>
+                      <span>COOP {cs.cooperation}</span>
+                      <span>BOND {cs.attachment}</span>
+                    </div>
+                  )}
+                  {tagPickerOpen && onSetPersonTag && (
+                    <div className="mt-1.5 flex flex-wrap items-center gap-1">
+                      {INVESTIGATOR_TAG_ORDER.map((tagKey) => {
+                        const cur = (state.personTags ?? {})[activeDialogueNode.personId] === tagKey;
+                        const tm = INVESTIGATOR_TAG_META[tagKey];
+                        return (
+                          <button
+                            key={tagKey}
+                            type="button"
+                            aria-pressed={cur}
+                            onClick={() => {
+                              soundEngine.playClick();
+                              onSetPersonTag(activeDialogueNode.personId, cur ? null : tagKey);
+                              setTagPickerOpen(false);
+                            }}
+                            className={`border px-1.5 py-0.5 font-mono text-[10px] leading-none transition-colors ${
+                              cur
+                                ? tm.activeCls
+                                : 'border-[#253040] bg-[#080c12] text-[#939fae] hover:border-[#3a485d] hover:text-[#e6eaef]'
+                            }`}
+                          >
+                            {tm.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
             <div className="space-y-3">
               {memGreeting && (
                 <p
@@ -2611,7 +2715,7 @@ export function StoryPanel({
                       if (isTyping) setTypedLen(activeDialogueNode.text.length);
                     }}
                     title={isTyping ? 'Click to reveal full line immediately' : undefined}
-                    className={`${
+                    className={`max-w-[68ch] ${
                       compact ? 'reading-copy-sm text-[#f0f4f8]' : 'reading-copy text-[#f0f4f8]'
                     } ${isTyping ? 'cursor-pointer' : ''}`}
                   >
@@ -2619,7 +2723,13 @@ export function StoryPanel({
                     {isTyping ? <span className="ml-0.5 inline-block animate-pulse text-[#d99b43]">▍</span> : '”'}
                   </p>
                   {renderFeedbackBanner()}
-                  <div className="space-y-2 pt-0.5">
+                  <div
+                    className={
+                      compact && effectiveDialogueOptions.length >= 4
+                        ? 'grid gap-1.5 pt-0.5 sm:grid-cols-2'
+                        : 'space-y-1.5 pt-0.5'
+                    }
+                  >
                     {effectiveDialogueOptions.map((opt, idx) => {
                       const status = checkDialogueOption(opt, state, showDetailedRelStats);
                       const approach = inferDialogueApproach(opt);
@@ -2629,9 +2739,11 @@ export function StoryPanel({
                           <div
                             key={opt.id}
                             aria-disabled="true"
-                            className="flex w-full items-start justify-between gap-3 border border-dashed border-[#26303d] bg-[#080b10] px-3.5 py-2 text-left opacity-65"
+                            className={`flex w-full items-start justify-between gap-2.5 border border-dashed border-[#26303d] bg-[#080b10] text-left opacity-65 ${
+                              compact ? 'px-3 py-1.5' : 'px-3.5 py-2'
+                            }`}
                           >
-                            <div className="flex items-start gap-2.5 min-w-0">
+                            <div className="flex items-start gap-2 min-w-0">
                               <Lock className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#5e6a7a]" />
                               <div className="min-w-0">
                                 <span className="block text-xs text-[#7d8a9a] line-through decoration-[#3e4a59]">
@@ -2661,7 +2773,9 @@ export function StoryPanel({
                             setLastDialogueOptionId(opt.id);
                             onDialogueOption(opt);
                           }}
-                          className={`flex w-full items-start justify-between gap-3 border px-3.5 py-2.5 text-left text-xs sm:text-sm transition-colors ${
+                          className={`flex w-full items-start justify-between gap-2.5 border text-left transition-colors ${
+                            compact ? 'px-3 py-1.5 text-xs' : 'px-3.5 py-2.5 text-xs sm:text-sm'
+                          } ${
                             status.isSpecial
                               ? opt.isPresentEvidence
                                 ? 'border-[#d99b43]/70 bg-[#17120a] text-[#f7dfad] hover:border-[#eab867] hover:bg-[#22190c]'

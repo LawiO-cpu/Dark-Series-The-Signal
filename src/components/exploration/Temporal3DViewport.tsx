@@ -1,6 +1,10 @@
 import { forwardRef, useEffect, useImperativeHandle, useRef } from 'react';
 import * as THREE from 'three';
-import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
+import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
+import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import type { GraphicsPreset, PsychologicalEventKind, TimelineEraKey, YearKey } from '../../types/game';
 import type { ScenePropStates } from '../visuals/SceneAtmosphere';
 import type {
@@ -9,25 +13,49 @@ import type {
   NpcEmoteState,
   NpcIdleActivity,
 } from '../../types/exploration';
-import { getEraAtmospherePalette } from '../../assets/atmosphere/painterlyBackdrops';
 import { createNoirMaterialLibrary } from '../../assets/3d/materials/noirMaterials';
+import {
+  buildFallbackCanvasGradeFilter,
+  createNoirEnvironmentMap,
+  createNoirGradingShader,
+  getGraphicsRenderSpec,
+  resolveCharacterLightSpec,
+  resolveLightingProfile,
+  type NoirLightingProfile,
+} from '../../assets/3d/lighting/lightingDirector3D';
 import { buildCharacterRig3D, type CharacterArchetypeId } from '../../assets/3d/characters/characterRig';
 import {
   applyMotionTargetsToRig,
+  computeContactShadowScale,
   computeInvestigatorTargets,
   computeNpcTargets,
   computeStopSettleOffset,
+  createLocomotionMachineState,
+  stepLocomotionStateMachine,
 } from '../../assets/3d/animations/locomotionBlender';
+import {
+  loadOptionalGltfCharacter,
+  type GltfCharacterInstance,
+} from '../../assets/3d/animations/gltfClipAdapter';
 import { buildEpisodeScene3D, type UnifiedScene3DHandle } from '../../assets/3d/environments/episodeScenes3D';
 import {
   computeTemporalMorphState,
   ERA_VISUAL_CONDITIONS,
 } from '../../assets/3d/environments/temporalMorph3D';
-import { threeDToWorldPct, worldPctTo3D } from '../../assets/3d/environments/worldCoords3D';
-import { isSoftwareWebGL } from '../../utils/webglLifecycle';
 import {
+  groundHeightAt,
+  threeDToWorldPct,
+  worldPctTo3D,
+  WORLD_X_SCALE,
+  WORLD_Z_DEPTH,
+} from '../../assets/3d/environments/worldCoords3D';
+import { isSoftwareWebGL } from '../../utils/webglLifecycle';
+import { updateInteriorAmbientMotion } from '../../assets/3d/environments/roomProps3D';
+import {
+  applyCameraDeadZone,
   classifyProjectedNdc,
   computeAdaptiveCameraFrame,
+  computeCameraCompositionTarget,
   type ProjectedAnchorResult,
 } from '../../logic/cameraDirectorProfiles';
 
@@ -113,6 +141,11 @@ export interface Temporal3DViewportProps {
   thunderPulse?: number;
   reducedMotion: boolean;
   flashSensitivity: boolean;
+  cinematicCamera?: boolean;
+  cameraStability?: boolean;
+  highVisibility?: boolean;
+  nearbyInteractionPoints?: { x: number; depth: number; priority?: number }[];
+  discoveryTarget?: { x: number; depth: number } | null;
   paused: boolean;
   photoMode?: PhotoModeCameraConfig | null;
   onWebGlStatusChange: (active: boolean) => void;
@@ -172,13 +205,18 @@ export const Temporal3DViewport = forwardRef<Temporal3DViewportHandle, Temporal3
       camera: THREE.PerspectiveCamera;
       canvas: HTMLCanvasElement;
       roomId: string;
+      walkableMeshes: THREE.Object3D[];
+      composer: EffectComposer | null;
+      profile: NoirLightingProfile;
+      grainPass: ShaderPass | null;
+      grainEnabled: boolean;
     } | null>(null);
 
     useImperativeHandle(ref, () => ({
       capturePhotoFrame: (opts) => {
         const bundle = sceneBundleRef.current;
         if (!bundle) return null;
-        const { scene, renderer, camera } = bundle;
+        const { scene, renderer, camera, composer, profile, grainPass, grainEnabled } = bundle;
         const srcW = Math.max(1, renderer.domElement.width || 960);
         const srcH = Math.max(1, renderer.domElement.height || 540);
         const capW = Math.min(srcW, opts?.maxWidth ?? 1920);
@@ -186,14 +224,6 @@ export const Temporal3DViewport = forwardRef<Temporal3DViewportHandle, Temporal3
 
         let rt: THREE.WebGLRenderTarget | null = null;
         try {
-          // Transient offscreen render target (zero permanent preserveDrawingBuffer!)
-          rt = new THREE.WebGLRenderTarget(capW, capH, {
-            format: THREE.RGBAFormat,
-            type: THREE.UnsignedByteType,
-            minFilter: THREE.LinearFilter,
-            magFilter: THREE.LinearFilter,
-          });
-          const prevTarget = renderer.getRenderTarget();
           const prevExposure = renderer.toneMappingExposure;
           if (latestPropsRef.current.photoMode?.active) {
             renderer.toneMappingExposure = THREE.MathUtils.clamp(
@@ -202,28 +232,54 @@ export const Temporal3DViewport = forwardRef<Temporal3DViewportHandle, Temporal3
               1.5
             );
           }
-          renderer.setRenderTarget(rt);
-          renderer.render(scene, camera);
-          const pixels = new Uint8Array(capW * capH * 4);
-          renderer.readRenderTargetPixels(rt, 0, 0, capW, capH, pixels);
-          renderer.setRenderTarget(prevTarget);
-          renderer.toneMappingExposure = prevExposure;
 
-          // Flip Y into offscreen 2D canvas
           const rawCanvas = document.createElement('canvas');
           rawCanvas.width = capW;
           rawCanvas.height = capH;
           const rCtx = rawCanvas.getContext('2d');
-          if (!rCtx) return null;
-          const imgData = rCtx.createImageData(capW, capH);
-          for (let y = 0; y < capH; y++) {
-            const srcRow = (capH - 1 - y) * capW * 4;
-            const dstRow = y * capW * 4;
-            imgData.data.set(pixels.subarray(srcRow, srcRow + capW * 4), dstRow);
+          if (!rCtx) {
+            renderer.toneMappingExposure = prevExposure;
+            return null;
           }
-          rCtx.putImageData(imgData, 0, 0);
 
-          // Apply optional crop + colour grading
+          let usedComposer = false;
+          if (composer) {
+            // Render live EffectComposer chain synchronously and draw straight from WebGL canvas
+            // (preserves exact bloom, ACESFilmicToneMapping, lift/gamma/gain & vignette without permanent preserveDrawingBuffer)
+            if (grainPass) {
+              grainPass.uniforms.uGrain.value =
+                grainEnabled && !latestPropsRef.current.reducedMotion ? profile.grade.grain : 0.0;
+            }
+            composer.render();
+            rCtx.drawImage(renderer.domElement, 0, 0, srcW, srcH, 0, 0, capW, capH);
+            usedComposer = true;
+          } else {
+            // Performance / software WebGL fallback: transient offscreen render target + calibrated Canvas2D grade
+            rt = new THREE.WebGLRenderTarget(capW, capH, {
+              format: THREE.RGBAFormat,
+              type: THREE.UnsignedByteType,
+              minFilter: THREE.LinearFilter,
+              magFilter: THREE.LinearFilter,
+            });
+            const prevTarget = renderer.getRenderTarget();
+            renderer.setRenderTarget(rt);
+            renderer.render(scene, camera);
+            const pixels = new Uint8Array(capW * capH * 4);
+            renderer.readRenderTargetPixels(rt, 0, 0, capW, capH, pixels);
+            renderer.setRenderTarget(prevTarget);
+
+            const imgData = rCtx.createImageData(capW, capH);
+            for (let y = 0; y < capH; y++) {
+              const srcRow = (capH - 1 - y) * capW * 4;
+              const dstRow = y * capW * 4;
+              imgData.data.set(pixels.subarray(srcRow, srcRow + capW * 4), dstRow);
+            }
+            rCtx.putImageData(imgData, 0, 0);
+          }
+
+          renderer.toneMappingExposure = prevExposure;
+
+          // Apply optional crop + calibrated live-gameplay grading + user Photo Mode filter
           const ratio = opts?.cropRatio ?? null;
           let sx = 0;
           let sy = 0;
@@ -245,15 +301,34 @@ export const Temporal3DViewport = forwardRef<Temporal3DViewportHandle, Temporal3
           outCanvas.height = sh;
           const oCtx = outCanvas.getContext('2d');
           if (!oCtx) return null;
-          if (opts?.cssFilter) {
+
+          const fallbackGrade = !usedComposer ? buildFallbackCanvasGradeFilter(profile.grade) : null;
+          const combinedFilter = [fallbackGrade?.cssFilter, opts?.cssFilter].filter(Boolean).join(' ').trim();
+          if (combinedFilter) {
             try {
-              oCtx.filter = opts.cssFilter;
+              oCtx.filter = combinedFilter;
             } catch {
               // Filter fallback
             }
           }
           oCtx.drawImage(rawCanvas, sx, sy, sw, sh, 0, 0, sw, sh);
           oCtx.filter = 'none';
+
+          if (fallbackGrade && fallbackGrade.vignetteOpacity > 0.01) {
+            const grad = oCtx.createRadialGradient(
+              sw * 0.5,
+              sh * 0.5,
+              Math.min(sw, sh) * 0.24,
+              sw * 0.5,
+              sh * 0.5,
+              Math.max(sw, sh) * 0.72
+            );
+            grad.addColorStop(0, 'rgba(0,0,0,0)');
+            grad.addColorStop(1, `rgba(0,0,0,${fallbackGrade.vignetteOpacity.toFixed(3)})`);
+            oCtx.fillStyle = grad;
+            oCtx.fillRect(0, 0, sw, sh);
+          }
+
           if (opts?.tintRgba) {
             oCtx.fillStyle = opts.tintRgba;
             oCtx.fillRect(0, 0, sw, sh);
@@ -295,16 +370,24 @@ export const Temporal3DViewport = forwardRef<Temporal3DViewportHandle, Temporal3
     }
 
     const activePreset = latestPropsRef.current.graphicsPreset;
-    const allowShadows = !isSoftwareGl && activePreset !== 'performance';
-    renderer.setPixelRatio(
-      isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, activePreset === 'cinematic' ? 2 : 1.5)
-    );
+    const renderSpec = getGraphicsRenderSpec(activePreset, isSoftwareGl);
+    const allowShadows = renderSpec.allowShadows;
+    const initEp = latestPropsRef.current.episodeId;
+    const initRoom = latestPropsRef.current.roomId;
+    const initYear = latestPropsRef.current.year;
+    const lightingProfile = resolveLightingProfile(initEp, initRoom, initYear);
+    const baseExposure = lightingProfile.grade.exposure;
+    const baseFogDensity = lightingProfile.fog.density * renderSpec.fogScale;
+
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, renderSpec.maxDpr));
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.14;
+    renderer.toneMappingExposure = baseExposure;
     renderer.shadowMap.enabled = allowShadows;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-    renderer.setSize(container.clientWidth || 960, container.clientHeight || 540, false);
+    renderer.shadowMap.type = THREE.PCFShadowMap;
+    const width = container.clientWidth || 960;
+    const height = container.clientHeight || 540;
+    renderer.setSize(width, height, false);
     renderer.domElement.style.width = '100%';
     renderer.domElement.style.height = '100%';
     renderer.domElement.style.display = 'block';
@@ -312,31 +395,25 @@ export const Temporal3DViewport = forwardRef<Temporal3DViewportHandle, Temporal3
     container.innerHTML = '';
     container.appendChild(renderer.domElement);
 
-    const pmrem = new THREE.PMREMGenerator(renderer);
-    const roomEnv = new RoomEnvironment();
-    const envTarget = pmrem.fromScene(roomEnv, 0.04);
-    roomEnv.dispose();
+    // Custom atmospheric PMREM environment probe calibrated to the room's sky/sodium/cool bounce cards
+    const envProbe = createNoirEnvironmentMap(renderer, lightingProfile);
 
-    const pal = getEraAtmospherePalette(latestPropsRef.current.year);
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color(pal.fogHex);
-    const baseFogDensity = activePreset === 'performance' ? 0.032 : 0.041;
-    scene.fog = new THREE.FogExp2(pal.fogHex, baseFogDensity);
-    scene.environment = envTarget.texture;
-    scene.environmentIntensity = 0.72;
+    scene.background = new THREE.Color(lightingProfile.fog.colorHex);
+    scene.fog = new THREE.FogExp2(lightingProfile.fog.colorHex, baseFogDensity);
+    scene.environment = envProbe.texture;
+    scene.environmentIntensity = lightingProfile.envProbe.intensity * renderSpec.envIntensityScale;
 
-    const width = container.clientWidth || 960;
-    const height = container.clientHeight || 540;
+    const maxAniso = Math.min(renderer.capabilities.getMaxAnisotropy(), renderSpec.anisotropyCap);
+    const mats = createNoirMaterialLibrary(initYear, maxAniso, {
+      allowTransmission: renderSpec.allowTransmission,
+      envIntensityScale: renderSpec.envIntensityScale,
+    });
 
-    const maxAniso = renderer.capabilities.getMaxAnisotropy();
-    const mats = createNoirMaterialLibrary(latestPropsRef.current.year, maxAniso);
-
-    const initEp = latestPropsRef.current.episodeId;
-    const initRoom = latestPropsRef.current.roomId;
     const scene3D: UnifiedScene3DHandle = buildEpisodeScene3D({
       episodeId: initEp,
       roomId: initRoom,
-      year: latestPropsRef.current.year,
+      year: initYear,
       mats,
       maxAnisotropy: maxAniso,
       graphicsPreset: activePreset,
@@ -350,38 +427,131 @@ export const Temporal3DViewport = forwardRef<Temporal3DViewportHandle, Temporal3
     const baseCamFov = scene3D.cameraHint?.fov ?? 34;
     const camera = new THREE.PerspectiveCamera(baseCamFov, width / Math.max(1, height), 0.1, 80);
 
-    // Three-layer Noir Lighting + Brass Flashlight SpotLight (balanced for readability + suspense)
-    const ambientLight = new THREE.AmbientLight(pal.moonHex, 0.42);
+    // Cinematic Lighting Director Rig: motivated Key + Fill + Silhouette Rim + Hemi + Subtle Ambient + Brass Flashlight
+    const ambientLight = new THREE.AmbientLight(
+      lightingProfile.ambient.colorHex,
+      lightingProfile.ambient.intensity
+    );
     scene.add(ambientLight);
 
-    const hemiLight = new THREE.HemisphereLight(pal.moonHex, 0x1b2b28, 0.72);
+    const hemiLight = new THREE.HemisphereLight(
+      lightingProfile.hemi.skyHex,
+      lightingProfile.hemi.groundHex,
+      lightingProfile.hemi.intensity
+    );
     scene.add(hemiLight);
 
-    const moonDirLight = new THREE.DirectionalLight(pal.moonHex, 1.48);
-    moonDirLight.position.set(11, 14, 9);
-    moonDirLight.castShadow = allowShadows;
-    moonDirLight.shadow.mapSize.set(1024, 1024);
-    moonDirLight.shadow.camera.left = -16;
-    moonDirLight.shadow.camera.right = 16;
-    moonDirLight.shadow.camera.top = 10;
-    moonDirLight.shadow.camera.bottom = -10;
-    moonDirLight.shadow.camera.near = 1;
-    moonDirLight.shadow.camera.far = 36;
-    moonDirLight.shadow.bias = -0.0005;
-    scene.add(moonDirLight);
+    const keyLight = new THREE.DirectionalLight(
+      lightingProfile.key.colorHex,
+      lightingProfile.key.intensity
+    );
+    keyLight.position.set(
+      lightingProfile.key.position[0],
+      lightingProfile.key.position[1],
+      lightingProfile.key.position[2]
+    );
+    keyLight.castShadow = allowShadows;
+    keyLight.shadow.mapSize.set(renderSpec.shadowMapSize, renderSpec.shadowMapSize);
+    keyLight.shadow.camera.left = -lightingProfile.shadow.frustumHalfW;
+    keyLight.shadow.camera.right = lightingProfile.shadow.frustumHalfW;
+    keyLight.shadow.camera.top = lightingProfile.shadow.frustumHalfH;
+    keyLight.shadow.camera.bottom = -lightingProfile.shadow.frustumHalfH;
+    keyLight.shadow.camera.near = 1;
+    keyLight.shadow.camera.far = 36;
+    keyLight.shadow.bias = lightingProfile.shadow.bias;
+    keyLight.shadow.normalBias = lightingProfile.shadow.normalBias;
+    keyLight.shadow.radius = lightingProfile.shadow.radius;
+    scene.add(keyLight);
+
+    const fillLight = new THREE.DirectionalLight(
+      lightingProfile.fill.colorHex,
+      lightingProfile.fill.intensity
+    );
+    fillLight.position.set(
+      lightingProfile.fill.position[0],
+      lightingProfile.fill.position[1],
+      lightingProfile.fill.position[2]
+    );
+    fillLight.castShadow = false;
+    scene.add(fillLight);
+
+    const rimLight = new THREE.DirectionalLight(
+      lightingProfile.rim.colorHex,
+      lightingProfile.rim.intensity
+    );
+    rimLight.position.set(
+      lightingProfile.rim.position[0],
+      lightingProfile.rim.position[1],
+      lightingProfile.rim.position[2]
+    );
+    rimLight.castShadow = false;
+    scene.add(rimLight);
 
     const torchLight = new THREE.SpotLight(0xfff0c7, 22, 16, 0.44, 0.58, 1.45);
     torchLight.castShadow = false;
     scene.add(torchLight);
     scene.add(torchLight.target);
 
+    // Dedicated Character Renaissance lighting rig (soft face-fill + subtle edge rim; zero shadows, zero plastic glare)
+    const charLightSpec = lightingProfile.characterLight ?? resolveCharacterLightSpec(lightingProfile);
+    const charKeyFillLight = new THREE.PointLight(
+      charLightSpec.fillColorHex,
+      charLightSpec.fillIntensity,
+      charLightSpec.fillDistance,
+      1.6
+    );
+    charKeyFillLight.castShadow = false;
+    scene.add(charKeyFillLight);
+
+    const charRimLight = new THREE.PointLight(
+      charLightSpec.rimColorHex,
+      charLightSpec.rimIntensity,
+      charLightSpec.rimDistance,
+      1.7
+    );
+    charRimLight.castShadow = false;
+    scene.add(charRimLight);
+
+    // Optional calibrated post-processing chain (Balanced / Cinematic on real GPU; skipped on Performance & software GL)
+    let composer: EffectComposer | null = null;
+    let renderPass: RenderPass | null = null;
+    let bloomPass: UnrealBloomPass | null = null;
+    let outputPass: OutputPass | null = null;
+    let gradingPass: ShaderPass | null = null;
+    if (renderSpec.allowPostProcessing) {
+      composer = new EffectComposer(renderer);
+      composer.setPixelRatio(renderer.getPixelRatio());
+      composer.setSize(width, height);
+      renderPass = new RenderPass(scene, camera);
+      composer.addPass(renderPass);
+
+      if (renderSpec.allowBloom) {
+        bloomPass = new UnrealBloomPass(
+          new THREE.Vector2(Math.max(1, Math.floor(width / 2)), Math.max(1, Math.floor(height / 2))),
+          lightingProfile.grade.bloomStrength,
+          lightingProfile.grade.bloomRadius,
+          lightingProfile.grade.bloomThreshold
+        );
+        composer.addPass(bloomPass);
+      }
+
+      // Tone-map & encode sRGB before display-referred Noir lift/gamma/gain + vignette + grain grading
+      outputPass = new OutputPass();
+      composer.addPass(outputPass);
+
+      gradingPass = new ShaderPass(
+        createNoirGradingShader(lightingProfile.grade, renderSpec.grainEnabled)
+      );
+      composer.addPass(gradingPass);
+    }
+
     // Build Investigator Rig
     const playerRig = buildCharacterRig3D(
       'investigator',
-      latestPropsRef.current.year,
+      initYear,
       mats,
       scene3D.backdrops.contactShadowTexture,
-      { castShadow: allowShadows }
+      { castShadow: allowShadows, quality: activePreset }
     );
     const initPlayer3 = worldPctTo3D(
       latestPropsRef.current.kinematics.x,
@@ -391,14 +561,27 @@ export const Temporal3DViewport = forwardRef<Temporal3DViewportHandle, Temporal3
     playerRig.root.position.set(initPlayer3.x, initPlayer3.y, initPlayer3.z);
     scene.add(playerRig.root);
 
-    // Build Primary NPC Rig (supports switching speakers in multi-beat scenes like s3e5)
-    const primaryArchetype = resolveArchetype(latestPropsRef.current.speakerId);
-    const npcRig = buildCharacterRig3D(
-      primaryArchetype,
-      latestPropsRef.current.year,
+    // Optional glTF skeletal clip override (no-op / zero 404s when no asset URL is registered)
+    let playerGltf: GltfCharacterInstance | null = null;
+    void loadOptionalGltfCharacter('investigator', { castShadow: allowShadows }).then((inst) => {
+      if (!inst) return;
+      if (disposed) {
+        inst.dispose();
+        return;
+      }
+      playerGltf = inst;
+      playerRig.root.visible = false;
+      scene.add(inst.scene);
+    });
+
+    // Build Primary NPC Rig (dynamically hot-swapped if speakerId archetype changes — NO full scene rebuild!)
+    let currentNpcArchetype: CharacterArchetypeId = resolveArchetype(latestPropsRef.current.speakerId);
+    let npcRig = buildCharacterRig3D(
+      currentNpcArchetype,
+      initYear,
       mats,
       scene3D.backdrops.contactShadowTexture,
-      { isEcho: primaryArchetype === 'operator', castShadow: allowShadows }
+      { isEcho: currentNpcArchetype === 'operator', castShadow: allowShadows, quality: activePreset }
     );
     scene.add(npcRig.root);
 
@@ -411,7 +594,7 @@ export const Temporal3DViewport = forwardRef<Temporal3DViewportHandle, Temporal3
         latestPropsRef.current.year,
         mats,
         scene3D.backdrops.contactShadowTexture,
-        { isEcho: secId === 'operator', castShadow: allowShadows }
+        { isEcho: secId === 'operator', castShadow: allowShadows, quality: activePreset }
       );
       const sec3 = worldPctTo3D(scene3D.secondaryNpcAnchor.x, scene3D.secondaryNpcAnchor.depth, initRoom);
       secondaryNpcRig.root.position.set(sec3.x, sec3.y, sec3.z);
@@ -431,7 +614,46 @@ export const Temporal3DViewport = forwardRef<Temporal3DViewportHandle, Temporal3
     goalRingMesh.visible = false;
     scene.add(goalRingMesh);
 
-    sceneBundleRef.current = { scene, renderer, camera, canvas: renderer.domElement, roomId: initRoom };
+    // Contoured invisible 3D walkable-surface collision proxy for accurate slope raycasting
+    const walkSpanX = 104 * WORLD_X_SCALE;
+    const walkSpanZ = 1.15 * WORLD_Z_DEPTH;
+    const walkGeo = new THREE.PlaneGeometry(walkSpanX, walkSpanZ, 40, 12);
+    walkGeo.rotateX(-Math.PI / 2);
+    const walkPos = walkGeo.attributes.position;
+    for (let i = 0; i < walkPos.count; i += 1) {
+      const vx = walkPos.getX(i);
+      const vz = walkPos.getZ(i);
+      walkPos.setY(i, groundHeightAt(vx, vz, initRoom));
+    }
+    walkGeo.computeVertexNormals();
+    const walkMat = new THREE.MeshBasicMaterial({
+      visible: false,
+      side: THREE.DoubleSide,
+    });
+    const walkableProxyMesh = new THREE.Mesh(walkGeo, walkMat);
+    walkableProxyMesh.name = 'walkable_surface_proxy';
+    walkableProxyMesh.userData.walkableSurface = true;
+    scene.add(walkableProxyMesh);
+
+    const walkableMeshes: THREE.Object3D[] = [walkableProxyMesh];
+    scene3D.root.traverse((obj) => {
+      if ((obj as THREE.Mesh).isMesh && obj.userData?.walkableSurface) {
+        walkableMeshes.push(obj);
+      }
+    });
+
+    sceneBundleRef.current = {
+      scene,
+      renderer,
+      camera,
+      canvas: renderer.domElement,
+      roomId: initRoom,
+      walkableMeshes,
+      composer,
+      profile: lightingProfile,
+      grainPass: gradingPass,
+      grainEnabled: renderSpec.grainEnabled,
+    };
 
     const startCamX = (latestPropsRef.current.cameraDirector.x - 50) * 0.28;
     const baseCamY = scene3D.cameraHint?.camY ?? 2.15;
@@ -442,6 +664,9 @@ export const Temporal3DViewport = forwardRef<Temporal3DViewportHandle, Temporal3
 
     latestPropsRef.current.onWebGlStatusChange(true);
 
+    let lastAnchorSig = '';
+    let forceAnchorReproject = false;
+
     const resizeObs = new ResizeObserver((entries) => {
       if (disposed) return;
       for (const entry of entries) {
@@ -450,6 +675,15 @@ export const Temporal3DViewport = forwardRef<Temporal3DViewportHandle, Temporal3
         camera.aspect = w / h;
         camera.updateProjectionMatrix();
         renderer.setSize(w, h, false);
+        if (composer) {
+          composer.setPixelRatio(renderer.getPixelRatio());
+          composer.setSize(w, h);
+        }
+        if (bloomPass) {
+          bloomPass.resolution.set(Math.max(1, Math.floor(w / 2)), Math.max(1, Math.floor(h / 2)));
+        }
+        lastAnchorSig = '';
+        forceAnchorReproject = true;
       }
     });
     resizeObs.observe(container);
@@ -470,7 +704,16 @@ export const Temporal3DViewport = forwardRef<Temporal3DViewportHandle, Temporal3
     let elapsed = 0;
     let morphWeight = 0;
     let prevPlayerSpeed = 0;
-    let lastAnchorSig = '';
+    let prevPlayerX = initPlayer3.x;
+    let prevPlayerZ = initPlayer3.z;
+    let playerLocoState = createLocomotionMachineState();
+    let trackedCamX = startCamX;
+    let establishingRemaining =
+      latestPropsRef.current.reducedMotion ||
+      latestPropsRef.current.cameraStability ||
+      !(latestPropsRef.current.cinematicCamera ?? true)
+        ? 0
+        : 1.75;
     const gl = renderer.getContext();
 
     const afterDraw = (cb: () => void) => {
@@ -523,6 +766,18 @@ export const Temporal3DViewport = forwardRef<Temporal3DViewportHandle, Temporal3
       );
       const aimPitchRad = Math.atan2(aim3.y + 0.5 - (p3.y + 1.05), Math.max(0.8, Math.abs(aim3.x - p3.x)));
 
+      // Derive real 3D character displacement speed before stepping the locomotion state machine
+      const frameDisp = Math.hypot(
+        playerRig.root.position.x - prevPlayerX,
+        playerRig.root.position.z - prevPlayerZ
+      );
+      prevPlayerX = playerRig.root.position.x;
+      prevPlayerZ = playerRig.root.position.z;
+      const currentPlayerSpeed =
+        typeof p.kinematics.actualSpeedMps === 'number'
+          ? p.kinematics.actualSpeedMps
+          : frameDisp / dt;
+
       const activePose = p.presentEvidencePulse
         ? 'present_evidence'
         : p.cameraModeActive
@@ -530,6 +785,20 @@ export const Temporal3DViewport = forwardRef<Temporal3DViewportHandle, Temporal3
         : p.reflectivePauseActive && !p.kinematics.isMoving
         ? 'reflective_pause'
         : p.kinematics.pose;
+
+      playerLocoState = stepLocomotionStateMachine(
+        playerLocoState,
+        {
+          pose: activePose,
+          actualSpeedMps: currentPlayerSpeed,
+          stridePhase: p.kinematics.stridePhase,
+          isConversing: p.dialogueOpen && !p.kinematics.isMoving,
+          isOperating: activePose === 'operate',
+          movementActive: p.kinematics.isMoving,
+          reducedMotion: p.reducedMotion,
+        },
+        dt
+      );
 
       const playerTargets = computeInvestigatorTargets({
         pose: activePose,
@@ -541,29 +810,58 @@ export const Temporal3DViewport = forwardRef<Temporal3DViewportHandle, Temporal3
         anomalyShake: p.anomalyIntensity > 0 ? Math.sin(elapsed * 5.5) * 0.4 : 0,
         tensionLevel: p.tensionLevel ?? 0,
         archetype: 'investigator',
+        locomotionState: playerLocoState,
+        timeSec: elapsed,
+        anomalyIntensity: p.anomalyIntensity,
       });
-      const currentPlayerSpeed = p.kinematics.isMoving ? (activePose === 'brisk' ? 4.6 : 2.6) : 0;
+
       const settle = computeStopSettleOffset(prevPlayerSpeed, currentPlayerSpeed, p.reducedMotion);
       prevPlayerSpeed = THREE.MathUtils.damp(prevPlayerSpeed, currentPlayerSpeed, 9, dt);
       playerTargets.torsoPitch += settle.pitchImpulse;
       playerTargets.pelvisY -= settle.pelvisDip;
+
       const showEvidenceNow = Boolean(p.presentEvidencePulse) || activePose === 'present_evidence';
       const showCameraNow = !showEvidenceNow && Boolean(p.cameraModeActive);
       const showCassetteNow = !showEvidenceNow && !showCameraNow && !p.radioOpen && Boolean(p.cassetteOpen);
       const showRadioNow = !showEvidenceNow && !showCameraNow && !showCassetteNow && (activePose === 'radio' || p.radioOpen);
+      const showToolNow = !showEvidenceNow && !showCameraNow && !showCassetteNow && !showRadioNow && activePose === 'operate';
       applyMotionTargetsToRig(playerRig, playerTargets, dt, p.kinematics.facing, {
         showFlashlight:
           !showEvidenceNow &&
           !showCameraNow &&
           !showCassetteNow &&
           !showRadioNow &&
+          !showToolNow &&
           activePose !== 'pickup' &&
           activePose !== 'reflective_pause',
         showRadio: showRadioNow,
         showEvidenceProp: showEvidenceNow,
         showCamera: showCameraNow,
         showCassette: showCassetteNow,
+        showTool: showToolNow,
       });
+
+      const shadowCfg = computeContactShadowScale(activePose, playerLocoState.supportPhase);
+      playerRig.contactShadow.scale.set(
+        THREE.MathUtils.damp(playerRig.contactShadow.scale.x, shadowCfg.sx, 10, dt),
+        THREE.MathUtils.damp(playerRig.contactShadow.scale.y, shadowCfg.sz, 10, dt),
+        1
+      );
+      if (playerRig.contactShadow.material instanceof THREE.MeshBasicMaterial) {
+        playerRig.contactShadow.material.opacity = THREE.MathUtils.damp(
+          playerRig.contactShadow.material.opacity,
+          shadowCfg.opacity,
+          10,
+          dt
+        );
+      }
+
+      if (playerGltf) {
+        playerGltf.scene.position.copy(playerRig.root.position);
+        playerGltf.scene.rotation.y = playerRig.root.rotation.y;
+        const speedScale = playerLocoState.currentState === 'brisk' ? 1.25 : 1.0;
+        playerGltf.update(playerLocoState.currentState, dt, speedScale);
+      }
 
       torchLight.intensity = p.flashlightOn ? 24 : 0;
       if (p.flashlightOn) {
@@ -577,7 +875,23 @@ export const Temporal3DViewport = forwardRef<Temporal3DViewportHandle, Temporal3
         );
       }
 
-      // 2. Primary NPC Rig
+      // 2. Primary NPC Rig (hot-swap archetype without rebuilding WebGL context / scene!)
+      const desiredNpcArchetype = resolveArchetype(p.speakerId);
+      if (desiredNpcArchetype !== currentNpcArchetype) {
+        scene.remove(npcRig.root);
+        npcRig.geometriesToDispose.forEach((g) => g.dispose());
+        npcRig.materialsToDispose.forEach((m) => m.dispose());
+        currentNpcArchetype = desiredNpcArchetype;
+        npcRig = buildCharacterRig3D(
+          currentNpcArchetype,
+          initYear,
+          mats,
+          scene3D.backdrops.contactShadowTexture,
+          { isEcho: currentNpcArchetype === 'operator', castShadow: allowShadows, quality: activePreset }
+        );
+        scene.add(npcRig.root);
+      }
+
       let npcWorldX = p3.x;
       if (p.showNpc && p.npcAnchor && (p.episodeId !== 's1e1' || p.cruiserVisible)) {
         npcRig.root.visible = true;
@@ -588,16 +902,18 @@ export const Temporal3DViewport = forwardRef<Temporal3DViewportHandle, Temporal3
           emote: p.npcEmote,
           breathPhase: elapsed * 1.45,
           isTalking: p.dialogueOpen,
-          isEcho: primaryArchetype === 'operator',
+          isEcho: currentNpcArchetype === 'operator',
           reducedMotion: p.reducedMotion,
           idleActivity: p.npcIdleActivity,
           lookYaw: p.npcLookYaw,
           lookPitch: p.npcLookPitch,
           anomalyFlinch: p.npcAnomalyFlinch,
-          archetype: primaryArchetype,
+          archetype: currentNpcArchetype,
           dialogueBeat: p.dialogueBeat ?? 0,
           evidenceReaction: p.evidenceReaction ?? null,
           secondCycleActive: (p.cycleCount ?? 1) > 1,
+          timeSec: elapsed,
+          anomalyIntensity: p.anomalyIntensity,
         });
         applyMotionTargetsToRig(npcRig, npcTargets, dt, p.npcFacingLeft ? 'left' : 'right', {
           showFlashlight: false,
@@ -607,6 +923,20 @@ export const Temporal3DViewport = forwardRef<Temporal3DViewportHandle, Temporal3
       } else {
         npcRig.root.visible = false;
       }
+
+      // Track dedicated soft Character Renaissance fill & rim lights on active player/NPC midpoint
+      const focusMidX = npcRig.root.visible && p.dialogueOpen
+        ? (playerRig.root.position.x + npcWorldX) * 0.5
+        : playerRig.root.position.x;
+      const focusZ = playerRig.root.position.z;
+      const focusY = playerRig.root.position.y;
+      charKeyFillLight.position.set(focusMidX + (p.kinematics.facing === 'right' ? 1.55 : -1.55), focusY + 1.95, focusZ + 2.35);
+      charRimLight.position.set(focusMidX + (p.kinematics.facing === 'right' ? -1.4 : 1.4), focusY + 2.1, focusZ - 1.9);
+      const radioBoost = p.radioNear866 ? 0.35 : 0;
+      const torchBoost = p.flashlightOn ? 0.25 : 0;
+      const anomalyBoost = p.anomalyIntensity > 0 ? p.anomalyIntensity * 0.6 : 0;
+      charKeyFillLight.intensity = charLightSpec.fillIntensity + torchBoost + radioBoost * 0.4;
+      charRimLight.intensity = charLightSpec.rimIntensity + radioBoost + anomalyBoost;
 
       // Optional Secondary NPC Rig (e.g. Operator waiting across Origin Chamber in s3e5)
       if (secondaryNpcRig && scene3D.secondaryNpcAnchor) {
@@ -625,6 +955,8 @@ export const Temporal3DViewport = forwardRef<Temporal3DViewportHandle, Temporal3
             anomalyFlinch: p.npcAnomalyFlinch,
             archetype: resolveArchetype(scene3D.secondaryNpcAnchor.speakerId),
             secondCycleActive: (p.cycleCount ?? 1) > 1,
+            timeSec: elapsed + 1.4,
+            anomalyIntensity: p.anomalyIntensity,
           });
           applyMotionTargetsToRig(secondaryNpcRig, secTargets, dt, 'left', {
             showFlashlight: false,
@@ -664,7 +996,7 @@ export const Temporal3DViewport = forwardRef<Temporal3DViewportHandle, Temporal3
       morphWeight = temporalMorph.morphWeight;
 
       if (scene.fog instanceof THREE.FogExp2 && scene.background instanceof THREE.Color) {
-        _fogSrcCol.setHex(pal.fogHex);
+        _fogSrcCol.setHex(lightingProfile.fog.colorHex);
         _fogDstCol.setHex(ERA_VISUAL_CONDITIONS[temporalMorph.targetEra].fogHex);
         _fogSrcCol.lerp(_fogDstCol, morphWeight);
         scene.fog.color.copy(_fogSrcCol);
@@ -697,7 +1029,23 @@ export const Temporal3DViewport = forwardRef<Temporal3DViewportHandle, Temporal3
         activeAnomalyKind: p.activeAnomalyKind ?? null,
       });
 
-      // 5. Adaptive Camera Director (desktop/ultrawide/tablet/mobile portrait/mobile landscape/dialogue/photo mode)
+      // Restrained interior window curtain drift (shared across all rooms with openings)
+      updateInteriorAmbientMotion(scene3D.root, elapsed, p.reducedMotion);
+
+      // 5. Director's Camera Composition (desktop/ultrawide/tablet/mobile portrait/landscape/establishing/two-shot/discovery)
+      const cinematicOn = p.cinematicCamera ?? true;
+      const stableCam = Boolean(p.cameraStability) || !cinematicOn;
+      // Cancel establishing shot immediately on movement, interaction, dialogue, or photo mode so controls stay crisp
+      if (
+        establishingRemaining > 0 &&
+        (p.kinematics.isMoving || p.dialogueOpen || Boolean(p.presentEvidencePulse) || photoActive || p.reducedMotion || stableCam)
+      ) {
+        establishingRemaining = 0;
+      } else if (establishingRemaining > 0 && !p.paused) {
+        establishingRemaining = Math.max(0, establishingRemaining - dt);
+      }
+      const establishingActive = establishingRemaining > 0.02;
+
       const viewW = Math.max(200, renderer.domElement.clientWidth || container.clientWidth || 960);
       const viewH = Math.max(200, renderer.domElement.clientHeight || container.clientHeight || 540);
       const isTouch =
@@ -710,14 +1058,18 @@ export const Temporal3DViewport = forwardRef<Temporal3DViewportHandle, Temporal3
         baseCamY,
         baseZDist,
         baseLookY,
+        establishingActive,
         dialogueOpen: p.dialogueOpen,
         inspectingEvidence: Boolean(p.presentEvidencePulse),
         photoModeActive: photoActive,
         isTouchDevice: isTouch,
+        cameraStability: stableCam,
+        highVisibility: Boolean(p.highVisibility),
+        reducedMotion: p.reducedMotion,
       });
 
       if (Math.abs(camera.fov - frame.fov) > 0.05) {
-        camera.fov = THREE.MathUtils.damp(camera.fov, frame.fov, 8, dt);
+        camera.fov = THREE.MathUtils.damp(camera.fov, frame.fov, p.reducedMotion ? 20 : 8, dt);
         camera.updateProjectionMatrix();
       }
       if (scene.fog instanceof THREE.FogExp2) {
@@ -737,24 +1089,56 @@ export const Temporal3DViewport = forwardRef<Temporal3DViewportHandle, Temporal3
         camera.position.z = THREE.MathUtils.damp(camera.position.z, zDist, 12, dt);
         camera.lookAt(camera.position.x, frame.lookY + pmPanY * 0.45, -0.35);
       } else {
-        renderer.toneMappingExposure = 1.14;
+        renderer.toneMappingExposure = p.highVisibility ? Math.min(1.42, baseExposure + 0.08) : baseExposure;
         const baseTargetX = (p.cameraDirector.x - 50) * 0.28 * frame.panFollowScale;
-        const twoShotCenterX =
-          p.dialogueOpen && p.npcAnchor && npcRig.root.visible
-            ? THREE.MathUtils.lerp(baseTargetX, (playerRig.root.position.x + npcWorldX) * 0.5, 0.72)
-            : baseTargetX;
-        const swayX = p.reducedMotion ? 0 : Math.sin(elapsed * 0.45) * 0.05;
-        const swayY = p.reducedMotion ? 0 : Math.cos(elapsed * 0.38) * 0.03;
+        const nearbyXs =
+          p.nearbyInteractionPoints && p.nearbyInteractionPoints.length > 0
+            ? p.nearbyInteractionPoints.map((pt) => worldPctTo3D(pt.x, pt.depth, p.roomId).x)
+            : undefined;
+        const discoveryX = p.discoveryTarget
+          ? worldPctTo3D(p.discoveryTarget.x, p.discoveryTarget.depth, p.roomId).x
+          : null;
+
+        const composedX = computeCameraCompositionTarget({
+          playerWorldX: playerRig.root.position.x,
+          npcWorldX: p.dialogueOpen && p.npcAnchor && npcRig.root.visible ? npcWorldX : null,
+          dialogueOpen: p.dialogueOpen,
+          establishingActive,
+          discoveryTargetX: discoveryX,
+          nearbyPointsX: nearbyXs,
+          profileId: frame.profileId,
+          panFollowScale: frame.panFollowScale,
+          baseTargetX,
+          cameraStability: stableCam,
+          reducedMotion: p.reducedMotion,
+        });
+
+        const deadZoneActive = !establishingActive && !p.dialogueOpen && discoveryX === null;
+        trackedCamX = deadZoneActive
+          ? applyCameraDeadZone(trackedCamX, composedX, frame.deadZoneX)
+          : composedX;
+
+        const swayX = frame.swayScale > 0 ? Math.sin(elapsed * 0.45) * 0.05 * frame.swayScale : 0;
+        const swayY = frame.swayScale > 0 ? Math.cos(elapsed * 0.38) * 0.03 * frame.swayScale : 0;
         const zDist = frame.zDist / Math.max(0.88, p.cameraDirector.zoom);
 
-        camera.position.x = THREE.MathUtils.damp(camera.position.x, twoShotCenterX + swayX, 6.5, dt);
-        camera.position.y = THREE.MathUtils.damp(camera.position.y, frame.camY + swayY, 6.5, dt);
-        camera.position.z = THREE.MathUtils.damp(camera.position.z, zDist, 6.5, dt);
+        camera.position.x = THREE.MathUtils.damp(camera.position.x, trackedCamX + swayX, frame.dampingLambda, dt);
+        camera.position.y = THREE.MathUtils.damp(camera.position.y, frame.camY + swayY, frame.dampingLambda, dt);
+        camera.position.z = THREE.MathUtils.damp(camera.position.z, zDist, frame.dampingLambda, dt);
         camera.lookAt(camera.position.x, frame.lookY, -0.35);
       }
       camera.updateMatrixWorld();
 
-      renderer.render(scene, camera);
+      if (composer) {
+        if (gradingPass) {
+          gradingPass.uniforms.uTime.value = p.reducedMotion ? 0 : elapsed;
+          gradingPass.uniforms.uGrain.value =
+            renderSpec.grainEnabled && !p.reducedMotion ? lightingProfile.grade.grain : 0.0;
+        }
+        composer.render();
+      } else {
+        renderer.render(scene, camera);
+      }
 
       // 6. Authoritative Anchor Projection (with explicit visibility flags — no silent edge clamping!)
       if (p.onProjectedAnchors) {
@@ -797,8 +1181,10 @@ export const Temporal3DViewport = forwardRef<Temporal3DViewportHandle, Temporal3
           goalRingProj = projectToViewportPct(goalRingMesh.position, camera);
         }
 
-        const sig = `${playerHead?.xPct ?? -1},${playerHead?.yPct ?? -1},${playerHead?.visible ? 1 : 0}|${npcHead?.xPct ?? -1},${npcHead?.yPct ?? -1},${npcHead?.visible ? 1 : 0}|${puzzleProj?.xPct ?? -1},${puzzleProj?.yPct ?? -1},${puzzleProj?.visible ? 1 : 0}|${Object.values(hotspots).map((v) => `${v.xPct},${v.yPct},${v.visible ? 1 : 0}`).join(';')}|${Object.values(exitsProj).map((v) => `${v.xPct},${v.yPct},${v.visible ? 1 : 0}`).join(';')}`;
-        if (sig !== lastAnchorSig) {
+        const propsSig = Object.values(propsProj).map((v) => `${v.xPct},${v.yPct},${v.visible ? 1 : 0}`).join(';');
+        const sig = `${playerHead?.xPct ?? -1},${playerHead?.yPct ?? -1},${playerHead?.visible ? 1 : 0}|${npcHead?.xPct ?? -1},${npcHead?.yPct ?? -1},${npcHead?.visible ? 1 : 0}|${puzzleProj?.xPct ?? -1},${puzzleProj?.yPct ?? -1},${puzzleProj?.visible ? 1 : 0}|${goalRingProj?.xPct ?? -1},${goalRingProj?.yPct ?? -1},${goalRingProj?.visible ? 1 : 0}|${Object.values(hotspots).map((v) => `${v.xPct},${v.yPct},${v.visible ? 1 : 0}`).join(';')}|${propsSig}|${Object.values(exitsProj).map((v) => `${v.xPct},${v.yPct},${v.visible ? 1 : 0}`).join(';')}`;
+        if (forceAnchorReproject || sig !== lastAnchorSig) {
+          forceAnchorReproject = false;
           lastAnchorSig = sig;
           p.onProjectedAnchors({
             playerHead,
@@ -828,6 +1214,11 @@ export const Temporal3DViewport = forwardRef<Temporal3DViewportHandle, Temporal3
 
       playerRig.geometriesToDispose.forEach((g) => g.dispose());
       playerRig.materialsToDispose.forEach((m) => m.dispose());
+      if (playerGltf) {
+        scene.remove(playerGltf.scene);
+        playerGltf.dispose();
+        playerGltf = null;
+      }
       npcRig.geometriesToDispose.forEach((g) => g.dispose());
       npcRig.materialsToDispose.forEach((m) => m.dispose());
       if (secondaryNpcRig) {
@@ -836,16 +1227,22 @@ export const Temporal3DViewport = forwardRef<Temporal3DViewportHandle, Temporal3
       }
       goalGeo.dispose();
       goalMat.dispose();
+      walkGeo.dispose();
+      walkMat.dispose();
       scene3D.dispose();
       mats.dispose();
-      envTarget.dispose();
-      pmrem.dispose();
+      if (gradingPass) gradingPass.dispose();
+      if (outputPass) outputPass.dispose();
+      if (bloomPass) bloomPass.dispose();
+      if (renderPass) renderPass.dispose();
+      if (composer) composer.dispose();
+      envProbe.dispose();
       renderer.dispose();
       container.innerHTML = '';
     };
-  }, [props.episodeId, props.roomId, props.year, props.graphicsPreset, props.speakerId]);
+  }, [props.episodeId, props.roomId, props.year, props.graphicsPreset]);
 
-  const computeWorldHit = (clientX: number, clientY: number): { xPct: number; depth: number; viewYPct: number } | null => {
+  const computeWorldHit = (clientX: number, clientY: number): { xPct: number; depth: number; viewYPct: number; hitY3d: number } | null => {
     const bundle = sceneBundleRef.current;
     if (!bundle) return null;
     const rect = bundle.canvas.getBoundingClientRect();
@@ -853,10 +1250,22 @@ export const Temporal3DViewport = forwardRef<Temporal3DViewportHandle, Temporal3
     _ndc.x = ((clientX - rect.left) / rect.width) * 2 - 1;
     _ndc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
     _raycaster.setFromCamera(_ndc, bundle.camera);
+    const viewYPct = Math.max(8, Math.min(94, ((clientY - rect.top) / rect.height) * 100));
+
+    // Raycast against actual contoured 3D walkable surface meshes first
+    if (bundle.walkableMeshes.length > 0) {
+      const hits = _raycaster.intersectObjects(bundle.walkableMeshes, false);
+      if (hits.length > 0) {
+        const pt = hits[0].point;
+        const { xPct, depth } = threeDToWorldPct(pt.x, pt.z);
+        return { xPct, depth, viewYPct, hitY3d: pt.y };
+      }
+    }
+
+    // Fallback to mathematical ground plane only when ray misses above horizon/outside proxy bounds
     if (_raycaster.ray.intersectPlane(_groundPlane, _intersectPt)) {
       const { xPct, depth } = threeDToWorldPct(_intersectPt.x, _intersectPt.z);
-      const viewYPct = Math.max(8, Math.min(94, ((clientY - rect.top) / rect.height) * 100));
-      return { xPct, depth, viewYPct };
+      return { xPct, depth, viewYPct, hitY3d: _intersectPt.y };
     }
     return null;
   };

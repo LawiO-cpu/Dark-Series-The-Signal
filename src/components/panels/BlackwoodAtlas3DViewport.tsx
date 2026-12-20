@@ -119,7 +119,7 @@ export function BlackwoodAtlas3DViewport({
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.12;
     renderer.shadowMap.enabled = allowShadows;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.shadowMap.type = THREE.PCFShadowMap;
     renderer.setSize(container.clientWidth || 720, container.clientHeight || 420, false);
     renderer.domElement.style.width = '100%';
     renderer.domElement.style.height = '100%';

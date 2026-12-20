@@ -3,8 +3,8 @@
  * Keep save schema version decoupled from marketing/UI app version so
  * safe backward-compatible migrations remain deterministic across releases.
  */
-export const APP_VERSION = '1.47.4';
-export const APP_RELEASE_CODENAME = 'Desktop Cinematic & Interface Refinement';
+export const APP_VERSION = '1.49.0';
+export const APP_RELEASE_CODENAME = 'Character Renaissance';
 export const APP_DISPLAY_NAME = 'DARK SERIES: SIGNAL 1986';
 
 /** Current serialized game save schema version. Increment only on breaking shape changes. */

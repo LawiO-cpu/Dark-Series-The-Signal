@@ -43,10 +43,14 @@ export function PocketRadioDrawer({
   const [isMidnightSeam, setIsMidnightSeam] = useState<boolean>(() => isLateNightSignalWindow());
   const lastAutoLoggedRef = useRef<string | null>(null);
   const lastMorsePlayedRef = useRef<string | null>(null);
+  const onFrequencyProbeRef = useRef(onFrequencyProbe);
+  onFrequencyProbeRef.current = onFrequencyProbe;
+  const onLogStationRef = useRef(onLogStation);
+  onLogStationRef.current = onLogStation;
 
   useEffect(() => {
-    onFrequencyProbe?.(freq);
-  }, [freq, onFrequencyProbe]);
+    onFrequencyProbeRef.current?.(freq);
+  }, [freq]);
 
   useEffect(() => {
     const id = window.setInterval(() => setIsMidnightSeam(isLateNightSignalWindow()), 30000);
@@ -108,13 +112,13 @@ export function PocketRadioDrawer({
       lastAutoLoggedRef.current !== lockedStation.id
     ) {
       lastAutoLoggedRef.current = lockedStation.id;
-      onLogStation(lockedStation);
+      onLogStationRef.current(lockedStation);
     }
     if (lockedStation.morsePattern && lastMorsePlayedRef.current !== lockedStation.id) {
       lastMorsePlayedRef.current = lockedStation.id;
       soundEngine.playMorseBurst(lockedStation.morsePattern);
     }
-  }, [lockedStation, tunedIds, onLogStation]);
+  }, [lockedStation, tunedIds]);
 
   const handleClose = () => {
     soundEngine.setRadioMonitor(false);

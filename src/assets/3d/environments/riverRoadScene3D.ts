@@ -47,6 +47,13 @@ import {
   ERA_VISUAL_CONDITIONS,
   type TemporalMorphState,
 } from './temporalMorph3D';
+import {
+  createBeveledBoxGeometry,
+  createContactShadowPlane,
+  createGroundLightPoolMaterial,
+  createIrregularPuddleGeometry,
+  createVolumetricShaftMaterial,
+} from '../geometry/chamferedGeometry';
 
 export {
   WORLD_X_MAX_PCT,
@@ -210,21 +217,51 @@ export function buildRiverRoadScene3D(params: {
   let chalkGlowLight: THREE.PointLight | null = null;
 
   if (isBend) {
-    // Wet Asphalt Road + Gravel Shoulder Ribbons
-    const roadGeo = trackGeo(new THREE.PlaneGeometry(52, 2.55, 40, 2));
+    // Distant slate river shimmer along far left valley (matches River Road key art benchmark)
+    const riverGeo = trackGeo(new THREE.PlaneGeometry(18, 4.2, 16, 4));
+    riverGeo.rotateX(-Math.PI / 2);
+    const riverPos = riverGeo.attributes.position;
+    for (let i = 0; i < riverPos.count; i++) {
+      riverPos.setY(i, Math.sin(riverPos.getX(i) * 0.7 + riverPos.getZ(i) * 1.1) * 0.015);
+    }
+    riverGeo.computeVertexNormals();
+    const riverMesh = new THREE.Mesh(riverGeo, mats.puddleWater);
+    riverMesh.position.set(-10.5, -0.06, -9.2);
+    root.add(riverMesh);
+    puddleMeshes.push(riverMesh);
+
+    // Wet Asphalt Road with subtle faceted micro-undulation so planes catch alternating sodium & moon highlights
+    const roadGeo = trackGeo(new THREE.PlaneGeometry(52, 2.75, 44, 5));
     roadGeo.rotateX(-Math.PI / 2);
+    const rPos = roadGeo.attributes.position;
+    for (let i = 0; i < rPos.count; i++) {
+      const rx = rPos.getX(i);
+      const rz = rPos.getZ(i);
+      const micro = Math.sin(rx * 1.37 + rz * 2.13) * 0.012 + Math.cos(rx * 0.81 - rz * 1.67) * 0.009;
+      rPos.setY(i, micro);
+    }
+    roadGeo.computeVertexNormals();
     const road = new THREE.Mesh(roadGeo, mats.wetAsphalt);
-    road.position.set(0, 0.028, 1.0);
+    road.position.set(0, 0.032, 1.0);
     road.receiveShadow = true;
     root.add(road);
 
-    // Center dashed muted yellow highway stripes
-    const stripeMat = trackMat(new THREE.MeshBasicMaterial({ color: 0x8f7443, transparent: true, opacity: 0.45 }));
-    const stripeGeo = trackGeo(new THREE.PlaneGeometry(1.15, 0.075));
+    // Center dashed muted yellow highway stripes (polygonOffset avoids Z-fighting)
+    const stripeMat = trackMat(
+      new THREE.MeshBasicMaterial({
+        color: 0xa2834b,
+        transparent: true,
+        opacity: 0.48,
+        polygonOffset: true,
+        polygonOffsetFactor: -1,
+        polygonOffsetUnits: -1,
+      })
+    );
+    const stripeGeo = trackGeo(new THREE.PlaneGeometry(1.18, 0.078));
     stripeGeo.rotateX(-Math.PI / 2);
     for (let sx = -18; sx <= 18; sx += 3.1) {
       const st = new THREE.Mesh(stripeGeo, stripeMat);
-      st.position.set(sx, 0.036, 1.02);
+      st.position.set(sx, 0.044, 1.02);
       root.add(st);
     }
 
@@ -236,38 +273,47 @@ export function buildRiverRoadScene3D(params: {
     shoulder.receiveShadow = true;
     root.add(shoulder);
 
-    // Reflective rain puddles along bend asphalt & shoulder
-    const puddleSpecs: [number, number, number, number][] = [
-      [-6.8, 0.88, 1.75, 0.68],
-      [-0.4, 1.25, 2.2, 0.78],
-      [3.35, 0.42, 2.35, 0.84],
-      [7.4, 1.05, 1.55, 0.62],
+    // Irregular organic rain puddles along bend asphalt & shoulder (animated ripple normals!)
+    const puddleSpecs: [number, number, number, number, number][] = [
+      [-6.8, 0.88, 1.85, 0.72, 101],
+      [-0.4, 1.25, 2.35, 0.82, 202],
+      [3.35, 0.48, 2.55, 0.9, 303],
+      [7.4, 1.05, 1.65, 0.65, 404],
     ];
-    puddleSpecs.forEach(([px, pz, rx, rz]) => {
-      const pGeo = trackGeo(new THREE.CircleGeometry(1, 14));
-      pGeo.rotateX(-Math.PI / 2);
+    puddleSpecs.forEach(([px, pz, rx, rz, pSeed]) => {
+      const pGeo = trackGeo(createIrregularPuddleGeometry(pSeed, rx, rz, 20));
       const puddle = new THREE.Mesh(pGeo, mats.puddleWater);
-      puddle.scale.set(rx, 1, rz);
-      puddle.position.set(px, 0.042, pz);
+      puddle.position.set(px, 0.052, pz);
+      puddle.receiveShadow = true;
       root.add(puddle);
       puddleMeshes.push(puddle);
     });
 
-    // Guardrail span behind shoulder (z = -2.28)
+    // Guardrail span behind shoulder (z = -2.28) with chamfered beams & amber reflector tabs to catch sodium rim light
     const guardrailGroup = new THREE.Group();
-    const postGeo = trackGeo(new THREE.BoxGeometry(0.11, 0.72, 0.11));
-    const railSpan = trackGeo(new THREE.BoxGeometry(2.65, 0.21, 0.06));
+    const postGeo = trackGeo(createBeveledBoxGeometry(0.12, 0.74, 0.12, 0.015, 1));
+    const railSpan = trackGeo(createBeveledBoxGeometry(2.65, 0.22, 0.075, 0.016, 1));
+    const reflectorGeo = trackGeo(new THREE.BoxGeometry(0.055, 0.11, 0.025));
+    const reflectorMat = trackMat(new THREE.MeshBasicMaterial({ color: 0xeab867 }));
     for (let gx = -12; gx <= 12; gx += 2.6) {
       const post = new THREE.Mesh(postGeo, mats.oldTimber);
-      post.position.set(gx, 0.36, -2.28);
+      post.position.set(gx, 0.37, -2.28);
       post.castShadow = castShadows;
       post.receiveShadow = true;
       guardrailGroup.add(post);
 
+      // Subtle reflective delineator tabs every other post to guide eye along the bend toward the treeline exit
+      if (Math.round((gx + 12) / 2.6) % 2 === 1) {
+        const refl = new THREE.Mesh(reflectorGeo, reflectorMat);
+        refl.position.set(gx, 0.62, -2.18);
+        guardrailGroup.add(refl);
+      }
+
       if (gx < 11) {
         const span = new THREE.Mesh(railSpan, mats.rustedMetal);
-        span.position.set(gx + 1.3, 0.48, -2.22);
+        span.position.set(gx + 1.3, 0.48, -2.21);
         span.castShadow = castShadows;
+        span.receiveShadow = true;
         guardrailGroup.add(span);
       }
     }
@@ -316,21 +362,20 @@ export function buildRiverRoadScene3D(params: {
         bulb.position.set(0, 4.44, 1.42);
         pg.add(bulb);
 
-        // Soft volumetric light shaft cone
-        const coneMat = trackMat(
-          new THREE.MeshBasicMaterial({
-            color: pal.sodiumHex,
-            transparent: true,
-            opacity: 0.085,
-            depthWrite: false,
-            side: THREE.DoubleSide,
-          })
-        );
-        sodiumCone = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(2.65, 4.45, 12, 1, true)), coneMat);
+        // Soft Fresnel-faded volumetric light shaft cone + warm road bounce pool
+        const coneMat = trackMat(createVolumetricShaftMaterial(pal.sodiumHex, 0.18));
+        sodiumCone = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(2.85, 4.55, 20, 1, true)), coneMat);
         sodiumCone.position.set(0, 2.22, 1.42);
         pg.add(sodiumCone);
 
-        sodiumLight = new THREE.PointLight(pal.sodiumHex, 14, 13, 1.7);
+        const poolGeo = trackGeo(new THREE.PlaneGeometry(6.8, 4.2));
+        poolGeo.rotateX(-Math.PI / 2);
+        const poolMat = trackMat(createGroundLightPoolMaterial(pal.sodiumHex, 0.24));
+        const sodiumPool = new THREE.Mesh(poolGeo, poolMat);
+        sodiumPool.position.set(pos3.x, pos3.y + 0.06, pos3.z + 0.95);
+        root.add(sodiumPool);
+
+        sodiumLight = new THREE.PointLight(pal.sodiumHex, 18, 15, 1.55);
         sodiumLight.position.set(pos3.x, pos3.y + 4.25, pos3.z + 0.9);
         root.add(sodiumLight);
       }
@@ -382,6 +427,20 @@ export function buildRiverRoadScene3D(params: {
     disposableAssets.push(bikeAsset);
     bikeGroup = bikeAsset.group;
 
+    const bikeContact = createContactShadowPlane(0.88, 0.42, backdrops.contactShadowTexture, 0.48);
+    trackGeo(bikeContact.geometry);
+    trackMat(bikeContact.material);
+    bikeContact.mesh.position.set(bikePos.x, bikePos.y + 0.036, bikePos.z);
+    root.add(bikeContact.mesh);
+
+    // Warm bicycle headlamp ground spill decal (matches key art benchmark!)
+    const bikePoolGeo = trackGeo(new THREE.PlaneGeometry(2.5, 1.8));
+    bikePoolGeo.rotateX(-Math.PI / 2);
+    const bikePoolMat = trackMat(createGroundLightPoolMaterial(0xffcf78, 0.22));
+    const bikePool = new THREE.Mesh(bikePoolGeo, bikePoolMat);
+    bikePool.position.set(bikePos.x + 0.65, bikePos.y + 0.048, bikePos.z + 0.2);
+    root.add(bikePool);
+
     const bikeAnchor = new THREE.Object3D();
     bikeAnchor.position.set(bikePos.x, bikePos.y + 0.65, bikePos.z);
     root.add(bikeAnchor);
@@ -395,6 +454,12 @@ export function buildRiverRoadScene3D(params: {
     ditchRadioHandle.setState(86.6, 0.92, true, false);
     root.add(ditchRadioHandle.group);
     disposableAssets.push(ditchRadioHandle);
+
+    const radioContact = createContactShadowPlane(0.32, 0.24, backdrops.contactShadowTexture, 0.44);
+    trackGeo(radioContact.geometry);
+    trackMat(radioContact.material);
+    radioContact.mesh.position.set(radioPos.x, radioPos.y + 0.038, radioPos.z);
+    root.add(radioContact.mesh);
 
     const radioAnchor = new THREE.Object3D();
     radioAnchor.position.set(radioPos.x, radioPos.y + 0.36, radioPos.z);
@@ -410,6 +475,13 @@ export function buildRiverRoadScene3D(params: {
     disposableAssets.push(cruiserAsset);
     cruiserGroup = cruiserAsset.group;
 
+    const cruiserContact = createContactShadowPlane(2.35, 1.05, backdrops.contactShadowTexture, 0.56);
+    trackGeo(cruiserContact.geometry);
+    trackMat(cruiserContact.material);
+    cruiserContact.mesh.position.set(cPos.x, cPos.y + 0.052, cPos.z);
+    cruiserContact.mesh.rotation.y = -0.14;
+    root.add(cruiserContact.mesh);
+
     cruiserHeadlightLight = new THREE.SpotLight(0xfff0cc, 9.5, 11.5, 0.48, 0.65, 1.5);
     cruiserHeadlightLight.position.set(cPos.x + 1.4, cPos.y + 0.75, cPos.z + 0.1);
     cruiserHeadlightLight.target.position.set(cPos.x + 6.5, cPos.y + 0.1, cPos.z + 0.6);
@@ -421,23 +493,29 @@ export function buildRiverRoadScene3D(params: {
     root.add(cruiserAnchor);
     anchorNodes['prop_amb_s1e1_headlights'] = cruiserAnchor;
 
-    // Puzzle Receiver Field Box on wooden crate (x:78, depth:0.46)
+    // Puzzle Receiver Field Box on beveled wooden crate (x:78, depth:0.46)
     const puzPos = worldPctTo3D(78, 0.46, roomId);
     const puzBox = new THREE.Group();
     puzBox.position.set(puzPos.x, puzPos.y + 0.02, puzPos.z);
-    const crate = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.68, 0.56, 0.48)), mats.oldTimber);
+    const crate = new THREE.Mesh(
+      trackGeo(createBeveledBoxGeometry(0.68, 0.56, 0.48, 0.022, 1)),
+      mats.oldTimber
+    );
     crate.position.y = 0.28;
     crate.castShadow = castShadows;
     crate.receiveShadow = true;
     puzBox.add(crate);
 
-    const receiverUnit = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.54, 0.34, 0.36)), mats.analogueElectronics);
+    const receiverUnit = new THREE.Mesh(
+      trackGeo(createBeveledBoxGeometry(0.54, 0.34, 0.36, 0.02, 1)),
+      mats.analogueElectronics
+    );
     receiverUnit.position.y = 0.73;
     receiverUnit.castShadow = castShadows;
     puzBox.add(receiverUnit);
 
     const crtFace = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(0.28, 0.18)), mats.radioCyanGlow);
-    crtFace.position.set(-0.08, 0.75, 0.185);
+    crtFace.position.set(-0.08, 0.75, 0.186);
     puzBox.add(crtFace);
 
     const whip = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.008, 0.012, 0.68, 5)), mats.brass);
@@ -445,6 +523,12 @@ export function buildRiverRoadScene3D(params: {
     puzBox.add(whip);
     receiverWhip = whip;
     root.add(puzBox);
+
+    const crateContact = createContactShadowPlane(0.52, 0.38, backdrops.contactShadowTexture, 0.46);
+    trackGeo(crateContact.geometry);
+    trackMat(crateContact.material);
+    crateContact.mesh.position.set(puzPos.x, puzPos.y + 0.036, puzPos.z);
+    root.add(crateContact.mesh);
 
     const puzzleAnchor = new THREE.Object3D();
     puzzleAnchor.position.set(puzPos.x, puzPos.y + 1.35, puzPos.z);
@@ -457,6 +541,12 @@ export function buildRiverRoadScene3D(params: {
     rock.position.set(rockPos.x, rockPos.y + 0.15, rockPos.z);
     root.add(rock);
     disposableGeos.push(rock.geometry);
+
+    const rockContact = createContactShadowPlane(0.56, 0.42, backdrops.contactShadowTexture, 0.42);
+    trackGeo(rockContact.geometry);
+    trackMat(rockContact.material);
+    rockContact.mesh.position.set(rockPos.x, rockPos.y + 0.035, rockPos.z);
+    root.add(rockContact.mesh);
 
     // Layered pine wall along embankment behind guardrail + edge framing
     const pinePlacements: [number, number, number][] = [
@@ -491,10 +581,9 @@ export function buildRiverRoadScene3D(params: {
     pathMesh.receiveShadow = true;
     root.add(pathMesh);
 
-    const puddle1 = new THREE.Mesh(trackGeo(new THREE.CircleGeometry(1.15, 12)), mats.puddleWater);
-    puddle1.rotation.x = -Math.PI / 2;
-    puddle1.scale.set(1.4, 1, 0.6);
-    puddle1.position.set(-4.2, 0.032, 0.45);
+    const puddle1 = new THREE.Mesh(trackGeo(createIrregularPuddleGeometry(707, 1.65, 0.72, 18)), mats.puddleWater);
+    puddle1.position.set(-4.2, 0.036, 0.45);
+    puddle1.receiveShadow = true;
     root.add(puddle1);
     puddleMeshes.push(puddle1);
 
@@ -543,14 +632,34 @@ export function buildRiverRoadScene3D(params: {
     signPost.castShadow = castShadows;
     root.add(signPost);
 
-    const signBoard = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(1.15, 0.26, 0.06)), mats.oldTimber);
+    const signBoard = new THREE.Mesh(
+      trackGeo(createBeveledBoxGeometry(1.15, 0.26, 0.075, 0.014, 1)),
+      mats.oldTimber
+    );
     signBoard.position.set(signPos.x + 0.22, signPos.y + 1.55, signPos.z - 0.14);
     signBoard.rotation.z = -0.05;
     root.add(signBoard);
 
+    // Warm trailhead marker lantern on signpost (diegetic exit landmark without extra UI)
+    const lanternCap = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(0.11, 0.09, 6)), mats.paintedSteelDark);
+    lanternCap.position.set(signPos.x, signPos.y + 1.98, signPos.z - 0.2);
+    root.add(lanternCap);
+    const lanternGlass = new THREE.Mesh(
+      trackGeo(new THREE.CylinderGeometry(0.065, 0.06, 0.14, 6)),
+      trackMat(new THREE.MeshBasicMaterial({ color: 0xffd584 }))
+    );
+    lanternGlass.position.set(signPos.x, signPos.y + 1.89, signPos.z - 0.2);
+    root.add(lanternGlass);
+    const lanternLight = new THREE.PointLight(0xffcb72, 4.2, 7.5, 1.8);
+    lanternLight.position.set(signPos.x, signPos.y + 1.88, signPos.z - 0.12);
+    root.add(lanternLight);
+
     // Treeline Puzzle Receiver Box (x:84, depth:0.48)
     const puzPos = worldPctTo3D(84, 0.48, roomId);
-    const puzMesh = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(0.56, 0.48, 0.4)), mats.analogueElectronics);
+    const puzMesh = new THREE.Mesh(
+      trackGeo(createBeveledBoxGeometry(0.56, 0.48, 0.4, 0.022, 1)),
+      mats.analogueElectronics
+    );
     puzMesh.position.set(puzPos.x, puzPos.y + 0.24, puzPos.z);
     puzMesh.castShadow = castShadows;
     root.add(puzMesh);
@@ -654,6 +763,29 @@ export function buildRiverRoadScene3D(params: {
     rainSeeds[i * 4 + 3] = 7.5 + rand() * 4.5;
   }
   root.add(rainMesh);
+
+  // 4b. Instanced Wet-Ground Rain Ripple Rings across road & treeline puddles
+  const rippleCount = graphicsPreset === 'cinematic' ? 28 : graphicsPreset === 'balanced' ? 16 : 8;
+  const rippleGeo = trackGeo(new THREE.RingGeometry(0.12, 0.18, 14));
+  rippleGeo.rotateX(-Math.PI / 2);
+  const rippleMat = trackMat(
+    new THREE.MeshBasicMaterial({
+      color: 0xa4cbdc,
+      transparent: true,
+      opacity: 0.26,
+      depthWrite: false,
+    })
+  );
+  const rippleMesh = new THREE.InstancedMesh(rippleGeo, rippleMat, rippleCount);
+  rippleMesh.frustumCulled = false;
+  const rippleSeeds = new Float32Array(rippleCount * 4);
+  for (let i = 0; i < rippleCount; i++) {
+    rippleSeeds[i * 4 + 0] = (rand() - 0.5) * 18;
+    rippleSeeds[i * 4 + 1] = -0.3 + rand() * 2.1;
+    rippleSeeds[i * 4 + 2] = rand();
+    rippleSeeds[i * 4 + 3] = 0.6 + rand() * 0.55;
+  }
+  root.add(rippleMesh);
 
   // 5. 86.6 MHz Signature Geometric Motif + Temporal Echoes Showcase (1953 / 1986 / 2052)
   const anomalyGroup = new THREE.Group();
@@ -793,6 +925,9 @@ export function buildRiverRoadScene3D(params: {
       activeAnomalyKind = null,
     }) => {
       const windBoost = carrierResonanceActive ? 1.55 : 1 + Math.max(0, thunderPulse) * 0.5;
+      if (!reducedMotion) {
+        mats.updateWaterRipples?.(timeSec, windBoost);
+      }
       const morphWeight = temporalMorph?.morphWeight ?? 0;
       const targetEra = temporalMorph?.targetEra ?? 1986;
       const foliageEraScale = temporalMorph
@@ -844,6 +979,9 @@ export function buildRiverRoadScene3D(params: {
           p.canopyGroup.rotation.x = Math.cos(timeSec * 0.72 + p.phase) * p.amplitude * 0.55;
         }
       }
+      const windGust = reducedMotion
+        ? 0
+        : Math.sin(timeSec * 0.42) * 0.28 + Math.sin(timeSec * 0.91) * 0.12;
       if (!reducedMotion) {
         for (let i = 0; i < grassTufts.length; i++) {
           const gt = grassTufts[i];
@@ -855,7 +993,7 @@ export function buildRiverRoadScene3D(params: {
         }
         for (let i = 0; i < mistPlanes.length; i++) {
           const m = mistPlanes[i];
-          m.mesh.position.x = m.baseX + Math.sin(timeSec * m.speed + m.phase) * 2.1;
+          m.mesh.position.x = m.baseX + Math.sin(timeSec * m.speed + m.phase) * 2.1 + windGust * 0.65;
         }
       }
 
@@ -863,10 +1001,11 @@ export function buildRiverRoadScene3D(params: {
         distantVehicle.update(timeSec, reducedMotion);
       }
 
-      // Rain update (moderated by era weather density)
+      // Rain update (moderated by era weather density & cohesive wind slant)
       const rainScale = temporalMorph
         ? THREE.MathUtils.lerp(1, ERA_VISUAL_CONDITIONS[targetEra].weatherRainMult, morphWeight)
         : 1;
+      const rainTilt = -0.14 - windGust * 0.11;
       for (let i = 0; i < rainCount; i++) {
         const idx = i * 4;
         if (!reducedMotion) {
@@ -876,12 +1015,25 @@ export function buildRiverRoadScene3D(params: {
           }
         }
         _dummy.position.set(rainSeeds[idx], rainSeeds[idx + 1], rainSeeds[idx + 2]);
-        _dummy.rotation.set(0, 0, -0.14);
+        _dummy.rotation.set(0, 0, rainTilt);
         _dummy.scale.set(1, rainScale, 1);
         _dummy.updateMatrix();
         rainMesh.setMatrixAt(i, _dummy.matrix);
       }
       rainMesh.instanceMatrix.needsUpdate = true;
+
+      // Ground rain ripple rings across wet asphalt / puddle surface
+      for (let i = 0; i < rippleCount; i++) {
+        const idx = i * 4;
+        const phase = reducedMotion ? rippleSeeds[idx + 2] : (timeSec * rippleSeeds[idx + 3] + rippleSeeds[idx + 2]) % 1;
+        const rs = (0.28 + phase * 1.45) * Math.max(0.5, Math.min(1.2, rainScale));
+        _dummy.position.set(rippleSeeds[idx], isBend ? 0.056 : 0.038, rippleSeeds[idx + 1]);
+        _dummy.rotation.set(0, 0, 0);
+        _dummy.scale.set(rs, 1, rs * 0.72);
+        _dummy.updateMatrix();
+        rippleMesh.setMatrixAt(i, _dummy.matrix);
+      }
+      rippleMesh.instanceMatrix.needsUpdate = true;
 
       // Physical interactive persistence & state transitions
       if (bikeGroup) {
@@ -937,12 +1089,14 @@ export function buildRiverRoadScene3D(params: {
         }
       }
       if (sodiumCone) {
-        const coneMat = sodiumCone.material as THREE.MeshBasicMaterial;
-        coneMat.opacity = radioNear866 ? 0.13 : puzzleSolved ? 0.055 : 0.088;
-        if (temporalMorph && morphWeight > 0.02) {
-          _colorLerpA.setHex(0xffcb78);
-          _colorLerpB.setHex(ERA_VISUAL_CONDITIONS[targetEra].lampHex);
-          coneMat.color.copy(_colorLerpA).lerp(_colorLerpB, morphWeight);
+        const coneMat = sodiumCone.material as THREE.ShaderMaterial;
+        if (coneMat.uniforms?.uOpacity) {
+          coneMat.uniforms.uOpacity.value = radioNear866 ? 0.24 : puzzleSolved ? 0.11 : 0.18;
+          if (temporalMorph && morphWeight > 0.02 && coneMat.uniforms.uColor) {
+            _colorLerpA.setHex(0xffcb78);
+            _colorLerpB.setHex(ERA_VISUAL_CONDITIONS[targetEra].lampHex);
+            coneMat.uniforms.uColor.value.copy(_colorLerpA).lerp(_colorLerpB, morphWeight);
+          }
         }
       }
       if (substationLight && !reducedMotion && !flashSensitivity) {

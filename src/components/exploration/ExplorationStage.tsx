@@ -49,6 +49,7 @@ import {
   stepCameraDirector,
   stepCharacterKinematics,
 } from '../../logic/explorationEngine';
+import { UnifiedInputController } from '../../logic/unifiedInputController';
 import {
   triggerExplorationFootstep,
   triggerNearbyEmitterCue,
@@ -335,6 +336,8 @@ export function ExplorationStage({
   const highVis = settings?.highVisibility ?? false;
   const largeText = (settings?.textSize ?? 'standard') === 'large';
   const cinematicCameraOn = settings?.cinematicCamera ?? true;
+  const cameraShakeOn = settings?.cameraShake ?? true;
+  const cameraStabilityOn = !cinematicCameraOn || !cameraShakeOn;
   const audioOn = settings?.audioEnabled ?? true;
   const audioCaptions = settings?.audioCaptions ?? true;
 
@@ -416,6 +419,9 @@ export function ExplorationStage({
   const cameraRef = useRef<CameraDirectorState>(camera);
   const waypointsRef = useRef<{ x: number; depth: number }[]>([]);
   const pendingTargetRef = useRef<ExplorationTarget | null>(null);
+  const inputControllerRef = useRef<UnifiedInputController>(
+    new UnifiedInputController({ deadZone: settings?.gamepadDeadZone ?? 0.18 })
+  );
   const inputRef = useRef<CharacterInputState>({
     left: false,
     right: false,
@@ -426,6 +432,32 @@ export function ExplorationStage({
     targetDepth: null,
     waypoints: [],
   });
+
+  useEffect(() => {
+    inputControllerRef.current.setDeadZone(settings?.gamepadDeadZone ?? 0.18);
+  }, [settings?.gamepadDeadZone]);
+
+  const clearAllMovementInputs = useCallback(() => {
+    inputControllerRef.current.resetAll();
+    if (waypointsRef.current.length > 0) {
+      waypointsRef.current = [];
+      setWaypoints([]);
+    }
+    pendingTargetRef.current = null;
+    inputRef.current = {
+      left: false,
+      right: false,
+      up: false,
+      down: false,
+      brisk: false,
+      moveX: 0,
+      moveY: 0,
+      moveMagnitude: 0,
+      targetX: null,
+      targetDepth: null,
+      waypoints: [],
+    };
+  }, []);
   const prevRoomRef = useRef<{ episodeId: string; roomId: string }>({
     episodeId: episode.id,
     roomId: currentRoomId,
@@ -458,6 +490,9 @@ export function ExplorationStage({
   const stillSecondsRef = useRef<number>(0);
   const prevInspectedCountRef = useRef<number>(inspected.length);
   const prevRadio866Ref = useRef<boolean>(radioNear866);
+
+  const openingSeenS1E1Ref = useRef<boolean>(Boolean(state.exploration?.openingSeenByEpisode?.s1e1));
+  openingSeenS1E1Ref.current = Boolean(state.exploration?.openingSeenByEpisode?.s1e1);
 
   aimWorldRef.current = aimWorld;
   beamRef.current = aimWorld;
@@ -543,19 +578,7 @@ export function ExplorationStage({
     cameraRef.current = nextCam;
     setKinematics(nextK);
     setCamera(nextCam);
-    waypointsRef.current = [];
-    setWaypoints([]);
-    pendingTargetRef.current = null;
-    inputRef.current = {
-      left: false,
-      right: false,
-      up: false,
-      down: false,
-      brisk: false,
-      targetX: null,
-      targetDepth: null,
-      waypoints: [],
-    };
+    clearAllMovementInputs();
     setOverlay('none');
     setDirectoryOpen(false);
     setCloseUpHotspot(null);
@@ -583,7 +606,7 @@ export function ExplorationStage({
     const shouldPlayOpening =
       episode.id === 's1e1' &&
       currentRoomId === 'bend' &&
-      (replayNow || !state.exploration?.openingSeenByEpisode?.s1e1);
+      (replayNow || !openingSeenS1E1Ref.current);
 
     if (shouldPlayOpening) {
       setOpeningActive(true);
@@ -602,7 +625,7 @@ export function ExplorationStage({
       return () => window.clearTimeout(t);
     }
     setOpeningTitleVisible(false);
-  }, [episode.id, currentRoomId, scene, state.exploration?.openingSeenByEpisode?.s1e1]);
+  }, [episode.id, currentRoomId, scene, clearAllMovementInputs]);
 
   const triggerOpeningReplay = useCallback(() => {
     if (!isS1E1) return;
@@ -630,9 +653,7 @@ export function ExplorationStage({
     cameraRef.current = bendWideCam;
     setKinematics(bendResetK);
     setCamera(bendWideCam);
-    waypointsRef.current = [];
-    setWaypoints([]);
-    pendingTargetRef.current = null;
+    clearAllMovementInputs();
     setOpeningActive(true);
   }, [
     isS1E1,
@@ -642,6 +663,7 @@ export function ExplorationStage({
     onDismissLocationSlate,
     onCloseDiscovery,
     onClosePropNote,
+    clearAllMovementInputs,
   ]);
 
   useEffect(() => {
@@ -1158,8 +1180,11 @@ export function ExplorationStage({
       const threshold = target.kind === 'exit' ? 8.5 : target.kind === 'npc' ? 14 : 12;
 
       if (dist <= threshold || canRemoteBeam) {
-        waypointsRef.current = [];
-        setWaypoints([]);
+        inputControllerRef.current.cancelWaypoints();
+        if (waypointsRef.current.length > 0) {
+          waypointsRef.current = [];
+          setWaypoints([]);
+        }
         pendingTargetRef.current = null;
         executeWorldTarget(target);
         return;
@@ -1174,6 +1199,7 @@ export function ExplorationStage({
           : target.x;
 
       const chain = findNavigationPath(scene, { x: k.x, depth: k.depth }, { x: goalX, depth: target.depth });
+      inputControllerRef.current.setWaypoints(chain, { brisk: false, pendingTargetId: target.id });
       waypointsRef.current = chain;
       setWaypoints(chain);
       pendingTargetRef.current = target;
@@ -1181,11 +1207,12 @@ export function ExplorationStage({
     [scene, executeWorldTarget]
   );
 
-  // Physics & Camera Director loop (pauses cleanly when modalBlocked, tabHidden, opening, close-up, or modal overlay active)
+  // Physics & Camera Director loop (pauses cleanly when modalBlocked, tabHidden, opening, photo mode, close-up, or modal overlay active)
   const simulationPaused =
     modalBlocked ||
     tabHidden ||
     openingActive ||
+    photoModeOpen ||
     Boolean(closeUpHotspot) ||
     overlay === 'puzzle' ||
     overlay === 'decide' ||
@@ -1193,16 +1220,7 @@ export function ExplorationStage({
 
   useEffect(() => {
     if (simulationPaused) {
-      inputRef.current = {
-        left: false,
-        right: false,
-        up: false,
-        down: false,
-        brisk: false,
-        targetX: null,
-        targetDepth: null,
-        waypoints: [],
-      };
+      clearAllMovementInputs();
       return;
     }
 
@@ -1215,12 +1233,14 @@ export function ExplorationStage({
       last = now;
       frameCount += 1;
 
-      const inp = inputRef.current;
+      const controller = inputControllerRef.current;
       const gpAxes = gamepadAxesRef.current;
-      const gpLeft = gpAxes.x < -0.22;
-      const gpRight = gpAxes.x > 0.22;
-      const gpUp = gpAxes.y < -0.22;
-      const gpDown = gpAxes.y > 0.22;
+      controller.setGamepadSample(
+        gpAxes.x,
+        gpAxes.y,
+        settings?.gamepadDeadZone ?? 0.18,
+        settings?.gamepadSensitivity ?? 1
+      );
 
       // Right stick subtly aims flashlight / camera look target in exploration
       if (Math.hypot(gpAxes.rx, gpAxes.ry) > 0.16) {
@@ -1233,29 +1253,25 @@ export function ExplorationStage({
         }
       }
 
-      const manual = inp.left || inp.right || inp.up || inp.down || gpLeft || gpRight || gpUp || gpDown;
-      if (manual && waypointsRef.current.length > 0) {
+      const frame = controller.resolveFrame();
+      const manual = frame.hasManualInput;
+      if (frame.cancelledWaypoints) {
         waypointsRef.current = [];
         setWaypoints([]);
         pendingTargetRef.current = null;
       }
 
-      const activeWp = waypointsRef.current[0] ?? null;
-      const effectiveInput: CharacterInputState = {
-        ...inp,
-        left: inp.left || gpLeft,
-        right: inp.right || gpRight,
-        up: inp.up || gpUp,
-        down: inp.down || gpDown,
-        brisk: inp.brisk || gpAxes.magnitude > 0.88,
-        targetX: activeWp ? activeWp.x : null,
-        targetDepth: activeWp ? activeWp.depth : null,
-      };
+      inputRef.current = frame.input;
 
       const prevMoving = kinematicsRef.current.isMoving;
-      const { state: nextK, reachedWaypoint, stepPulse } = stepCharacterKinematics(
+      const {
+        state: nextK,
+        reachedWaypoint,
+        stepPulse,
+        blockedPath,
+      } = stepCharacterKinematics(
         kinematicsRef.current,
-        effectiveInput,
+        frame.input,
         scene,
         dt,
         {
@@ -1266,14 +1282,21 @@ export function ExplorationStage({
         }
       );
 
-      if (reachedWaypoint && waypointsRef.current.length > 0) {
-        const rest = waypointsRef.current.slice(1);
-        waypointsRef.current = rest;
-        setWaypoints(rest);
-        if (rest.length === 0 && pendingTargetRef.current) {
+      if (blockedPath) {
+        controller.cancelWaypoints();
+        if (waypointsRef.current.length > 0) {
+          waypointsRef.current = [];
+          setWaypoints([]);
+        }
+        pendingTargetRef.current = null;
+      } else if (reachedWaypoint && controller.getWaypoints().length > 0) {
+        const { remaining, finishedTargetId } = controller.advanceWaypoint();
+        waypointsRef.current = remaining;
+        setWaypoints(remaining);
+        if (remaining.length === 0 && (finishedTargetId || pendingTargetRef.current)) {
           const target = pendingTargetRef.current;
           pendingTargetRef.current = null;
-          executeWorldTarget(target);
+          if (target) executeWorldTarget(target);
         }
       }
 
@@ -1287,17 +1310,32 @@ export function ExplorationStage({
         {
           reducedMotion,
           cinematicCamera: cinematicCameraOn,
+          cameraStability: cameraStabilityOn,
           discoveryFocus: discoveryPulseRef.current || nextK.inspectTimer > 0.05,
           dialogueFocus: overlay === 'dialogue',
+          targetFocusX: overlay === 'dialogue' ? scene.npcAnchor?.x ?? null : null,
           anomalyIntensity: activeAnomaly ? 0.5 : 0,
         }
       );
 
+      const prevCam = cameraRef.current;
+      const prevK = kinematicsRef.current;
       kinematicsRef.current = nextK;
       cameraRef.current = nextCam;
 
-      // Sync React visual state cleanly without touching global save state
-      if (nextK.isMoving || prevMoving || nextK.turnTimer > 0 || nextK.inspectTimer > 0 || Math.abs(nextCam.x - nextK.x) > 0.08 || frameCount % 3 === 0) {
+      // Sync React visual state cleanly without spinning idle renders every frame
+      const movedOrAnimated =
+        nextK.isMoving ||
+        prevMoving ||
+        nextK.turnTimer > 0 ||
+        prevK.turnTimer > 0 ||
+        nextK.inspectTimer > 0 ||
+        prevK.inspectTimer > 0 ||
+        Math.abs(nextCam.x - prevCam.x) > 0.03 ||
+        Math.abs(nextCam.offsetVw - prevCam.offsetVw) > 0.03 ||
+        Math.abs(nextCam.zoom - prevCam.zoom) > 0.002 ||
+        Math.abs(nextK.breathPhase - prevK.breathPhase) > 0.12;
+      if (movedOrAnimated && (nextK.isMoving || prevMoving || frameCount % 4 === 0)) {
         setKinematics(nextK);
         setCamera(nextCam);
       }
@@ -1365,6 +1403,7 @@ export function ExplorationStage({
     overlay,
     reducedMotion,
     cinematicCameraOn,
+    cameraStabilityOn,
     audioOn,
     activeAnomaly,
     openingActive,
@@ -1373,6 +1412,9 @@ export function ExplorationStage({
     persistCurrentPosition,
     triggerFieldReflection,
     triggerRoomExit,
+    clearAllMovementInputs,
+    settings?.gamepadDeadZone,
+    settings?.gamepadSensitivity,
   ]);
 
   // Keyboard bindings (WASD / Arrows + Shift + E + Esc) & overlay shortcut conflict prevention
@@ -1385,10 +1427,18 @@ export function ExplorationStage({
 
     const onKeyDown = (e: KeyboardEvent) => {
       if (modalBlocked || isTypingTarget(e.target) || e.ctrlKey || e.metaKey || e.altKey) return;
-      inputRef.current.brisk = e.shiftKey;
 
       const stageBusyOverlay =
-        openingActive || Boolean(closeUpHotspot) || overlay === 'puzzle' || overlay === 'decide' || overlay === 'brief';
+        openingActive ||
+        photoModeOpen ||
+        Boolean(closeUpHotspot) ||
+        overlay === 'puzzle' ||
+        overlay === 'decide' ||
+        overlay === 'brief';
+
+      if (!stageBusyOverlay) {
+        inputControllerRef.current.setKeyboardBrisk(e.shiftKey);
+      }
 
       if (openingActive && (e.key === 'Escape' || e.key === ' ' || e.key === 'Enter')) {
         e.preventDefault();
@@ -1478,15 +1528,15 @@ export function ExplorationStage({
       }
 
       if (matchesKeyBinding(e.key, 'moveLeft', keyBindings)) {
-        inputRef.current.left = true;
+        inputControllerRef.current.setKeyboardDir('left', true);
       } else if (matchesKeyBinding(e.key, 'moveRight', keyBindings)) {
-        inputRef.current.right = true;
+        inputControllerRef.current.setKeyboardDir('right', true);
       } else if (matchesKeyBinding(e.key, 'moveUp', keyBindings)) {
         e.preventDefault();
-        inputRef.current.up = true;
+        inputControllerRef.current.setKeyboardDir('up', true);
       } else if (matchesKeyBinding(e.key, 'moveDown', keyBindings)) {
         e.preventDefault();
-        inputRef.current.down = true;
+        inputControllerRef.current.setKeyboardDir('down', true);
       } else if (matchesKeyBinding(e.key, 'interact', keyBindings) && overlay === 'none') {
         if (nearestTarget) {
           e.preventDefault();
@@ -1496,32 +1546,38 @@ export function ExplorationStage({
     };
 
     const onKeyUp = (e: KeyboardEvent) => {
-      inputRef.current.brisk = e.shiftKey;
-      if (matchesKeyBinding(e.key, 'moveLeft', keyBindings)) inputRef.current.left = false;
-      else if (matchesKeyBinding(e.key, 'moveRight', keyBindings)) inputRef.current.right = false;
-      else if (matchesKeyBinding(e.key, 'moveUp', keyBindings)) inputRef.current.up = false;
-      else if (matchesKeyBinding(e.key, 'moveDown', keyBindings)) inputRef.current.down = false;
+      inputControllerRef.current.setKeyboardBrisk(e.shiftKey);
+      if (matchesKeyBinding(e.key, 'moveLeft', keyBindings)) inputControllerRef.current.setKeyboardDir('left', false);
+      else if (matchesKeyBinding(e.key, 'moveRight', keyBindings)) inputControllerRef.current.setKeyboardDir('right', false);
+      else if (matchesKeyBinding(e.key, 'moveUp', keyBindings)) inputControllerRef.current.setKeyboardDir('up', false);
+      else if (matchesKeyBinding(e.key, 'moveDown', keyBindings)) inputControllerRef.current.setKeyboardDir('down', false);
     };
 
-    const onBlur = () => {
-      inputRef.current.left = false;
-      inputRef.current.right = false;
-      inputRef.current.up = false;
-      inputRef.current.down = false;
-      inputRef.current.brisk = false;
+    const onHardReset = () => {
+      clearAllMovementInputs();
     };
 
     window.addEventListener('keydown', onKeyDown, true);
     window.addEventListener('keyup', onKeyUp);
-    window.addEventListener('blur', onBlur);
+    window.addEventListener('blur', onHardReset);
+    window.addEventListener('pagehide', onHardReset);
+    window.addEventListener('orientationchange', onHardReset);
+    window.addEventListener('resize', onHardReset);
+    document.addEventListener('visibilitychange', onHardReset);
     return () => {
       window.removeEventListener('keydown', onKeyDown, true);
       window.removeEventListener('keyup', onKeyUp);
-      window.removeEventListener('blur', onBlur);
+      window.removeEventListener('blur', onHardReset);
+      window.removeEventListener('pagehide', onHardReset);
+      window.removeEventListener('orientationchange', onHardReset);
+      window.removeEventListener('resize', onHardReset);
+      document.removeEventListener('visibilitychange', onHardReset);
+      clearAllMovementInputs();
     };
   }, [
     modalBlocked,
     openingActive,
+    photoModeOpen,
     closeUpHotspot,
     overlay,
     directoryOpen,
@@ -1534,6 +1590,7 @@ export function ExplorationStage({
     onTriggerPulse,
     keyBindings,
     episode.id,
+    clearAllMovementInputs,
   ]);
 
   // Browser fullscreen state sync (handles Escape/browser exit safely)
@@ -1640,6 +1697,41 @@ export function ExplorationStage({
   const activeInputMode = deviceProfile.showTouchControls && !gamepadConnected ? 'touch' : inputMode;
   const promptSpec = useMemo(() => getInputPromptSpec(activeInputMode, keyBindings), [activeInputMode, keyBindings]);
 
+  // Stable callbacks for TouchControls, OpeningCinematicCurtain & Temporal3DViewport
+  const handleTouchAnalogMove = useCallback((x: number, y: number, mag: number) => {
+    inputControllerRef.current.setTouchAnalog(x, y, mag);
+  }, []);
+  const handleTouchDirectionChange = useCallback((dir: 'left' | 'right' | 'up' | 'down', active: boolean) => {
+    inputControllerRef.current.setTouchDigitalDir(dir, active);
+  }, []);
+  const handleTouchBriskChange = useCallback((active: boolean) => {
+    inputControllerRef.current.setTouchBrisk(active);
+  }, []);
+  const handleTouchInteract = useCallback(() => {
+    if (nearestTarget) executeWorldTarget(nearestTarget);
+  }, [nearestTarget, executeWorldTarget]);
+  const handleTouchToggleRadio = useCallback(() => {
+    onToggleRadio(!radioOpenRef.current);
+  }, [onToggleRadio]);
+  const handleTouchToggleCamera = useCallback(() => {
+    soundEngine.playClick();
+    setCameraMode((prev) => !prev);
+  }, []);
+  const handleOpeningSkipOrComplete = useCallback(() => {
+    setOpeningActive(false);
+    setOpeningTitleVisible(true);
+    window.setTimeout(() => setOpeningTitleVisible(false), 3800);
+    onMarkOpeningSeen?.(episode.id);
+  }, [episode.id, onMarkOpeningSeen]);
+  const handleViewportAimChange = useCallback((xPct: number, viewYPct: number) => {
+    setAimWorld((prev) =>
+      Math.abs(prev.x - xPct) < 0.08 && Math.abs(prev.y - viewYPct) < 0.08
+        ? prev
+        : { x: xPct, y: viewYPct }
+    );
+    beamRef.current = { x: xPct, y: viewYPct };
+  }, []);
+
   const worldScale = scene.worldWidthPct / 100;
   const lampOrigin = useMemo(
     () => ({
@@ -1679,22 +1771,34 @@ export function ExplorationStage({
 
   const handleGroundNavClick = useCallback(
     (worldX: number, goalDepth: number, isDoubleClick: boolean) => {
-      if (openingActive || closeUpHotspot || overlay === 'puzzle' || overlay === 'decide' || overlay === 'brief') return;
+      if (
+        openingActive ||
+        photoModeOpen ||
+        closeUpHotspot ||
+        overlay === 'puzzle' ||
+        overlay === 'decide' ||
+        overlay === 'brief'
+      ) {
+        return;
+      }
       onDismissLocationSlate();
       setOpeningTitleVisible(false);
       setDirectoryOpen(false);
       pendingTargetRef.current = null;
-      inputRef.current.brisk = isDoubleClick;
 
       const chain = findNavigationPath(
         scene,
         { x: kinematicsRef.current.x, depth: kinematicsRef.current.depth },
         { x: worldX, depth: goalDepth }
       );
+      inputControllerRef.current.setWaypoints(chain, {
+        brisk: isDoubleClick,
+        pendingTargetId: null,
+      });
       waypointsRef.current = chain;
       setWaypoints(chain);
     },
-    [openingActive, closeUpHotspot, overlay, onDismissLocationSlate, scene]
+    [openingActive, photoModeOpen, closeUpHotspot, overlay, onDismissLocationSlate, scene]
   );
 
   const handleStageBackgroundClick = (e: React.MouseEvent<HTMLDivElement>) => {
@@ -1797,6 +1901,32 @@ export function ExplorationStage({
 
   const isHybrid3D = webGlActive;
 
+  const nearbyInteractionPoints = useMemo(() => {
+    const pts: { x: number; depth: number; priority?: number }[] = [];
+    for (const hs of roomHotspots) {
+      if (!inspected.includes(hs.id)) {
+        pts.push({ x: hs.x, depth: hs.y >= 62 ? 0.62 : 0.45, priority: 2 });
+      }
+    }
+    if (!puzzleProg.solved && scene.puzzleAnchor) {
+      pts.push({ x: scene.puzzleAnchor.x, depth: scene.puzzleAnchor.depth, priority: 2 });
+    }
+    for (const ex of scene.exits) {
+      pts.push({ x: ex.x, depth: ex.depth, priority: 1 });
+    }
+    return pts;
+  }, [roomHotspots, inspected, puzzleProg.solved, scene.puzzleAnchor, scene.exits]);
+
+  const discoveryTarget = useMemo(() => {
+    if (activeDiscovery && nearestTarget) {
+      return { x: nearestTarget.x, depth: nearestTarget.depth };
+    }
+    if (closeUpHotspot) {
+      return { x: closeUpHotspot.x, depth: closeUpHotspot.y >= 62 ? 0.62 : 0.45 };
+    }
+    return null;
+  }, [activeDiscovery, nearestTarget, closeUpHotspot]);
+
   const interactiveWorldAnchors = (
     <>
       {/* Click-to-Walk Destination Ring (2D fallback only; 3D draws ring on wet road) */}
@@ -1834,6 +1964,7 @@ export function ExplorationStage({
           Boolean(snippet) && overlay !== 'puzzle' && overlay !== 'decide' && overlay !== 'brief';
 
         const proj = isHybrid3D ? projectedAnchors?.npcHead : null;
+        if (isHybrid3D && proj && !proj.visible) return null;
         const leftPct = proj ? proj.xPct : scene.npcAnchor.x;
         const topPct = proj ? proj.yPct : npcDepthMetrics.screenYPct;
         const speechHeader =
@@ -1982,6 +2113,7 @@ export function ExplorationStage({
       {/* Depth-Sorted Playable Investigator Character */}
       {(() => {
         const proj = isHybrid3D ? projectedAnchors?.playerHead : null;
+        if (isHybrid3D && proj && !proj.visible) return null;
         const leftPct = proj ? proj.xPct : kinematics.x;
         const topPct = proj ? proj.yPct : kinematics.screenYPct;
         return (
@@ -2093,15 +2225,17 @@ export function ExplorationStage({
         reflectivePauseActive={reflectivePauseActive}
         reducedMotion={reducedMotion}
         flashSensitivity={flashSensitivity}
+        cinematicCamera={cinematicCameraOn}
+        cameraStability={cameraStabilityOn}
+        highVisibility={highVis}
+        nearbyInteractionPoints={nearbyInteractionPoints}
+        discoveryTarget={discoveryTarget}
         paused={modalBlocked || tabHidden || openingActive || photoModeOpen}
         photoMode={photoModeOpen ? photoModeState : null}
         onWebGlStatusChange={setWebGlActive}
         onProjectedAnchors={setProjectedAnchors}
         onGroundClick={handleGroundNavClick}
-        onAimWorldChange={(xPct, viewYPct) => {
-          setAimWorld({ x: xPct, y: viewYPct });
-          beamRef.current = { x: xPct, y: viewYPct };
-        }}
+        onAimWorldChange={handleViewportAimChange}
       />
 
       {/* ALIGNED INTERACTIVE 3D->2D BUBBLE, HOTSPOT & CHARACTER OVERLAY LAYER */}
@@ -2304,10 +2438,7 @@ export function ExplorationStage({
         audioEnabled={audioOn}
         audioCaptions={audioCaptions}
         reducedMotion={reducedMotion}
-        onSkipOrComplete={() => {
-          setOpeningActive(false);
-          onMarkOpeningSeen?.(episode.id);
-        }}
+        onSkipOrComplete={handleOpeningSkipOrComplete}
       />
 
       {/* SCENE EXITS / DOORWAY PORTALS */}
@@ -2319,7 +2450,13 @@ export function ExplorationStage({
             return (
               <div
                 key={ex.id}
-                className={`absolute bottom-14 sm:bottom-13 z-25 ${
+                className={`absolute z-25 ${
+                  deviceProfile.showTouchControls
+                    ? deviceProfile.isShortLandscape
+                      ? 'bottom-36'
+                      : 'bottom-44'
+                    : 'bottom-14 sm:bottom-13'
+                } ${
                   ex.side === 'left' ? 'left-3' : 'right-3'
                 }`}
               >
@@ -2344,10 +2481,26 @@ export function ExplorationStage({
       {overlay === 'none' && !activeDiscovery && !activePropNote && (
         <div
           data-stage-ui="true"
-          className="pointer-events-none absolute bottom-3 left-3 right-3 z-25 flex flex-wrap items-end justify-between gap-2"
+          className="pointer-events-none absolute bottom-3 left-3 right-3 z-25 flex flex-col items-stretch gap-2"
         >
-          <div className="flex flex-wrap items-center gap-2">
-            {!deviceProfile.showTouchControls && (
+          {milestoneSequence &&
+            onOpenDreamSequence &&
+            !activeAnomaly &&
+            !activeEcho && (
+              <div className="flex justify-end">
+                <button
+                  type="button"
+                  onClick={() => onOpenDreamSequence(milestoneSequence)}
+                  className="pointer-events-auto inline-flex items-center gap-1.5 border border-[#eab867]/60 bg-[#0b0f16]/90 px-3 py-1.5 font-mono text-[10px] font-semibold tracking-[0.14em] text-[#f3dfb7] shadow-lg backdrop-blur-none hover:bg-[#eab867]/20"
+                >
+                  <Sparkles className="h-3 w-3 text-[#eab867]" />
+                  <span>TEMPORAL DREAM READY</span>
+                </button>
+              </div>
+            )}
+
+          {!deviceProfile.showTouchControls ? (
+            <div className="flex flex-wrap items-end justify-between gap-2">
               <div className="pointer-events-auto hidden sm:flex items-center gap-2 bg-[#06090e]/78 px-3 py-1.5 font-mono text-[11px] text-[#9fb0c2] backdrop-blur-none">
                 {activeInputMode === 'gamepad' ? (
                   <>
@@ -2377,36 +2530,28 @@ export function ExplorationStage({
                   </>
                 )}
               </div>
-            )}
-
-            {deviceProfile.showTouchControls && (
-              <TouchControls
-                canInteract={Boolean(nearestTarget)}
-                interactLabel={nearestTarget?.label}
-                disabled={modalBlocked || tabHidden || openingActive}
-                onDirectionChange={(dir, active) => {
-                  inputRef.current[dir] = active;
-                }}
-                onInteract={() => {
-                  if (nearestTarget) executeWorldTarget(nearestTarget);
-                }}
-              />
-            )}
-          </div>
-
-          {milestoneSequence &&
-            onOpenDreamSequence &&
-            !activeAnomaly &&
-            !activeEcho && (
-              <button
-                type="button"
-                onClick={() => onOpenDreamSequence(milestoneSequence)}
-                className="pointer-events-auto inline-flex items-center gap-1.5 border border-[#eab867]/60 bg-[#0b0f16]/90 px-3 py-1.5 font-mono text-[10px] font-semibold tracking-[0.14em] text-[#f3dfb7] shadow-lg backdrop-blur-none hover:bg-[#eab867]/20"
-              >
-                <Sparkles className="h-3 w-3 text-[#eab867]" />
-                <span>TEMPORAL DREAM READY</span>
-              </button>
-            )}
+            </div>
+          ) : (
+            <TouchControls
+              canInteract={Boolean(nearestTarget)}
+              interactLabel={nearestTarget?.label}
+              disabled={simulationPaused}
+              flashlightOn={flashlightOn}
+              radioOpen={radioOpen}
+              cameraActive={cameraMode}
+              deadZone={settings?.gamepadDeadZone ?? 0.18}
+              sensitivity={settings?.gamepadSensitivity ?? 1}
+              compactLandscape={deviceProfile.isShortLandscape}
+              onAnalogMove={handleTouchAnalogMove}
+              onDirectionChange={handleTouchDirectionChange}
+              onBriskChange={handleTouchBriskChange}
+              onInteract={handleTouchInteract}
+              onToggleFlashlight={onToggleFlashlight}
+              onToggleRadio={handleTouchToggleRadio}
+              onToggleCamera={handleTouchToggleCamera}
+              onResetInputs={clearAllMovementInputs}
+            />
+          )}
         </div>
       )}
 
@@ -2834,36 +2979,38 @@ export function ExplorationStage({
       {overlay === 'dialogue' && hasDialogue && (
         <div
           data-stage-ui="true"
-          className="absolute inset-x-2 bottom-2 z-40 mx-auto max-h-[40dvh] max-w-4xl overflow-y-auto cockpit-scroll border border-[#2c3849] bg-[#080c13]/94 p-3 shadow-[0_-12px_40px_rgba(0,0,0,0.88)] backdrop-blur-none sm:inset-x-4 sm:bottom-3 sm:max-h-[42dvh] sm:p-4"
+          className="absolute inset-x-2 bottom-2 z-40 mx-auto max-h-[54dvh] max-w-4xl overflow-y-auto cockpit-scroll border border-[#2c3849] bg-[#080c13]/96 p-2.5 shadow-[0_-12px_40px_rgba(0,0,0,0.88)] backdrop-blur-none sm:inset-x-4 sm:bottom-3 sm:max-h-[52dvh] sm:px-4 sm:py-3"
         >
-          <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2 border-b border-[#1b2431] pb-2">
-            <div className="flex items-center gap-2.5">
+          <div className="mb-2 flex items-center justify-between gap-2 border-b border-[#1b2431] pb-2">
+            <div className="flex min-w-0 items-center gap-2.5">
               {speakerId && <CharacterPortrait personId={speakerId} size="sm" year={episode.year} />}
-              <div>
-                <span className="block font-mono text-[10px] tracking-widest text-[#d99b43]">
+              <div className="min-w-0">
+                <span className="block truncate font-mono text-[10px] tracking-[0.14em] text-[#d99b43]">
                   {dialogueContext ?? 'IN-WORLD CONVERSATION'}
                 </span>
-                <div className="flex flex-wrap items-baseline gap-2">
-                  <strong className="text-sm text-[#f0f4f8]">{speakerName}</strong>
+                <div className="flex flex-wrap items-baseline gap-1.5">
+                  <strong className="truncate text-sm text-[#f0f4f8]">{speakerName}</strong>
                   {speakerRole && (
-                    <span className="hidden font-mono text-[10px] text-[#8fa0b3] sm:inline">
+                    <span className="hidden truncate font-mono text-[10px] text-[#8fa0b3] sm:inline">
                       · {speakerRole}
                     </span>
                   )}
                 </div>
               </div>
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex shrink-0 items-center gap-1.5">
               <button
                 type="button"
                 onClick={() => {
                   setWalkingConvoActive(true);
                   setOverlay('none');
                 }}
+                title="Continue in Field · Walk & Talk"
                 className="inline-flex items-center gap-1 border border-[#4b3c25] bg-[#16120b] px-2.5 py-1 font-mono text-[10px] text-[#eab867] hover:border-[#eab867]"
               >
-                <MessageSquare className="h-3.5 w-3.5" />
-                Continue in Field · Walk &amp; Talk
+                <MessageSquare className="h-3 w-3" />
+                <span className="hidden sm:inline">Walk &amp; Talk</span>
+                <span className="sm:hidden">Field</span>
               </button>
               <button
                 type="button"
@@ -2871,10 +3018,10 @@ export function ExplorationStage({
                   setWalkingConvoActive(false);
                   setOverlay('none');
                 }}
-                className="inline-flex items-center gap-1 border border-[#2c3849] bg-[#101620] px-2.5 py-1 font-mono text-[10px] text-[#cbd5e1] hover:border-[#eab867]"
+                className="inline-flex items-center gap-1 border border-[#2c3849] bg-[#101620] px-2 py-1 font-mono text-[10px] text-[#cbd5e1] hover:border-[#eab867]"
               >
-                <X className="h-3.5 w-3.5" />
-                Back to Scene
+                <X className="h-3 w-3" />
+                <span className="hidden sm:inline">Back</span>
               </button>
             </div>
           </div>

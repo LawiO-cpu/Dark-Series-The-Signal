@@ -359,11 +359,13 @@ export function SignalOsDesktop({
         return { ...prev, recentApps: nextRecent };
       });
 
+      const targetId = `win_${appId}`;
+      setFocusedWindowId(targetId);
+
       setWindows((prev) => {
         const existing = prev.find((w) => w.appId === appId);
         const z = ++nextZRef.current;
         if (existing) {
-          setFocusedWindowId(existing.id);
           return prev.map((w) =>
             w.id === existing.id ? { ...w, minimized: false, z } : w
           );
@@ -376,11 +378,9 @@ export function SignalOsDesktop({
         const cascade = (prev.length % 6) * 28;
         const x = Math.max(16, Math.min(vw - w - 16, Math.round((vw - w) / 2) - 40 + cascade));
         const y = Math.max(48, Math.min(vh - h - 16, 56 + cascade));
-        const id = `win_${appId}`;
-        setFocusedWindowId(id);
         return [
           ...prev,
-          { id, appId, x, y, w, h, z, minimized: false, maximized: false, fullscreen: false },
+          { id: targetId, appId, x, y, w, h, z, minimized: false, maximized: false, fullscreen: false },
         ];
       });
     },
@@ -388,11 +388,13 @@ export function SignalOsDesktop({
   );
 
   /* Auto-open requested app from Terminal 2.0 `open <app>` or external trigger */
+  const onConsumePendingOpenAppRef = useRef(onConsumePendingOpenApp);
+  onConsumePendingOpenAppRef.current = onConsumePendingOpenApp;
   useEffect(() => {
     if (!pendingOpenApp) return;
     openApp(pendingOpenApp);
-    onConsumePendingOpenApp?.();
-  }, [pendingOpenApp, onConsumePendingOpenApp, openApp]);
+    onConsumePendingOpenAppRef.current?.();
+  }, [pendingOpenApp, openApp]);
 
   const focusWindow = useCallback((id: string) => {
     const z = ++nextZRef.current;

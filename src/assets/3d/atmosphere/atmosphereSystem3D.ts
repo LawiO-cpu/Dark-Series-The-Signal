@@ -106,24 +106,29 @@ export function buildAtmosphereSystem3D(
     group.add(midPlane);
   }
 
-  // 2. Drifting Mist Planes
+  // 2. Drifting Mist Planes (depth-layered atmospheric haze, softened for crisp silhouettes)
   const mistPlanes: { mesh: THREE.Mesh; speed: number; baseX: number; phase: number }[] = [];
   if (hasMist) {
-    const mistMat = trackMat(
-      new THREE.MeshBasicMaterial({
-        map: backdrops.mistTexture,
-        transparent: true,
-        opacity: isExterior ? 0.42 : 0.24,
-        depthWrite: false,
-      })
-    );
-    const count = isExterior ? 4 : 2;
+    const baseOpacity = isExterior
+      ? graphicsPreset === 'cinematic' ? 0.34 : graphicsPreset === 'balanced' ? 0.3 : 0.24
+      : graphicsPreset === 'cinematic' ? 0.2 : 0.16;
+    const count = graphicsPreset === 'performance' ? (isExterior ? 3 : 1) : (isExterior ? 4 : 2);
     for (let i = 0; i < count; i++) {
-      const mMesh = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(14, 2.5)), mistMat);
-      const bx = -7 + i * 5.2;
-      mMesh.position.set(bx, 0.85 + (i % 2) * 0.3, isExterior ? -3.4 - i * 1.3 : -1.8 - i * 0.6);
+      const depthFade = 1 - i * 0.14;
+      const mistMat = trackMat(
+        new THREE.MeshBasicMaterial({
+          map: backdrops.mistTexture,
+          transparent: true,
+          opacity: Math.max(0.08, baseOpacity * depthFade),
+          depthWrite: false,
+          fog: true,
+        })
+      );
+      const mMesh = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(15 + i * 1.6, 2.35 + i * 0.25)), mistMat);
+      const bx = -7.2 + i * 5.0;
+      mMesh.position.set(bx, 0.78 + (i % 2) * 0.32, isExterior ? -3.4 - i * 1.5 : -1.9 - i * 0.7);
       group.add(mMesh);
-      mistPlanes.push({ mesh: mMesh, speed: 0.14 + i * 0.04, baseX: bx, phase: i * 1.7 });
+      mistPlanes.push({ mesh: mMesh, speed: 0.12 + i * 0.035, baseX: bx, phase: i * 1.7 });
     }
   }
 
@@ -154,6 +159,34 @@ export function buildAtmosphereSystem3D(
     group.add(rainMesh);
   }
 
+  // 3b. Instanced Ground Rain Ripple Rings (wet exterior surfaces only)
+  let rippleMesh: THREE.InstancedMesh | null = null;
+  let rippleCount = 0;
+  let rippleSeeds = new Float32Array(0);
+  if (hasRain && isExterior) {
+    rippleCount = graphicsPreset === 'cinematic' ? 28 : graphicsPreset === 'balanced' ? 16 : 8;
+    const rippleGeo = trackGeo(new THREE.RingGeometry(0.14, 0.21, 14));
+    rippleGeo.rotateX(-Math.PI / 2);
+    const rippleMat = trackMat(
+      new THREE.MeshBasicMaterial({
+        color: year === 1920 ? 0xd9c39f : year === 2019 ? 0xaed0ea : 0x9ec8d8,
+        transparent: true,
+        opacity: 0.28,
+        depthWrite: false,
+      })
+    );
+    rippleMesh = new THREE.InstancedMesh(rippleGeo, rippleMat, rippleCount);
+    rippleMesh.frustumCulled = false;
+    rippleSeeds = new Float32Array(rippleCount * 4);
+    for (let i = 0; i < rippleCount; i++) {
+      rippleSeeds[i * 4 + 0] = (rand() - 0.5) * 20;
+      rippleSeeds[i * 4 + 1] = -1.6 + rand() * 3.4;
+      rippleSeeds[i * 4 + 2] = rand(); // phase offset
+      rippleSeeds[i * 4 + 3] = 0.65 + rand() * 0.55; // ripple speed
+    }
+    group.add(rippleMesh);
+  }
+
   // 4. Floating Dust Motes (atmospheric light-shaft specks)
   let dustMesh: THREE.InstancedMesh | null = null;
   let dustCount = 0;
@@ -165,8 +198,9 @@ export function buildAtmosphereSystem3D(
       new THREE.MeshBasicMaterial({
         color: year === 1920 ? 0xf7d494 : year === 2019 ? 0xb8d4f0 : 0xdbe6ea,
         transparent: true,
-        opacity: 0.48,
+        opacity: graphicsPreset === 'cinematic' ? 0.42 : 0.34,
         depthWrite: false,
+        blending: THREE.AdditiveBlending,
       })
     );
     dustMesh = new THREE.InstancedMesh(dustGeo, dustMat, dustCount);
@@ -257,14 +291,20 @@ export function buildAtmosphereSystem3D(
         flashSensitivity,
         thunderPulse,
       } = params;
+      // Restrained cohesive wind gust shared across mist, rain slant & dust drift
+      const windGust = reducedMotion
+        ? 0
+        : Math.sin(timeSec * 0.42) * 0.28 + Math.sin(timeSec * 0.91) * 0.12;
+
       if (!reducedMotion) {
         for (let i = 0; i < mistPlanes.length; i++) {
           const m = mistPlanes[i];
-          m.mesh.position.x = m.baseX + Math.sin(timeSec * m.speed + m.phase) * 1.9;
+          m.mesh.position.x = m.baseX + Math.sin(timeSec * m.speed + m.phase) * 1.9 + windGust * 0.65;
         }
       }
 
       if (rainMesh) {
+        const rainTilt = -0.14 - windGust * 0.12;
         for (let i = 0; i < rainCount; i++) {
           const idx = i * 4;
           if (!reducedMotion) {
@@ -272,7 +312,7 @@ export function buildAtmosphereSystem3D(
             if (rainSeeds[idx + 1] < 0) rainSeeds[idx + 1] = 8.0;
           }
           _dummy.position.set(rainSeeds[idx], rainSeeds[idx + 1], rainSeeds[idx + 2]);
-          _dummy.rotation.set(0, 0, -0.14);
+          _dummy.rotation.set(0, 0, rainTilt);
           _dummy.scale.set(1, 1, 1);
           _dummy.updateMatrix();
           rainMesh.setMatrixAt(i, _dummy.matrix);
@@ -280,11 +320,25 @@ export function buildAtmosphereSystem3D(
         rainMesh.instanceMatrix.needsUpdate = true;
       }
 
+      if (rippleMesh) {
+        for (let i = 0; i < rippleCount; i++) {
+          const idx = i * 4;
+          const phase = reducedMotion ? rippleSeeds[idx + 2] : (timeSec * rippleSeeds[idx + 3] + rippleSeeds[idx + 2]) % 1;
+          const s = 0.28 + phase * 1.45;
+          _dummy.position.set(rippleSeeds[idx], 0.056, rippleSeeds[idx + 1]);
+          _dummy.rotation.set(0, 0, 0);
+          _dummy.scale.set(s, 1, s * 0.72);
+          _dummy.updateMatrix();
+          rippleMesh.setMatrixAt(i, _dummy.matrix);
+        }
+        rippleMesh.instanceMatrix.needsUpdate = true;
+      }
+
       if (dustMesh) {
         for (let i = 0; i < dustCount; i++) {
           const idx = i * 4;
           const ph = dustSeeds[idx + 3];
-          const px = dustSeeds[idx] + (reducedMotion ? 0 : Math.sin(timeSec * 0.35 + ph) * 0.25);
+          const px = dustSeeds[idx] + (reducedMotion ? 0 : Math.sin(timeSec * 0.35 + ph) * 0.25 + windGust * 0.22);
           const py = dustSeeds[idx + 1] + (reducedMotion ? 0 : Math.cos(timeSec * 0.45 + ph) * 0.14);
           _dummy.position.set(px, py, dustSeeds[idx + 2]);
           _dummy.rotation.set(0, ph + (reducedMotion ? 0 : timeSec * 0.4), 0);
