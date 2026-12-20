@@ -602,41 +602,107 @@ export function AnomalyJournalSection({
 
       {/* ========================= 5. TEMPORAL DREAMS ========================= */}
       {subTab === 'dreams' && (
-        <div className="grid gap-3 md:grid-cols-2">
-          {PSYCH_SEQUENCES.map((seq) => {
-            const seen = psych.seenSequenceIds.includes(seq.id);
-            const unlocked = state.currentEpisodeIndex >= seq.unlockEpisodeIndex || seen;
-            const ep = EPISODES[seq.unlockEpisodeIndex];
-            return (
-              <div
-                key={seq.id}
-                className="flex flex-col justify-between border border-[#1f2936] bg-[#0b1017] p-4"
-              >
-                <div>
-                  <p className="font-mono text-[10px] tracking-[0.18em] text-[#6bc2be]">
-                    SEASON {seq.season} · {ep?.code ?? `EP ${seq.unlockEpisodeIndex + 1}`} ·{' '}
-                    {seen ? 'EXPERIENCED' : unlocked ? 'AVAILABLE' : 'LOCKED'}
-                  </p>
-                  <h4 className="mt-1 text-sm font-semibold text-[#f1f5f9]">{seq.title}</h4>
-                  <p className="mt-1 text-xs leading-relaxed text-[#a9b8c8]">
-                    {unlocked
-                      ? seq.subtitle
-                      : `Unlocks upon reaching ${ep?.code ?? 'a later episode'}.`}
-                  </p>
+        <div className="space-y-4">
+          <div className="grid gap-3 md:grid-cols-2">
+            {PSYCH_SEQUENCES.map((seq) => {
+              const seen = psych.seenSequenceIds.includes(seq.id);
+              const completed = Boolean(psych.dreamCompletedIds?.includes(seq.id));
+              const restored = Boolean(psych.dreamRestoredIds?.includes(seq.id));
+              const fragCount = psych.dreamFragments?.[seq.id]?.length ?? 0;
+              const unlocked = state.currentEpisodeIndex >= seq.unlockEpisodeIndex || seen;
+              const ep = EPISODES[seq.unlockEpisodeIndex];
+              return (
+                <div
+                  key={seq.id}
+                  className="flex flex-col justify-between border border-[#1f2936] bg-[#0b1017] p-4"
+                >
+                  <div>
+                    <div className="flex flex-wrap items-center justify-between gap-2 font-mono text-[10px] tracking-[0.16em]">
+                      <span className="text-[#6bc2be]">
+                        SEASON {seq.season} · {ep?.code ?? `EP ${seq.unlockEpisodeIndex + 1}`} ·{' '}
+                        {completed ? 'COMPLETED' : seen ? 'EXPERIENCED' : unlocked ? 'AVAILABLE' : 'LOCKED'}
+                      </span>
+                      <span className="border border-[#2b3949] px-1.5 py-0.5 text-[9px] text-[#9fb0c2]">
+                        SYMBOLIC
+                      </span>
+                    </div>
+                    <h4 className="mt-1 text-sm font-semibold text-[#f1f5f9]">{seq.title}</h4>
+                    <p className="mt-1 text-xs leading-relaxed text-[#a9b8c8]">
+                      {unlocked
+                        ? seq.subtitle
+                        : `Unlocks upon reaching ${ep?.code ?? 'a later episode'}.`}
+                    </p>
+                    {unlocked && (fragCount > 0 || restored) && (
+                      <p className="mt-2 font-mono text-[10px] text-[#eab867]">
+                        {fragCount}/3 fragments gathered{restored ? ' · Room aligned' : ''}
+                      </p>
+                    )}
+                  </div>
+                  {unlocked && onReplaySequence && (
+                    <button
+                      type="button"
+                      onClick={() => onReplaySequence(seq)}
+                      className="mt-3 inline-flex w-fit items-center gap-1.5 border border-[#eab867]/65 bg-[#eab867]/12 px-3 py-1.5 font-mono text-[10px] font-semibold tracking-wider text-[#f3e1bc] transition hover:bg-[#eab867]/22"
+                    >
+                      <Play className="h-3 w-3" />
+                      {seen ? 'RE-ENTER 3D DREAM' : 'ENTER 3D DREAM'}
+                    </button>
+                  )}
                 </div>
-                {unlocked && onReplaySequence && (
-                  <button
-                    type="button"
-                    onClick={() => onReplaySequence(seq)}
-                    className="mt-3 inline-flex w-fit items-center gap-1.5 border border-[#eab867]/65 bg-[#eab867]/12 px-3 py-1.5 font-mono text-[10px] font-semibold tracking-wider text-[#f3e1bc] transition hover:bg-[#eab867]/22"
-                  >
-                    <Play className="h-3 w-3" />
-                    {seen ? 'REPLAY SEQUENCE' : 'EXPERIENCE SEQUENCE'}
-                  </button>
-                )}
+              );
+            })}
+          </div>
+
+          {/* Dream Journal (strictly separates symbolic dream impressions from canonical facts) */}
+          <div className="border border-[#1f2936] bg-[#0a0f16] p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#1c2633] pb-2.5">
+              <div>
+                <p className="font-mono text-[10px] font-bold tracking-[0.18em] text-[#eab867]">
+                  DREAM JOURNAL · NON-CANONICAL IMPRESSIONS
+                </p>
+                <p className="mt-0.5 text-[11px] text-[#8d9cb0]">
+                  Tracks fragments, echoes, symbols, and waking choices separately from verified Case File evidence.
+                </p>
               </div>
-            );
-          })}
+              <span className="font-mono text-[10px] text-[#6bc2be]">
+                {psych.dreamJournal?.length ?? 0} ENTRIES
+              </span>
+            </div>
+
+            {!psych.dreamJournal || psych.dreamJournal.length === 0 ? (
+              <p className="mt-3 text-xs text-[#7c8da0]">
+                Enter an unlocked Temporal Dream to explore fractured spaces, collect memories, and record symbolic impressions.
+              </p>
+            ) : (
+              <div className="mt-3 grid gap-2.5 md:grid-cols-2">
+                {psych.dreamJournal.map((rec) => (
+                  <article
+                    key={rec.id}
+                    className="border border-[#1f2c3a] bg-[#070b11] p-3"
+                  >
+                    <div className="flex flex-wrap items-center gap-1.5 font-mono text-[9px] tracking-wider">
+                      <span className="border border-[#334155] px-1.5 py-0.5 text-[#9fb0c2]">
+                        SYMBOLIC
+                      </span>
+                      <span className="text-[#eab867]">
+                        {rec.episodeCode} · {rec.yearTag}
+                      </span>
+                      <span className="text-[#6bc2be]">
+                        {rec.kind.replace('_', ' ').toUpperCase()}
+                      </span>
+                    </div>
+                    <h5 className="mt-1 text-xs font-semibold text-[#eef3f8]">{rec.title}</h5>
+                    <p className="mt-1 text-[11px] leading-relaxed text-[#b2c1d0]">{rec.summary}</p>
+                    {rec.canonicalLinkLabel && (
+                      <p className="mt-1.5 inline-flex items-center gap-1 border border-[#6bc2be]/40 bg-[#091c1f] px-1.5 py-0.5 font-mono text-[9px] text-[#82ded7]">
+                        CANONICAL LINK: {rec.canonicalLinkLabel}
+                      </p>
+                    )}
+                  </article>
+                ))}
+              </div>
+            )}
+          </div>
         </div>
       )}
     </div>

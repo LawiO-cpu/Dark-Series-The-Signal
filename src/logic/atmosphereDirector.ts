@@ -24,6 +24,7 @@ import type {
   AnomalyInvestigationStatus,
   AnomalyJournalRecord,
   AtmosphericLogEntry,
+  DreamJournalRecord,
   EpisodeDef,
   GameState,
   LocationArchetype,
@@ -63,6 +64,11 @@ export function createInitialPsychologicalState(): PsychologicalState {
     eventLog: [],
     debugSeed: 198633,
     contentNoticeAcknowledged: false,
+    dreamJournal: [],
+    dreamChoices: {},
+    dreamFragments: {},
+    dreamRestoredIds: [],
+    dreamCompletedIds: [],
   };
 }
 
@@ -122,6 +128,26 @@ export function normalizePsychologicalState(
         ? Math.floor(raw.debugSeed)
         : 198633,
     contentNoticeAcknowledged: Boolean(raw.contentNoticeAcknowledged),
+    dreamJournal: Array.isArray(raw.dreamJournal)
+      ? (raw.dreamJournal.filter(
+          (r): r is DreamJournalRecord =>
+            Boolean(r) && typeof r === 'object' && typeof r.id === 'string' && typeof r.sequenceId === 'string'
+        )).slice(0, 64)
+      : [],
+    dreamChoices:
+      raw.dreamChoices && typeof raw.dreamChoices === 'object'
+        ? (raw.dreamChoices as Record<string, string>)
+        : {},
+    dreamFragments:
+      raw.dreamFragments && typeof raw.dreamFragments === 'object'
+        ? (raw.dreamFragments as Record<string, string[]>)
+        : {},
+    dreamRestoredIds: Array.isArray(raw.dreamRestoredIds)
+      ? raw.dreamRestoredIds.filter((x): x is string => typeof x === 'string').slice(0, 16)
+      : [],
+    dreamCompletedIds: Array.isArray(raw.dreamCompletedIds)
+      ? raw.dreamCompletedIds.filter((x): x is string => typeof x === 'string').slice(0, 16)
+      : [],
   };
 }
 

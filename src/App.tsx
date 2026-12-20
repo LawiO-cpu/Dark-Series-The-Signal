@@ -4732,37 +4732,77 @@ export default function App() {
       {activeDreamSeq && (
         <TemporalDreamOverlay
           sequence={activeDreamSeq.seq}
+          gameState={state}
           settings={settings}
           previewOnly={activeDreamSeq.previewOnly}
-          onComplete={() => {
+          onComplete={(_skipped, outcome) => {
             const finished = activeDreamSeq;
             setActiveDreamSeq(null);
             if (!finished.previewOnly) {
               setState((p) => {
                 const cur = getPsychologicalState(p);
-                if (cur.seenSequenceIds.includes(finished.seq.id)) return p;
+                const seenIds = cur.seenSequenceIds.includes(finished.seq.id)
+                  ? cur.seenSequenceIds
+                  : [...cur.seenSequenceIds, finished.seq.id];
+
+                const nextFragments = { ...(cur.dreamFragments ?? {}) };
+                if (outcome && outcome.collectedFragments.length > 0) {
+                  const existing = nextFragments[finished.seq.id] ?? [];
+                  nextFragments[finished.seq.id] = Array.from(
+                    new Set([...existing, ...outcome.collectedFragments])
+                  );
+                }
+
+                const nextChoices = { ...(cur.dreamChoices ?? {}) };
+                if (outcome?.choiceMade) {
+                  nextChoices[finished.seq.id] = outcome.choiceMade;
+                }
+
+                const nextRestored = outcome?.restored
+                  ? Array.from(new Set([...(cur.dreamRestoredIds ?? []), finished.seq.id]))
+                  : (cur.dreamRestoredIds ?? []);
+
+                const nextCompleted = outcome?.completed
+                  ? Array.from(new Set([...(cur.dreamCompletedIds ?? []), finished.seq.id]))
+                  : (cur.dreamCompletedIds ?? []);
+
+                const existingJournal = cur.dreamJournal ?? [];
+                const seenJournalIds = new Set(existingJournal.map((j) => j.id));
+                const addedJournal = (outcome?.journalRecords ?? []).filter(
+                  (j) => !seenJournalIds.has(j.id)
+                );
+                const nextJournal = [...addedJournal, ...existingJournal].slice(0, 60);
+
+                const alreadyLoggedSeen = cur.seenSequenceIds.includes(finished.seq.id);
                 return {
                   ...p,
                   psychological: {
                     ...cur,
-                    seenSequenceIds: [...cur.seenSequenceIds, finished.seq.id],
-                    eventLog: [
-                      {
-                        id: `alog_seq_${finished.seq.id}_${Date.now()}`,
-                        timestamp: new Date().toLocaleTimeString([], {
-                          hour: '2-digit',
-                          minute: '2-digit',
-                        }),
-                        episodeCode: episode.code,
-                        year: episode.year,
-                        archetype: sceneDwellRef.current.archetype,
-                        tensionLevel: cur.tensionLevel,
-                        kind: 'sequence' as const,
-                        refId: finished.seq.id,
-                        label: finished.seq.title,
-                      },
-                      ...cur.eventLog,
-                    ].slice(0, 60),
+                    seenSequenceIds: seenIds,
+                    dreamFragments: nextFragments,
+                    dreamChoices: nextChoices,
+                    dreamRestoredIds: nextRestored,
+                    dreamCompletedIds: nextCompleted,
+                    dreamJournal: nextJournal,
+                    eventLog: alreadyLoggedSeen
+                      ? cur.eventLog
+                      : [
+                          {
+                            id: `alog_seq_${finished.seq.id}_${Date.now()}`,
+                            timestamp: new Date().toLocaleTimeString([], {
+                              hour: '2-digit',
+                              minute: '2-digit',
+                            }),
+                            episodeCode: episode.code,
+                            year: episode.year,
+                            archetype: sceneDwellRef.current.archetype,
+                            tensionLevel: cur.tensionLevel,
+                            kind: 'sequence' as const,
+                            refId: finished.seq.id,
+                            label: finished.seq.title,
+                          },
+                          ...cur.eventLog,
+                        ].slice(0, 60),
                   },
                 };
               });

@@ -9,6 +9,19 @@ import {
   createBeveledBoxGeometry,
   createIrregularPuddleGeometry,
 } from '../src/assets/3d/geometry/chamferedGeometry';
+import { DREAM_BLUEPRINTS, getDreamBlueprint } from '../src/data/dreamSequences';
+import {
+  applyDreamChoice,
+  applyDreamRadioFrequency,
+  computeDreamRestorationTarget,
+  createDreamSessionState,
+  findNearestDreamInteractable,
+  getDreamRadioSignalStrength,
+  resolveDynamicDreamContext,
+  stepDreamMovement,
+  triggerDreamInteraction,
+} from '../src/logic/dreamEngine';
+import { normalizePsychologicalState } from '../src/logic/atmosphereDirector';
 import { EPISODES } from '../src/data/episodes';
 import {
   ACHIEVEMENTS,
@@ -4633,6 +4646,128 @@ test('v1.49.0 Character Renaissance — Art Bible, era variants, PBR materials, 
   assert.ok(vpSrc.includes('quality: activePreset'), 'Viewport must pass graphicsPreset quality tier to character rigs');
   assert.ok(locoSrc.includes('computeFacialExpressionTargets') && locoSrc.includes('rig.leftEyelid'), 'Locomotion blender drives blinking eyelids & brows');
   assert.equal(Object.keys(CHARACTER_GLTF_ASSET_MAP).length, 0, 'Keep glTF asset map empty when no Blender GLB assets exist');
+});
+
+test('v1.50.0 Lucid Signal — Interactive 3D Temporal Dreams, blueprints, movement/clamping, radio lock, dynamic context, Dream Journal & legacy save safety', () => {
+  const root = path.resolve(process.cwd());
+
+  const ids = [
+    'seq_familiar_room',
+    'seq_overlapping_voices',
+    'seq_incompatible_decades',
+    'seq_prior_cycle_hallway',
+  ];
+  assert.equal(Object.keys(DREAM_BLUEPRINTS).length, 4, 'Expected 4 authored 3D dream blueprints spanning S1–S3');
+
+  for (const id of ids) {
+    const bp = getDreamBlueprint(id);
+    assert.equal(bp.sequenceId, id);
+    assert.ok(bp.platforms.length >= 3, `${id} needs walkable fractured slabs`);
+    assert.equal(bp.fragments.length, 3, `${id} must define 3 collectible memory fragments`);
+    assert.equal(bp.choices.length, 3, `${id} must define 3 waking choices`);
+    assert.ok(bp.radioTargetMhz >= 20 && bp.radioTargetMhz <= 108, `${id} radio target out of FM band`);
+    assert.ok(bp.walkBounds.minX < bp.walkBounds.maxX && bp.walkBounds.minZ < bp.walkBounds.maxZ);
+    assert.ok(bp.symbolicBadge.toUpperCase().includes('SYMBOLIC'), `${id} must clearly distinguish symbolic dream imagery`);
+  }
+
+  // Movement solver: diagonal normalization, strict walkBounds clamping, displacement-derived stride
+  const famBp = getDreamBlueprint('seq_familiar_room');
+  const baseCtx = resolveDynamicDreamContext(famBp);
+  const sess = createDreamSessionState(famBp, baseCtx);
+  const startX = sess.playerX;
+  const startZ = sess.playerZ;
+  for (let i = 0; i < 12; i++) {
+    stepDreamMovement(sess, 1, 1, false, 0.04, famBp.walkBounds);
+  }
+  assert.ok(sess.playerX > startX && sess.playerZ > startZ, 'Diagonal movement advances both axes');
+  assert.ok(sess.stridePhase > 0, 'Stride phase must derive from real displacement');
+  // Clamp test against far negative X / positive Z
+  for (let i = 0; i < 80; i++) {
+    stepDreamMovement(sess, -1, 1, true, 0.05, famBp.walkBounds);
+  }
+  assert.equal(sess.playerX, famBp.walkBounds.minX, 'Player must clamp cleanly to minX');
+  assert.equal(sess.playerZ, famBp.walkBounds.maxZ, 'Player must clamp cleanly to maxZ');
+
+  // Dynamic context adapts to discovered evidence, prior choices, observer stage & second cycle
+  const evState = {
+    discoveredEvidence: ['ev_866_signal'],
+    unlockedEndings: [],
+    cycleCount: 1,
+    psychological: { observerStage: 3, dreamChoices: { seq_familiar_room: 'trust_signal' } },
+  } as unknown as Parameters<typeof resolveDynamicDreamContext>[1];
+  const famWithEv = resolveDynamicDreamContext(famBp, evState);
+  assert.ok(famWithEv.encounterGreeting.includes('86.6'), 'Encounter adapts to discovered canonical evidence');
+  assert.ok(famWithEv.symbolSummary.includes('chalk'), 'Symbol note adapts to Observer stage >= 3');
+
+  const cycleState = {
+    discoveredEvidence: ['ev_866_signal'],
+    unlockedEndings: ['end_1'],
+    cycleCount: 2,
+    psychological: { observerStage: 3, dreamChoices: {} },
+  } as unknown as Parameters<typeof resolveDynamicDreamContext>[1];
+  const cycleCtx = resolveDynamicDreamContext(famBp, cycleState);
+  assert.equal(cycleCtx.secondCycle, true);
+  assert.ok(cycleCtx.encounterGreeting.includes('hallway'), 'Second Cycle unlocks distinct alternate-era dialogue');
+
+  const s2Bp = getDreamBlueprint('seq_overlapping_voices');
+  const s2Ctx = resolveDynamicDreamContext(s2Bp, evState);
+  assert.ok(s2Ctx.priorChoiceLine && s2Ctx.priorChoiceLine.includes('radio'), 'S2 dream reacts to S1 dream choice');
+
+  // Fragment collection + radio lock opens portal & populates spoiler-safe symbolic Dream Journal
+  const flowSess = createDreamSessionState(famBp, famWithEv);
+  for (const fr of famBp.fragments) {
+    flowSess.playerX = fr.position[0];
+    flowSess.playerZ = fr.position[2];
+    const hit = findNearestDreamInteractable(flowSess, famBp);
+    assert.ok(hit && hit.kind === 'fragment', `Should detect fragment ${fr.id}`);
+    triggerDreamInteraction(flowSess, famBp, famWithEv, hit!, 'S1E3');
+  }
+  assert.equal(flowSess.collectedFragments.length, 3);
+  assert.equal(flowSess.portalOpen, false, 'Portal waits until radio carrier is aligned');
+  assert.ok(
+    flowSess.newJournalRecords.some((r) => r.canonicalLinkLabel === '86.6 FM Carrier Log'),
+    'Journal record links discovered canonical evidence without conflating it with facts'
+  );
+  assert.ok(
+    flowSess.newJournalRecords.every((r) => r.isSymbolic === true),
+    'Every dream journal entry must be tagged isSymbolic: true'
+  );
+
+  // Radio signal strength & lock
+  assert.ok(getDreamRadioSignalStrength(famBp.radioTargetMhz, famBp) === 1);
+  assert.ok(getDreamRadioSignalStrength(famBp.radioTargetMhz - 3, famBp) < 0.6);
+  const lockedNow = applyDreamRadioFrequency(flowSess, famBp, famBp.radioTargetMhz, 'S1E3');
+  assert.equal(lockedNow, true);
+  assert.equal(flowSess.portalOpen, true, 'Portal opens once all fragments + radio lock complete');
+  assert.equal(computeDreamRestorationTarget(famBp, 3, true), 1);
+
+  // Waking choice persistence
+  const choiceRec = applyDreamChoice(flowSess, famBp, 'trust_signal', 'S1E3');
+  assert.ok(choiceRec && flowSess.choiceMade === 'trust_signal');
+
+  // Legacy save compatibility (missing new dream fields normalize safely without breaking SAVE_SCHEMA_VERSION)
+  assert.equal(SAVE_SCHEMA_VERSION, 2);
+  const legacyNorm = normalizePsychologicalState({ seenSequenceIds: ['seq_familiar_room'] });
+  assert.ok(Array.isArray(legacyNorm.dreamJournal) && legacyNorm.dreamJournal.length === 0);
+  assert.ok(legacyNorm.dreamChoices && typeof legacyNorm.dreamChoices === 'object');
+  assert.ok(legacyNorm.dreamFragments && typeof legacyNorm.dreamFragments === 'object');
+  assert.ok(Array.isArray(legacyNorm.dreamRestoredIds) && Array.isArray(legacyNorm.dreamCompletedIds));
+
+  // Wiring checks: real 3D viewport, shared controls, safe exit, Dream Journal & no primary AsciiMagicStage
+  const overlaySrc = fs.readFileSync(path.join(root, 'src/components/psychological/TemporalDreamOverlay.tsx'), 'utf8');
+  const dreamVpSrc = fs.readFileSync(path.join(root, 'src/components/psychological/Dream3DViewport.tsx'), 'utf8');
+  const dreamSceneSrc = fs.readFileSync(path.join(root, 'src/assets/3d/environments/dreamScene3D.ts'), 'utf8');
+  const journalSrc = fs.readFileSync(path.join(root, 'src/components/psychological/AnomalyJournalSection.tsx'), 'utf8');
+  const appSrc = fs.readFileSync(path.join(root, 'src/App.tsx'), 'utf8');
+
+  assert.ok(overlaySrc.includes('Dream3DViewport'), 'TemporalDreamOverlay must mount interactive Dream3DViewport');
+  assert.ok(overlaySrc.includes('TouchControls') && overlaySrc.includes('UnifiedInputController'), 'Overlay reuses unified controls & mobile TouchControls');
+  assert.ok(overlaySrc.includes('Leave Dream [Esc]'), 'Overlay provides optional safe exit');
+  assert.ok(!overlaySrc.includes('AsciiMagicStage'), 'Primary dream presentation must no longer rely on AsciiMagicStage');
+  assert.ok(dreamVpSrc.includes('PCFShadowMap') && dreamVpSrc.includes('classifyProjectedNdc'), 'Dream3DViewport uses PCFShadowMap & offscreen marker culling');
+  assert.ok(dreamSceneSrc.includes('buildCharacterRig3D') && dreamSceneSrc.includes('createBeveledBoxGeometry'), 'Dream world reuses v1.49.0 rigs & chamfered noir geometry');
+  assert.ok(journalSrc.includes('dreamJournal') && journalSrc.includes('CANONICAL LINK:'), 'AnomalyJournalSection displays spoiler-safe Dream Journal');
+  assert.ok(appSrc.includes('gameState={state}') && appSrc.includes('dreamCompletedIds'), 'App passes live state & merges dream outcomes non-destructively');
 });
 
 console.log(`\nAll ${passed} integrity & logic suites passed.`);

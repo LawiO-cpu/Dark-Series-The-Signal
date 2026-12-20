@@ -956,6 +956,22 @@ export interface AtmosphericLogEntry {
   suppressedReason?: string;
 }
 
+export interface DreamJournalRecord {
+  id: string;
+  sequenceId: string;
+  season: 1 | 2 | 3;
+  kind: 'memory_fragment' | 'echo' | 'symbol' | 'restoration' | 'choice' | 'character_variant';
+  title: string;
+  summary: string;
+  yearTag: string;
+  /** Explicitly marks surreal dream imagery versus confirmed physical case evidence. */
+  isSymbolic: true;
+  /** Optional label linking a dream discovery to canonical discovered evidence (spoiler-safe). */
+  canonicalLinkLabel?: string;
+  episodeCode: string;
+  discoveredAt: string;
+}
+
 export interface PsychologicalState {
   tensionLevel: PsychologicalTensionLevel;
   tensionScore: number; // 0..100
@@ -972,6 +988,12 @@ export interface PsychologicalState {
   eventLog: AtmosphericLogEntry[];
   debugSeed: number;
   contentNoticeAcknowledged: boolean;
+  /** Optional v1.50.0 interactive 3D Temporal Dream state (fully backwards-compatible with Save Schema v2). */
+  dreamJournal?: DreamJournalRecord[];
+  dreamChoices?: Record<string, string>;
+  dreamFragments?: Record<string, string[]>;
+  dreamRestoredIds?: string[];
+  dreamCompletedIds?: string[];
 }
 
 export interface SecondCycleCarryoverOptions {
