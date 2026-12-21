@@ -4,6 +4,7 @@ import { feature } from 'topojson-client';
 import type { GeometryCollection, Topology } from 'topojson-specification';
 import countriesAtlas from 'world-atlas/countries-110m.json';
 import { EPISODES } from '../../data/episodes';
+import { getMacroRegion } from '../../data/geoHubs';
 import {
   fetchGlobalRelayLiveOnly,
   fetchGlobalRelayMap,
@@ -12,6 +13,8 @@ import {
   type GlobalRelayNode,
   type GlobalRelayRange,
 } from '../../telemetry/telemetryClient';
+import type { RegionalCardSourceData } from '../../telemetry/regionalStatsCard';
+import { ShareRegionalCardModal } from './ShareRegionalCardModal';
 import {
   AlertTriangle,
   Compass,
@@ -23,6 +26,7 @@ import {
   Radio,
   RefreshCw,
   Search,
+  Share2,
   ShieldCheck,
   X,
   ZoomIn,
@@ -135,6 +139,7 @@ export function GlobalRelayMapModal({
   const [zoomScale, setZoomScale] = useState(1);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [hoveredId, setHoveredId] = useState<string | null>(null);
+  const [shareCardOpen, setShareCardOpen] = useState(false);
 
   // Historical Timeline Playback (strictly driven by verified timestamped beacons)
   const [timelineGranularity, setTimelineGranularity] = useState<'daily' | 'monthly'>('daily');
@@ -325,6 +330,62 @@ export function GlobalRelayMapModal({
     if (filterMode === '24h') return visibleNodes.reduce((acc, n) => acc + n.recentCount, 0);
     return visibleNodes.reduce((acc, n) => acc + n.historicalCount, 0);
   }, [filterMode, visibleNodes]);
+
+  const relayCardSource = useMemo<RegionalCardSourceData>(() => {
+    const countries: Record<string, number> = {};
+    const regions: Record<string, number> = {};
+    const cities: Record<string, number> = {};
+    const macroRegions: Record<string, number> = {};
+    const pins = visibleNodes.map((n) => {
+      const weight =
+        filterMode === 'live'
+          ? n.liveCount
+          : filterMode === '24h'
+          ? Math.max(n.recentCount, n.liveCount)
+          : Math.max(n.historicalCount, n.recentCount, n.liveCount);
+      const cName = n.countryName || n.countryCode;
+      countries[cName] = (countries[cName] || 0) + weight;
+      const rName = n.region ? `${n.region}, ${n.countryCode}` : cName;
+      regions[rName] = (regions[rName] || 0) + weight;
+      const cityName = n.city ? `${n.city}, ${n.countryCode}` : cName;
+      cities[cityName] = (cities[cityName] || 0) + weight;
+      const macro = getMacroRegion(n.countryCode);
+      macroRegions[macro] = (macroRegions[macro] || 0) + weight;
+      return {
+        label: n.city || cName,
+        countryCode: n.countryCode,
+        lat: n.lat,
+        lng: n.lng,
+        weight,
+        isLive: n.liveCount > 0,
+      };
+    });
+
+    const windowLabel =
+      filterMode === 'live'
+        ? 'Live Now'
+        : filterMode === '24h'
+        ? 'Last 24 Hours'
+        : filterMode === '7d'
+        ? 'Last 7 Days'
+        : filterMode === '30d'
+        ? 'Last 30 Days'
+        : 'All Time';
+
+    return {
+      variant: 'community',
+      windowLabel,
+      countries,
+      regions,
+      cities,
+      macroRegions,
+      totalSignalsOverride: visibleSignalCount,
+      countriesCountOverride: visibleCountriesCount,
+      hubsCountOverride: visibleNodes.length,
+      liveCount: visibleNodes.reduce((acc, n) => acc + (n.liveCount > 0 ? 1 : 0), 0),
+      pins,
+    };
+  }, [filterMode, visibleCountriesCount, visibleNodes, visibleSignalCount]);
 
   const projectedNodes = useMemo(() => {
     return visibleNodes
@@ -638,16 +699,27 @@ export function GlobalRelayMapModal({
                     ))}
                   </div>
 
-                  {data?.hasMoreArchive && (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {data?.hasMoreArchive && (
+                      <button
+                        type="button"
+                        disabled={loadingOlder}
+                        onClick={() => void loadMap({ docLimit: Math.min(4000, loadedDocLimitRef.current + 1000) })}
+                        className="inline-flex min-h-[40px] items-center whitespace-nowrap border border-[#5ba4a4]/60 bg-[#0d1c1f] px-2.5 py-1 font-mono text-[10px] text-[#70c7c4] hover:border-[#70c7c4] disabled:opacity-50 sm:min-h-[28px]"
+                      >
+                        {loadingOlder ? 'Loading...' : '+ Load Older Archive'}
+                      </button>
+                    )}
                     <button
                       type="button"
-                      disabled={loadingOlder}
-                      onClick={() => void loadMap({ docLimit: Math.min(4000, loadedDocLimitRef.current + 1000) })}
-                      className="inline-flex min-h-[40px] items-center whitespace-nowrap border border-[#5ba4a4]/60 bg-[#0d1c1f] px-2.5 py-1 font-mono text-[10px] text-[#70c7c4] hover:border-[#70c7c4] disabled:opacity-50 sm:min-h-[28px]"
+                      disabled={!data || visibleNodes.length === 0}
+                      onClick={() => setShareCardOpen(true)}
+                      className="inline-flex min-h-[40px] items-center gap-1.5 whitespace-nowrap border border-[#d99b43]/70 bg-[#1a1308] px-2.5 py-1 font-mono text-[10px] font-semibold text-[#f4cf8b] transition-colors hover:bg-[#d99b43] hover:text-[#07090d] disabled:opacity-40 sm:min-h-[28px]"
                     >
-                      {loadingOlder ? 'Loading...' : '+ Load Older Archive'}
+                      <Share2 className="h-3 w-3" />
+                      Share Card
                     </button>
-                  )}
+                  </div>
                 </div>
               </div>
 
@@ -1114,6 +1186,15 @@ export function GlobalRelayMapModal({
           </div>
         </div>
       </section>
+
+      {shareCardOpen && (
+        <ShareRegionalCardModal
+          isOpen={shareCardOpen}
+          onClose={() => setShareCardOpen(false)}
+          source={relayCardSource}
+          defaultValueMode="percent"
+        />
+      )}
     </div>
   );
 }

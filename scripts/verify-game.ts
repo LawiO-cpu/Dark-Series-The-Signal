@@ -290,6 +290,13 @@ import {
   parseArcadeEventDetail,
   resolveArcadeLabel,
 } from '../src/telemetry/arcadeTelemetry';
+import {
+  REGIONAL_CARD_FORMATS,
+  buildRegionalCardCaption,
+  buildRegionalCardFilename,
+  buildRegionalCardViewModel,
+  resolvePinsFromGeoMaps,
+} from '../src/telemetry/regionalStatsCard';
 import { evaluateTerminalCommand } from '../src/logic/terminalCommands';
 import { getCanonicalNpcRoomId, resolveExplorationScene } from '../src/data/explorationScenes';
 import {
@@ -5011,6 +5018,76 @@ test('Arcade Telemetry — Sample cabinet, Break Mode trios, per-cabinet rounds,
   for (const id of sampleIds) {
     assert.ok(id.length <= 32 && /^[a-zA-Z0-9_-]*$/.test(id), `episodeId ${id} violates firestore.rules`);
   }
+});
+
+test('Regional Stats Card — 4 social formats, % vs raw counts, privacy rollup, captions & console/map wiring', () => {
+  const root = path.resolve(process.cwd());
+
+  // 1. All 4 social aspect ratios exist with exact dimensions
+  assert.equal(REGIONAL_CARD_FORMATS.length, 4);
+  const ratios = REGIONAL_CARD_FORMATS.map((f) => `${f.ratioLabel}:${f.width}x${f.height}`).sort();
+  assert.deepEqual(ratios, [
+    '16:9:1200x675',
+    '1:1:1080x1080',
+    '4:5:1080x1350',
+    '9:16:1080x1920',
+  ]);
+
+  // 2. View model handles % only, raw counts, and single-hit rollup into Other
+  const sampleSource = {
+    variant: 'owner' as const,
+    windowLabel: 'Last 30 Days',
+    countries: { Germany: 40, 'United Kingdom': 30, Kenya: 28, Japan: 1, Brazil: 1 },
+    regions: { 'Berlin, DE': 40, 'England, GB': 30 },
+    cities: { 'Berlin, DE': 40, 'London, GB': 30, 'Nairobi, KE': 28 },
+    macroRegions: { Europe: 70, Africa: 28, Asia: 1, 'South America': 1 },
+    shareUrl: 'https://signal1986.app',
+  };
+
+  const vmPct = buildRegionalCardViewModel(sampleSource, {
+    groupBy: 'countries',
+    valueMode: 'percent',
+    layout: 'map_plus_bars',
+    groupTinyIntoOther: true,
+  });
+  assert.equal(vmPct.countriesReached, 5);
+  assert.equal(vmPct.rows.length, 4, '3 main countries + Other (2)');
+  assert.equal(vmPct.rows[0].label, 'Germany');
+  assert.equal(vmPct.rows[0].pct, 40);
+  assert.equal(vmPct.rows[3].isOther, true);
+  assert.equal(vmPct.rows[3].count, 2);
+
+  const capPct = buildRegionalCardCaption(vmPct);
+  assert.ok(capPct.includes('Germany (40%)'), 'Percent caption includes share %');
+  assert.ok(!capPct.includes('100 anonymous signals logged'), 'Percent-only caption hides raw signal count');
+  assert.ok(capPct.includes('utm_source=social_card'), 'Caption includes clean social attribution UTM');
+
+  const vmCounts = buildRegionalCardViewModel(
+    { ...sampleSource, variant: 'community' },
+    { groupBy: 'countries', valueMode: 'counts', layout: 'dispatch_only' }
+  );
+  assert.equal(vmCounts.title, 'GLOBAL SIGNAL NETWORK');
+  const capCounts = buildRegionalCardCaption(vmCounts);
+  assert.ok(capCounts.includes('100 anonymous signals logged'), 'Raw-count caption includes total signal count');
+
+  // 3. Pin resolution & filenames
+  const pins = resolvePinsFromGeoMaps(sampleSource.cities, sampleSource.countries);
+  assert.ok(pins.length >= 3, 'Resolves coarse radar pins from city/country maps');
+  assert.ok(buildRegionalCardFilename('countries', 'story_1080x1920', 'percent').includes('9x16'));
+
+  // 4. Wiring checks for OwnerTelemetryModal, GlobalRelayMapModal & ShareRegionalCardModal
+  const ownerSrc = fs.readFileSync(path.join(root, 'src/components/modals/OwnerTelemetryModal.tsx'), 'utf8');
+  const mapSrc = fs.readFileSync(path.join(root, 'src/components/modals/GlobalRelayMapModal.tsx'), 'utf8');
+  const shareModalSrc = fs.readFileSync(path.join(root, 'src/components/modals/ShareRegionalCardModal.tsx'), 'utf8');
+
+  assert.ok(ownerSrc.includes('ShareRegionalCardModal') && ownerSrc.includes('Share Regional Card'));
+  assert.ok(mapSrc.includes('ShareRegionalCardModal') && mapSrc.includes('Share Card'));
+  assert.ok(
+    shareModalSrc.includes('% Only (Reach)') &&
+      shareModalSrc.includes('Raw Counts + %') &&
+      shareModalSrc.includes('REGIONAL_CARD_FORMATS') &&
+      shareModalSrc.includes('Group single-signal hubs into')
+  );
 });
 
 console.log(`\nAll ${passed} integrity & logic suites passed.`);

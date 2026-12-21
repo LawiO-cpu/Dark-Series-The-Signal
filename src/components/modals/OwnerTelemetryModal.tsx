@@ -48,6 +48,8 @@ import {
   resolveArcadeLabel,
   type ArcadeTelemetryBreakdown,
 } from '../../telemetry/arcadeTelemetry';
+import { ShareRegionalCardModal } from './ShareRegionalCardModal';
+import type { RegionalCardSourceData } from '../../telemetry/regionalStatsCard';
 import {
   CampaignFunnelExploration,
   CohortQualitySplitCard,
@@ -333,6 +335,7 @@ export function OwnerTelemetryModal({ onClose }: { onClose: () => void }) {
   const [eventFilter, setEventFilter] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [autoPulseExpress, setAutoPulseExpress] = useState(false);
+  const [shareRegionalCardOpen, setShareRegionalCardOpen] = useState(false);
 
   const panelRef = useRef<HTMLDivElement | null>(null);
   const lastCloudCursorRef = useRef<QueryDocumentSnapshot<DocumentData> | null>(null);
@@ -975,6 +978,27 @@ export function OwnerTelemetryModal({ onClose }: { onClose: () => void }) {
     mergedArcadeBreakdown.breakModeRounds +
     mergedArcadeBreakdown.fullArcadeRounds;
 
+  const regionalCardSource = useMemo<RegionalCardSourceData>(
+    () => ({
+      variant: 'owner',
+      windowLabel: activeBounds.label,
+      countries: mergedCountries,
+      regions: mergedRegions,
+      cities: mergedCities,
+      macroRegions: mergedMacroRegions,
+      liveCount: includeExpressForWindow ? expressStats?.activeNow ?? 0 : 0,
+    }),
+    [
+      activeBounds.label,
+      mergedCountries,
+      mergedRegions,
+      mergedCities,
+      mergedMacroRegions,
+      includeExpressForWindow,
+      expressStats?.activeNow,
+    ]
+  );
+
   const campaignFunnelSteps = useMemo(() => {
     const sess = gaKpis.totalSessions;
     const s1e1 = mergedEpisodes.s1e1 ?? 0;
@@ -1610,11 +1634,21 @@ export function OwnerTelemetryModal({ onClose }: { onClose: () => void }) {
                           Reconciles live Express operator telemetry against persistent Firestore archives. Note: no external GA4 tag is embedded; &ldquo;GA4 &middot; 86.6 FM&rdquo; is this in-app first-party model.
                         </p>
                       </div>
-                      {(worldSignalsHasMore || cloudRows.length < cloudRangeTotalCount) && (
-                        <span className="border border-[#d99b43]/55 bg-[#181208] px-2 py-0.5 font-mono text-[10px] text-[#f5d79b]">
-                          Partial Archive Loaded
-                        </span>
-                      )}
+                      <div className="flex flex-wrap items-center gap-2">
+                        {(worldSignalsHasMore || cloudRows.length < cloudRangeTotalCount) && (
+                          <span className="border border-[#d99b43]/55 bg-[#181208] px-2 py-0.5 font-mono text-[10px] text-[#f5d79b]">
+                            Partial Archive Loaded
+                          </span>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => setShareRegionalCardOpen(true)}
+                          className="inline-flex min-h-[38px] items-center gap-1.5 whitespace-nowrap border border-[#d99b43]/70 bg-[#1a1308] px-3 font-mono text-[11px] font-semibold text-[#f4cf8b] transition-colors hover:bg-[#d99b43] hover:text-[#07090d] touch-manipulation sm:min-h-[32px]"
+                        >
+                          <Share2 className="h-3.5 w-3.5" />
+                          Share Regional Card
+                        </button>
+                      </div>
                     </div>
 
                     <div className="mt-3 grid gap-2.5 font-mono text-[11px] sm:grid-cols-2 lg:grid-cols-4">
@@ -2386,6 +2420,14 @@ export function OwnerTelemetryModal({ onClose }: { onClose: () => void }) {
           )}
         </div>
       </div>
+
+      {shareRegionalCardOpen && (
+        <ShareRegionalCardModal
+          isOpen={shareRegionalCardOpen}
+          onClose={() => setShareRegionalCardOpen(false)}
+          source={regionalCardSource}
+        />
+      )}
     </div>
   );
 }
