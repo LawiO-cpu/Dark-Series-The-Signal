@@ -1307,7 +1307,11 @@ export function ArcadeScreen({
                 </div>
               </div>
 
-              <div className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden bg-[#04060a] p-1.5 sm:p-2.5 lg:[container-type:size]">
+              <div
+                className={`relative flex min-h-0 flex-1 items-center justify-center bg-[#04060a] p-1.5 sm:p-2.5 lg:[container-type:size] ${
+                  !running || paused ? 'overflow-y-auto' : 'overflow-hidden'
+                }`}
+              >
                 <div
                   key={`${activeGame}-${coinSeq}`}
                   className={`arcade-crt-well relative w-full lg:w-[min(100cqw,calc(100cqh*16/9))] ${
@@ -1318,8 +1322,10 @@ export function ArcadeScreen({
                   }}
                 >
                   <div
-                    className={`arcade-crt-screen relative aspect-video w-full bg-[#05080d] ${
-                      running && !paused ? 'arcade-crt-poweron' : ''
+                    className={`arcade-crt-screen relative w-full bg-[#05080d] ${
+                      !running || paused
+                        ? 'min-h-[300px] sm:aspect-video sm:min-h-0'
+                        : 'aspect-video arcade-crt-poweron'
                     }`}
                   >
                 <canvas
@@ -1346,8 +1352,10 @@ export function ArcadeScreen({
                   onTouchMove={handleCanvasTouchMove}
                   onTouchEnd={handleCanvasTouchEnd}
                   onTouchCancel={handleCanvasTouchEnd}
-                  className={`block h-full w-full cursor-crosshair select-none ${
-                    running && !paused ? 'touch-none' : ''
+                  className={`block cursor-crosshair select-none ${
+                    !running || paused
+                      ? 'pointer-events-none absolute inset-0 h-full w-full object-cover opacity-55'
+                      : 'h-full w-full touch-none'
                   }`}
                   aria-label={`${meta.title} arcade playfield`}
                 />
@@ -1447,10 +1455,10 @@ export function ArcadeScreen({
                   </button>
                 )}
 
-                {/* Start / Pause / Game Over Overlay (frosted so live attract-mode shines through) */}
+                {/* Start / Pause / Game Over Overlay (natural unclipped flow on narrow mobile, centered in 16:9 on sm+) */}
                 {(!running || paused) && !coinInserting && (
                   <div
-                    className={`absolute inset-0 flex flex-col items-center justify-center gap-2 p-4 text-center sm:gap-3 sm:p-6 ${
+                    className={`relative z-10 flex min-h-[300px] flex-col items-center justify-center gap-2 p-4 text-center sm:absolute sm:inset-0 sm:min-h-0 sm:gap-3 sm:p-6 ${
                       paused || hud.gameOver ? 'bg-[#07090d]/88' : 'bg-[#07090d]/72'
                     }`}
                   >

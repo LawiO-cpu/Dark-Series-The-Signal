@@ -92,17 +92,17 @@ const REDIRECT_COUNTDOWN_SEC = 3.5;
 const W = 960;
 const H = 540;
 
-/** Target hi-score per cabinet that unlocks the direct Signal 1986 redirect. */
+/** Challenge hi-score target per cabinet (aligned to Gold mastery tier) that redirects to Signal 1986. */
 const CABINET_TARGET_HISCORES: Record<ArcadeGameId, number> = {
-  maze: 350,
-  runner: 280,
-  breakout: 260,
-  pong: 220,
-  snake: 220,
-  fisher: 250,
-  defender: 300,
-  nullascii: 200,
-  drive: 250,
+  maze: 1350,
+  runner: 866,
+  breakout: 900,
+  pong: 780,
+  snake: 800,
+  fisher: 866,
+  defender: 1100,
+  nullascii: 760,
+  drive: 866,
 };
 
 const DRAG_CABINETS = new Set<ArcadeGameId>(['breakout', 'pong', 'defender', 'fisher', 'drive']);
@@ -696,22 +696,25 @@ export const OrbitBreakModeModal: React.FC<OrbitBreakModeModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-[120] flex items-center justify-center overflow-hidden bg-[#030508]/94 p-1.5 sm:p-2.5"
+      className="fixed inset-0 z-[120] flex items-center justify-center overflow-y-auto bg-[#030508]/94 p-2 sm:p-2.5"
       role="dialog"
       aria-modal="true"
       aria-label="Orbit Arcade 1986 Full Cabinets"
     >
-      <div className="arcade-cabinet-shell relative flex max-h-[calc(100dvh-12px)] w-full max-w-[900px] flex-col overflow-hidden rounded-[12px] shadow-[0_32px_90px_rgba(0,0,0,0.92)] sm:max-h-[calc(100dvh-20px)]">
+      <div className="arcade-cabinet-shell relative my-auto flex max-h-[calc(100dvh-16px)] w-full max-w-[900px] flex-col overflow-y-auto rounded-[12px] shadow-[0_32px_90px_rgba(0,0,0,0.92)] sm:max-h-[calc(100dvh-20px)]">
         {/* Backlit Marquee Header with Symmetric Speaker Grilles */}
-        <header className="arcade-marquee-lightbox relative flex shrink-0 items-center justify-between gap-2 px-3 py-1.5 sm:px-4 sm:py-2">
-          <div className="flex min-w-0 items-center gap-2.5 sm:gap-3">
+        <header className="arcade-marquee-lightbox relative flex shrink-0 items-center justify-between gap-2 px-3 py-2 sm:px-4">
+          <div className="flex min-w-0 flex-1 items-center gap-2.5 sm:gap-3">
             <div aria-hidden="true" className="arcade-speaker-grille hidden h-6 w-9 shrink-0 rounded-[4px] sm:block" />
             <div className="min-w-0">
-              <div className="flex items-center gap-1.5 font-mono text-[9px] font-semibold tracking-[0.16em] text-[#7ae6db] uppercase">
+              <div className="flex items-center gap-1.5 font-mono text-[9px] font-semibold tracking-[0.14em] text-[#7ae6db] uppercase">
                 <Radio className="h-3 w-3 shrink-0 text-[#f4cf8b]" />
-                <span className="truncate">ORBIT ARCADE · 1986 · FULL CABINETS</span>
+                <span className="truncate">
+                  <span className="sm:hidden">ORBIT ARCADE · 1986</span>
+                  <span className="hidden sm:inline">ORBIT ARCADE · 1986 · FULL CABINETS</span>
+                </span>
               </div>
-              <h2 className="arcade-marquee-title truncate font-display text-base font-bold leading-tight tracking-[0.06em] text-[#fff2d4] sm:text-xl">
+              <h2 className="arcade-marquee-title font-display text-[14px] font-bold leading-snug tracking-[0.04em] text-[#fff2d4] sm:truncate sm:text-xl sm:tracking-[0.06em]">
                 {phase === 'intro'
                   ? `${t.arcade.breakTitle} · ${activeTrio.label.toUpperCase()}`
                   : phase === 'transmission'
@@ -797,8 +800,8 @@ export const OrbitBreakModeModal: React.FC<OrbitBreakModeModalProps> = ({
           </div>
         )}
 
-        {/* Viewport-Fitted Non-Scrolling Cabinet Body */}
-        <div className="flex min-h-0 flex-1 flex-col justify-between gap-1.5 overflow-hidden px-2 py-1.5 sm:gap-2 sm:px-3.5 sm:py-2">
+        {/* Responsive Cabinet Body — fits viewport cleanly on desktop and expands naturally on mobile */}
+        <div className="flex min-h-0 flex-1 flex-col justify-between gap-1.5 px-2 py-2 sm:gap-2 sm:px-3.5">
           {/* HUD Strip during active full-cabinet play (tracks target hi-score -> Signal 1986) */}
           {phase === 'playing' && (
             <div className="flex shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 rounded-[7px] border border-[#223042] bg-[#060a12] px-2.5 py-1 font-mono text-[10px]">
@@ -838,21 +841,23 @@ export const OrbitBreakModeModal: React.FC<OrbitBreakModeModalProps> = ({
             </div>
           )}
 
-          {/* Recessed Curved CRT Screen Well — dynamically sized to fit viewport height with zero scrolling */}
-          <div className="flex min-h-0 flex-1 items-center justify-center overflow-hidden">
+          {/* Recessed Curved CRT Screen Well — strict 16:9 during live play, natural unclipped flow for overlays */}
+          <div className="flex min-h-0 flex-1 items-center justify-center">
             <div
               className={`arcade-crt-well relative mx-auto w-full rounded-[12px] p-1 sm:p-1.5 ${
-                shareOpen
+                phase !== 'playing'
+                  ? 'max-w-[820px]'
+                  : shareOpen
                   ? 'max-w-[min(820px,calc((100dvh_-_295px)_*_16_/_9))]'
-                  : phase === 'playing'
-                  ? 'max-w-[min(820px,calc((100dvh_-_215px)_*_16_/_9))]'
-                  : 'max-w-[min(820px,calc((100dvh_-_175px)_*_16_/_9))]'
+                  : 'max-w-[min(820px,calc((100dvh_-_215px)_*_16_/_9))]'
               }`}
             >
               <div
                 key={`${currentGameId}-${coinSeq}-${phase === 'playing' ? 'p' : 'i'}`}
-                className={`arcade-crt-screen relative aspect-[16/9] w-full overflow-hidden rounded-[9px] bg-[#04070d] ${
-                  phase === 'playing' && !reducedMotion ? 'arcade-crt-poweron' : ''
+                className={`arcade-crt-screen relative w-full rounded-[9px] bg-[#04070d] ${
+                  phase === 'playing'
+                    ? `aspect-[16/9] overflow-hidden ${!reducedMotion ? 'arcade-crt-poweron' : ''}`
+                    : 'min-h-[300px] overflow-y-auto sm:aspect-[16/9] sm:min-h-[360px]'
                 }`}
               >
               <canvas
@@ -866,14 +871,18 @@ export const OrbitBreakModeModal: React.FC<OrbitBreakModeModalProps> = ({
                   inputRef.current.action = false;
                   swipeStartRef.current = null;
                 }}
-                className="h-full w-full touch-none select-none object-contain"
+                className={
+                  phase === 'playing'
+                    ? 'h-full w-full touch-none select-none object-contain'
+                    : 'pointer-events-none absolute inset-0 h-full w-full select-none object-cover opacity-55'
+                }
               />
               <div aria-hidden="true" className="arcade-crt-glass pointer-events-none absolute inset-0" />
 
               {/* INTRO OVERLAY */}
               {phase === 'intro' && (
-                <div className="absolute inset-0 flex flex-col items-center justify-center bg-[#04070e]/88 px-4 py-3 text-center">
-                  <p className="font-mono text-[10px] font-semibold tracking-[0.22em] text-[#7ae6db] uppercase">
+                <div className="relative z-10 flex min-h-[300px] w-full flex-col items-center justify-center bg-[#04070e]/82 px-3.5 py-4 text-center sm:min-h-full sm:px-5 sm:py-4">
+                  <p className="font-mono text-[9px] font-semibold tracking-[0.2em] text-[#7ae6db] uppercase sm:text-[10px]">
                     {t.arcade.breakEyebrow}
                   </p>
                   <h3 className="arcade-marquee-title mt-1 font-display text-2xl font-bold tracking-[0.06em] text-[#fff2d4] sm:text-4xl">
@@ -883,8 +892,8 @@ export const OrbitBreakModeModal: React.FC<OrbitBreakModeModalProps> = ({
                     {t.arcade.breakSub}
                   </p>
 
-                  {/* Queued 3-Cabinet Full Lineup (tap any card to launch directly) */}
-                  <div className="mt-3 grid w-full max-w-[600px] grid-cols-3 gap-1.5 sm:gap-2.5">
+                  {/* Queued 3-Cabinet Full Lineup — full untruncated rows on mobile, 3 columns on sm+ */}
+                  <div className="mt-3 grid w-full max-w-[620px] grid-cols-1 gap-1.5 sm:grid-cols-3 sm:gap-2.5">
                     {activeTrio.games.map((gid, i) => {
                       const meta = ARCADE_CABINET_META[gid];
                       const target = CABINET_TARGET_HISCORES[gid];
@@ -893,27 +902,29 @@ export const OrbitBreakModeModal: React.FC<OrbitBreakModeModalProps> = ({
                           key={`${gid}-${i}`}
                           type="button"
                           onClick={() => startBreakRun(trioIdx, i)}
-                          className="rounded-[7px] border border-[#2a3b4f] bg-[#09111c]/95 px-2 py-2 text-left transition hover:border-[#f4cf8b]/75 hover:bg-[#101a28] sm:px-3"
+                          className="flex items-center justify-between gap-2 rounded-[7px] border border-[#2a3b4f] bg-[#09111c]/95 px-3 py-2 text-left transition hover:border-[#f4cf8b]/75 hover:bg-[#101a28] sm:block sm:px-3 sm:py-2.5"
                         >
-                          <span className="block font-mono text-[8px] font-bold tracking-[0.14em] text-[#7ae6db] sm:text-[9px]">
-                            R{i + 1} · CAB {CAB_NUMS[gid]}
-                          </span>
-                          <span className="mt-0.5 block truncate font-display text-xs font-bold text-[#fff2d4] sm:text-sm">
-                            {meta.title}
-                          </span>
-                          <span className="mt-0.5 hidden truncate font-mono text-[8px] text-[#f4cf8b] sm:block">
-                            FULL · HI-SCORE {target}
+                          <div className="min-w-0">
+                            <span className="block font-mono text-[9px] font-bold tracking-[0.14em] text-[#7ae6db]">
+                              R{i + 1} · CAB {CAB_NUMS[gid]}
+                            </span>
+                            <span className="mt-0.5 block font-display text-sm font-bold leading-tight text-[#fff2d4] sm:truncate">
+                              {meta.title}
+                            </span>
+                          </div>
+                          <span className="shrink-0 rounded-[4px] border border-[#f4cf8b]/30 bg-[#1a1308] px-1.5 py-0.5 font-mono text-[9px] font-semibold text-[#f4cf8b] sm:mt-1 sm:inline-block sm:border-0 sm:bg-transparent sm:p-0 sm:text-[9px]">
+                            HI {target.toLocaleString()}
                           </span>
                         </button>
                       );
                     })}
                   </div>
 
-                  <div className="mt-3.5 flex flex-wrap items-center justify-center gap-2">
+                  <div className="mt-3.5 flex w-full max-w-[460px] flex-col items-stretch justify-center gap-2 sm:w-auto sm:max-w-none sm:flex-row sm:flex-wrap sm:items-center">
                     <button
                       type="button"
                       onClick={() => startBreakRun()}
-                      className="arcade-dome-btn-amber inline-flex min-h-[44px] items-center justify-center gap-2 rounded-[8px] px-5 py-2.5 font-mono text-[11px] font-bold tracking-[0.16em] uppercase"
+                      className="arcade-dome-btn-amber inline-flex min-h-[44px] items-center justify-center gap-2 rounded-[8px] px-5 py-2.5 font-mono text-[11px] font-bold tracking-[0.15em] uppercase"
                     >
                       <Play className="h-3.5 w-3.5 fill-current" />
                       {t.arcade.startBreakBtn}
@@ -921,7 +932,7 @@ export const OrbitBreakModeModal: React.FC<OrbitBreakModeModalProps> = ({
                     <button
                       type="button"
                       onClick={shuffleLineup}
-                      className="arcade-dome-btn-teal inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-[8px] px-3.5 py-2 font-mono text-[10px] font-bold tracking-[0.12em] uppercase"
+                      className="arcade-dome-btn-teal inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-[8px] px-4 py-2 font-mono text-[10px] font-bold tracking-[0.12em] uppercase"
                     >
                       <Shuffle className="h-3.5 w-3.5" />
                       {t.arcade.shuffleBtn} ({activeTrio.label})
@@ -932,7 +943,7 @@ export const OrbitBreakModeModal: React.FC<OrbitBreakModeModalProps> = ({
 
               {/* INTERMISSION OVERLAY */}
               {phase === 'intermission' && (
-                <div className="absolute inset-0 flex flex-col items-center justify-center bg-[#04070e]/92 px-4 py-4 text-center">
+                <div className="relative z-10 flex min-h-[300px] w-full flex-col items-center justify-center bg-[#04070e]/90 px-4 py-4 text-center sm:min-h-full">
                   <p className="font-mono text-[10px] font-semibold tracking-[0.2em] text-[#7ae6db] uppercase">
                     CAB {CAB_NUMS[currentGameId]} · TARGET {currentTarget.toLocaleString()} PTS
                   </p>
@@ -942,7 +953,7 @@ export const OrbitBreakModeModal: React.FC<OrbitBreakModeModalProps> = ({
                   {nextMeta && nextGameId && (
                     <div className="mt-3 w-full max-w-[420px] rounded-[8px] border border-[#2a3b4f] bg-[#08101b] p-3">
                       <span className="font-mono text-[9px] font-bold tracking-[0.16em] text-[#f4cf8b] uppercase">
-                        {t.arcade.nextUp} · CAB {CAB_NUMS[nextGameId]} · HI-SCORE {CABINET_TARGET_HISCORES[nextGameId]}
+                        {t.arcade.nextUp} · CAB {CAB_NUMS[nextGameId]} · HI-SCORE {CABINET_TARGET_HISCORES[nextGameId].toLocaleString()}
                       </span>
                       <p className="mt-0.5 font-display text-xl font-bold text-[#fff2d4]">
                         {nextMeta.title}
@@ -952,11 +963,11 @@ export const OrbitBreakModeModal: React.FC<OrbitBreakModeModalProps> = ({
                       </p>
                     </div>
                   )}
-                  <div className="mt-3.5 flex flex-wrap items-center justify-center gap-2">
+                  <div className="mt-3.5 flex w-full max-w-[360px] flex-wrap items-center justify-center gap-2 sm:w-auto sm:max-w-none">
                     <button
                       type="button"
                       onClick={retryCurrentRound}
-                      className="inline-flex min-h-[42px] items-center gap-1.5 rounded-[8px] border border-[#32465d] bg-[#0c1420] px-4 py-2 font-mono text-[10px] font-bold tracking-[0.12em] text-[#cbd5e1] uppercase transition hover:border-[#7ae6db] hover:text-[#9ee0d8]"
+                      className="inline-flex min-h-[42px] flex-1 items-center justify-center gap-1.5 rounded-[8px] border border-[#32465d] bg-[#0c1420] px-4 py-2 font-mono text-[10px] font-bold tracking-[0.12em] text-[#cbd5e1] uppercase transition hover:border-[#7ae6db] hover:text-[#9ee0d8] sm:flex-none"
                     >
                       <RotateCcw className="h-3.5 w-3.5" />
                       Retry
@@ -964,7 +975,7 @@ export const OrbitBreakModeModal: React.FC<OrbitBreakModeModalProps> = ({
                     <button
                       type="button"
                       onClick={advanceToNextRound}
-                      className="arcade-dome-btn-amber inline-flex min-h-[42px] items-center gap-2 rounded-[8px] px-5 py-2 font-mono text-[10px] font-bold tracking-[0.16em] uppercase"
+                      className="arcade-dome-btn-amber inline-flex min-h-[42px] flex-1 items-center justify-center gap-2 rounded-[8px] px-4 py-2 font-mono text-[10px] font-bold tracking-[0.14em] uppercase sm:flex-none sm:px-5"
                     >
                       {t.arcade.nextCabinetBtn} ({intermissionLeft.toFixed(1)}s)
                       <ArrowRight className="h-3.5 w-3.5" />
@@ -975,8 +986,8 @@ export const OrbitBreakModeModal: React.FC<OrbitBreakModeModalProps> = ({
 
               {/* FINALE TRANSMISSION OVERLAY (AUTO-REDIRECTS ON HI-SCORE INTO DARK SERIES GAME) */}
               {phase === 'transmission' && (
-                <div className="absolute inset-0 flex flex-col items-center justify-center overflow-hidden bg-[#04070e]/95 px-3 py-2 text-center sm:px-5">
-                  <p className="font-mono text-[9px] font-semibold tracking-[0.2em] text-[#7ae6db] uppercase">
+                <div className="relative z-10 flex min-h-[320px] w-full flex-col items-center justify-center bg-[#04070e]/92 px-3.5 py-4 text-center sm:min-h-full sm:px-5 sm:py-3">
+                  <p className="font-mono text-[9px] font-semibold tracking-[0.18em] text-[#7ae6db] uppercase">
                     {hiScoreUnlocked && hiScoreGameId
                       ? `HI-SCORE PASSED ON ${ARCADE_CABINET_META[hiScoreGameId].title.toUpperCase()} · SIGNAL 1986 UNLOCKED`
                       : t.arcade.carrierLocked}
@@ -987,26 +998,28 @@ export const OrbitBreakModeModal: React.FC<OrbitBreakModeModalProps> = ({
                       : `${t.arcade.totalLabel}: ${totalScore.toLocaleString()} PTS`}
                   </h3>
 
-                  <div className="mt-2 grid w-full max-w-[520px] grid-cols-3 gap-1.5 sm:gap-2">
+                  <div className="mt-2.5 grid w-full max-w-[540px] grid-cols-1 gap-1.5 sm:grid-cols-3 sm:gap-2">
                     {activeTrio.games.map((gid, i) => {
                       const row = results[i];
                       const hit = row?.endedBy === 'hiscore';
                       return (
                         <div
                           key={`${gid}-res-${i}`}
-                          className={`rounded-[6px] border px-2 py-1 text-center sm:py-1.5 ${
+                          className={`flex items-center justify-between gap-2 rounded-[6px] border px-2.5 py-1.5 text-left sm:block sm:px-2 sm:py-1.5 sm:text-center ${
                             hit
                               ? 'border-[#f4cf8b]/80 bg-[#1a1306]'
                               : 'border-[#26364a] bg-[#08101a]'
                           }`}
                         >
-                          <span className="block font-mono text-[8px] tracking-[0.12em] text-[#7ae6db]">
-                            R{i + 1} · CAB {CAB_NUMS[gid]}
-                          </span>
-                          <span className="block truncate text-[10px] font-semibold text-[#e6eaef]">
-                            {ARCADE_CABINET_META[gid].title}
-                          </span>
-                          <span className="block font-mono text-xs font-bold text-[#f4cf8b] tabular-nums">
+                          <div className="min-w-0">
+                            <span className="block font-mono text-[8px] tracking-[0.12em] text-[#7ae6db]">
+                              R{i + 1} · CAB {CAB_NUMS[gid]}
+                            </span>
+                            <span className="block text-[11px] font-semibold text-[#e6eaef] sm:truncate sm:text-[10px]">
+                              {ARCADE_CABINET_META[gid].title}
+                            </span>
+                          </div>
+                          <span className="shrink-0 font-mono text-xs font-bold text-[#f4cf8b] tabular-nums">
                             {(row?.score ?? 0).toLocaleString()}
                             {hit ? ' ★' : ` / ${CABINET_TARGET_HISCORES[gid]}`}
                           </span>
@@ -1127,10 +1140,10 @@ export const OrbitBreakModeModal: React.FC<OrbitBreakModeModalProps> = ({
             </div>
           </div>
 
-          {/* Authentic Arcade Control Deck */}
-          <div className="arcade-control-deck flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-[10px] px-3 py-1.5 sm:px-4">
-            {/* Compact D-Pad + Joystick visual */}
-            <div className="flex items-center gap-2">
+          {/* Authentic Arcade Control Deck (compact single-row during play; streamlined when browsing intro/results) */}
+          <div className="arcade-control-deck flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-[10px] px-2.5 py-2 sm:px-4 sm:py-1.5">
+            {/* Compact D-Pad + Joystick visual (hidden on small screens when not actively playing) */}
+            <div className={phase === 'playing' ? 'flex items-center gap-2' : 'hidden items-center gap-2 sm:flex'}>
               <div className="relative hidden h-9 w-9 items-center justify-center rounded-full border border-[#2a384b] bg-[#060910] sm:flex">
                 <span
                   aria-hidden="true"
@@ -1166,7 +1179,7 @@ export const OrbitBreakModeModal: React.FC<OrbitBreakModeModalProps> = ({
                     onPointerUp={() => setPadHold(dir, false)}
                     onPointerLeave={() => setPadHold(dir, false)}
                     onPointerCancel={() => setPadHold(dir, false)}
-                    className="inline-flex h-10 w-10 touch-none items-center justify-center rounded-[7px] border border-[#304258] bg-[#0d1623] text-[#dbe5f0] transition active:translate-y-[1px] active:border-[#7ae6db] active:text-[#9ee0d8] disabled:opacity-40"
+                    className="inline-flex h-9 w-9 touch-none items-center justify-center rounded-[7px] border border-[#304258] bg-[#0d1623] text-[#dbe5f0] transition active:translate-y-[1px] active:border-[#7ae6db] active:text-[#9ee0d8] disabled:opacity-40 sm:h-10 sm:w-10"
                   >
                     <Icon className="h-4 w-4" />
                   </button>
@@ -1185,7 +1198,7 @@ export const OrbitBreakModeModal: React.FC<OrbitBreakModeModalProps> = ({
             </div>
 
             {/* Action dome button & jump-to-story link */}
-            <div className="flex items-center gap-2">
+            <div className={`flex items-center gap-2 ${phase === 'playing' ? '' : 'w-full justify-between sm:w-auto sm:justify-end'}`}>
               <button
                 type="button"
                 disabled={phase !== 'playing'}
@@ -1193,7 +1206,9 @@ export const OrbitBreakModeModal: React.FC<OrbitBreakModeModalProps> = ({
                 onPointerUp={() => setPadHold('action', false)}
                 onPointerLeave={() => setPadHold('action', false)}
                 onPointerCancel={() => setPadHold('action', false)}
-                className="arcade-dome-btn-teal inline-flex h-10 min-w-[78px] touch-none items-center justify-center rounded-full px-4 font-mono text-[10px] font-bold tracking-[0.14em] uppercase disabled:opacity-40"
+                className={`arcade-dome-btn-teal h-9 min-w-[70px] touch-none items-center justify-center rounded-full px-3.5 font-mono text-[10px] font-bold tracking-[0.14em] uppercase disabled:opacity-40 sm:h-10 sm:min-w-[78px] sm:px-4 ${
+                  phase === 'playing' ? 'inline-flex' : 'hidden sm:inline-flex'
+                }`}
               >
                 {t.arcade.actionBtn}
               </button>
@@ -1202,10 +1217,11 @@ export const OrbitBreakModeModal: React.FC<OrbitBreakModeModalProps> = ({
                 <button
                   type="button"
                   onClick={() => {
+                    cancelRedirect();
                     playSfx(() => soundEngine.playArcadeClick());
                     onEnterMainGame();
                   }}
-                  className="inline-flex min-h-[38px] items-center gap-1 rounded-[7px] border border-[#f4cf8b]/40 bg-[#1c150a] px-2.5 font-mono text-[9px] font-bold tracking-[0.1em] text-[#f4cf8b] uppercase transition hover:border-[#f4cf8b]"
+                  className="inline-flex min-h-[38px] w-full items-center justify-center gap-1 rounded-[7px] border border-[#f4cf8b]/40 bg-[#1c150a] px-3 font-mono text-[9px] font-bold tracking-[0.1em] text-[#f4cf8b] uppercase transition hover:border-[#f4cf8b] sm:w-auto"
                 >
                   {t.arcade.skipToGameBtn}
                   <ArrowRight className="h-3 w-3" />
