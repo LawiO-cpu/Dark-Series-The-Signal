@@ -125,6 +125,30 @@ interface GeneratedMapSet {
   normalMap: THREE.CanvasTexture;
 }
 
+interface CachedCanvasSet {
+  col: HTMLCanvasElement;
+  rgh: HTMLCanvasElement;
+  nrm: HTMLCanvasElement;
+}
+
+// Module-scope CPU texture caches: skips repeated 256x256 procedural drawing & 3x3 Sobel normal synthesis on room switches.
+// Each WebGL context still wraps these source canvases in fresh disposable THREE.CanvasTexture instances.
+const _cachedCanvasSets = new Map<string, CachedCanvasSet>();
+const _cachedSingleCanvases = new Map<string, HTMLCanvasElement>();
+
+function wrapCachedSet(
+  set: CachedCanvasSet,
+  repeatX: number,
+  repeatY: number,
+  anisotropy: number
+): GeneratedMapSet {
+  return {
+    map: toTex(set.col, { srgb: true, repeatX, repeatY, anisotropy }),
+    roughnessMap: toTex(set.rgh, { srgb: false, repeatX, repeatY, anisotropy }),
+    normalMap: toTex(set.nrm, { srgb: false, repeatX, repeatY, anisotropy }),
+  };
+}
+
 function generateSpeckledMaps(
   seed: number,
   baseRgb: [number, number, number],
@@ -138,6 +162,11 @@ function generateSpeckledMaps(
   repeat: [number, number] = [2, 2],
   normalStrength = 1.9
 ): GeneratedMapSet {
+  const cacheKey = `sp:${seed}:${baseRgb.join(',')}:${darkRgb.join(',')}:${lightRgb.join(',')}:${speckCount}:${roughBase}:${roughDelta}:${streaky ? 1 : 0}:${normalStrength}`;
+  const hit = _cachedCanvasSets.get(cacheKey);
+  if (hit) {
+    return wrapCachedSet(hit, repeat[0], repeat[1], anisotropy);
+  }
   const rand = createSeededRng(seed);
   const [cCol, ctxCol] = makeCanvas(256, 256);
   const [cRgh, ctxRgh] = makeCanvas(256, 256);
@@ -204,12 +233,10 @@ function generateSpeckledMaps(
   }
 
   const cNrm = heightCanvasToNormalCanvas(cBmp, normalStrength);
+  const created: CachedCanvasSet = { col: cCol, rgh: cRgh, nrm: cNrm };
+  _cachedCanvasSets.set(cacheKey, created);
 
-  return {
-    map: toTex(cCol, { srgb: true, repeatX: repeat[0], repeatY: repeat[1], anisotropy }),
-    roughnessMap: toTex(cRgh, { srgb: false, repeatX: repeat[0], repeatY: repeat[1], anisotropy }),
-    normalMap: toTex(cNrm, { srgb: false, repeatX: repeat[0], repeatY: repeat[1], anisotropy }),
-  };
+  return wrapCachedSet(created, repeat[0], repeat[1], anisotropy);
 }
 
 /**
@@ -217,6 +244,9 @@ function generateSpeckledMaps(
  * naturally across damp wheel tracks while coarse aggregate stays matte.
  */
 function generateWetFilmMap(seed: number, anisotropy: number, repeat: [number, number]): THREE.CanvasTexture {
+  const cacheKey = `wet:${seed}`;
+  const hit = _cachedSingleCanvases.get(cacheKey);
+  if (hit) return toTex(hit, { srgb: false, repeatX: repeat[0], repeatY: repeat[1], anisotropy });
   const rand = createSeededRng(seed);
   const [c, ctx] = makeCanvas(256, 256);
   // Base medium damp roughness
@@ -244,6 +274,7 @@ function generateWetFilmMap(seed: number, anisotropy: number, repeat: [number, n
     ctx.restore();
   }
 
+  _cachedSingleCanvases.set(cacheKey, c);
   return toTex(c, { srgb: false, repeatX: repeat[0], repeatY: repeat[1], anisotropy });
 }
 
@@ -252,6 +283,9 @@ function generateWetFilmMap(seed: number, anisotropy: number, repeat: [number, n
  * oxide pockets stay matte dielectric (low metalness), exposed steel glints bright.
  */
 function generateRustMetalnessMap(seed: number, anisotropy: number, repeat: [number, number]): THREE.CanvasTexture {
+  const cacheKey = `rust:${seed}`;
+  const hit = _cachedSingleCanvases.get(cacheKey);
+  if (hit) return toTex(hit, { srgb: false, repeatX: repeat[0], repeatY: repeat[1], anisotropy });
   const rand = createSeededRng(seed);
   const [c, ctx] = makeCanvas(256, 256);
   // Base exposed steel metalness
@@ -271,6 +305,7 @@ function generateRustMetalnessMap(seed: number, anisotropy: number, repeat: [num
     ctx.arc(x, y, r, 0, Math.PI * 2);
     ctx.fill();
   }
+  _cachedSingleCanvases.set(cacheKey, c);
   return toTex(c, { srgb: false, repeatX: repeat[0], repeatY: repeat[1], anisotropy });
 }
 
@@ -284,6 +319,9 @@ function generateConcreteJointMaps(
   lightRgb: [number, number, number],
   anisotropy: number
 ): GeneratedMapSet {
+  const cacheKey = `conc:${seed}:${baseRgb.join(',')}:${darkRgb.join(',')}:${lightRgb.join(',')}`;
+  const hit = _cachedCanvasSets.get(cacheKey);
+  if (hit) return wrapCachedSet(hit, 2, 2, anisotropy);
   const rand = createSeededRng(seed);
   const [cCol, ctxCol] = makeCanvas(256, 256);
   const [cRgh, ctxRgh] = makeCanvas(256, 256);
@@ -322,16 +360,9 @@ function generateConcreteJointMaps(
     ctxBmp.fillRect(0, pos, 256, 3);
   }
 
-  return {
-    map: toTex(cCol, { srgb: true, repeatX: 2, repeatY: 2, anisotropy }),
-    roughnessMap: toTex(cRgh, { srgb: false, repeatX: 2, repeatY: 2, anisotropy }),
-    normalMap: toTex(heightCanvasToNormalCanvas(cBmp, 2.2), {
-      srgb: false,
-      repeatX: 2,
-      repeatY: 2,
-      anisotropy,
-    }),
-  };
+  const created: CachedCanvasSet = { col: cCol, rgh: cRgh, nrm: heightCanvasToNormalCanvas(cBmp, 2.2) };
+  _cachedCanvasSets.set(cacheKey, created);
+  return wrapCachedSet(created, 2, 2, anisotropy);
 }
 
 /**
@@ -346,6 +377,9 @@ function generateTimberPlankMaps(
   anisotropy: number,
   repeat: [number, number]
 ): GeneratedMapSet {
+  const cacheKey = `timb:${seed}:${baseRgb.join(',')}:${darkRgb.join(',')}:${lightRgb.join(',')}:${roughBase}`;
+  const hit = _cachedCanvasSets.get(cacheKey);
+  if (hit) return wrapCachedSet(hit, repeat[0], repeat[1], anisotropy);
   const rand = createSeededRng(seed);
   const [cCol, ctxCol] = makeCanvas(256, 256);
   const [cRgh, ctxRgh] = makeCanvas(256, 256);
@@ -388,16 +422,9 @@ function generateTimberPlankMaps(
     ctxBmp.fillRect(px, 0, 2, 256);
   }
 
-  return {
-    map: toTex(cCol, { srgb: true, repeatX: repeat[0], repeatY: repeat[1], anisotropy }),
-    roughnessMap: toTex(cRgh, { srgb: false, repeatX: repeat[0], repeatY: repeat[1], anisotropy }),
-    normalMap: toTex(heightCanvasToNormalCanvas(cBmp, 2.5), {
-      srgb: false,
-      repeatX: repeat[0],
-      repeatY: repeat[1],
-      anisotropy,
-    }),
-  };
+  const created: CachedCanvasSet = { col: cCol, rgh: cRgh, nrm: heightCanvasToNormalCanvas(cBmp, 2.5) };
+  _cachedCanvasSets.set(cacheKey, created);
+  return wrapCachedSet(created, repeat[0], repeat[1], anisotropy);
 }
 
 /**
@@ -405,6 +432,9 @@ function generateTimberPlankMaps(
  * for puddles and damp reflective planes.
  */
 function generateWaterRippleNormalMap(seed: number, anisotropy: number): THREE.CanvasTexture {
+  const cacheKey = `rip:${seed}`;
+  const hit = _cachedSingleCanvases.get(cacheKey);
+  if (hit) return toTex(hit, { srgb: false, repeatX: 2, repeatY: 2, anisotropy });
   const rand = createSeededRng(seed);
   const [cBmp, ctxBmp] = makeCanvas(256, 256);
   ctxBmp.fillStyle = 'rgb(128,128,128)';
@@ -429,10 +459,14 @@ function generateWaterRippleNormalMap(seed: number, anisotropy: number): THREE.C
   }
 
   const cNrm = heightCanvasToNormalCanvas(cBmp, 1.3);
+  _cachedSingleCanvases.set(cacheKey, cNrm);
   return toTex(cNrm, { srgb: false, repeatX: 2, repeatY: 2, anisotropy });
 }
 
 function generateBrickMaps(seed: number, era: YearKey, anisotropy: number): GeneratedMapSet {
+  const cacheKey = `brk:${seed}:${era}`;
+  const hit = _cachedCanvasSets.get(cacheKey);
+  if (hit) return wrapCachedSet(hit, 3, 2, anisotropy);
   const rand = createSeededRng(seed);
   const [cCol, ctxCol] = makeCanvas(256, 256);
   const [cRgh, ctxRgh] = makeCanvas(256, 256);
@@ -482,19 +516,15 @@ function generateBrickMaps(seed: number, era: YearKey, anisotropy: number): Gene
     }
   }
 
-  return {
-    map: toTex(cCol, { srgb: true, repeatX: 3, repeatY: 2, anisotropy }),
-    roughnessMap: toTex(cRgh, { srgb: false, repeatX: 3, repeatY: 2, anisotropy }),
-    normalMap: toTex(heightCanvasToNormalCanvas(cBmp, 2.8), {
-      srgb: false,
-      repeatX: 3,
-      repeatY: 2,
-      anisotropy,
-    }),
-  };
+  const created: CachedCanvasSet = { col: cCol, rgh: cRgh, nrm: heightCanvasToNormalCanvas(cBmp, 2.8) };
+  _cachedCanvasSets.set(cacheKey, created);
+  return wrapCachedSet(created, 3, 2, anisotropy);
 }
 
 function generateTileMaps(seed: number, era: YearKey, anisotropy: number): GeneratedMapSet {
+  const cacheKey = `tile:${seed}:${era}`;
+  const hit = _cachedCanvasSets.get(cacheKey);
+  if (hit) return wrapCachedSet(hit, 5, 2, anisotropy);
   const rand = createSeededRng(seed);
   const [cCol, ctxCol] = makeCanvas(256, 256);
   const [cRgh, ctxRgh] = makeCanvas(256, 256);
@@ -537,16 +567,9 @@ function generateTileMaps(seed: number, era: YearKey, anisotropy: number): Gener
     }
   }
 
-  return {
-    map: toTex(cCol, { srgb: true, repeatX: 5, repeatY: 2, anisotropy }),
-    roughnessMap: toTex(cRgh, { srgb: false, repeatX: 5, repeatY: 2, anisotropy }),
-    normalMap: toTex(heightCanvasToNormalCanvas(cBmp, 2.0), {
-      srgb: false,
-      repeatX: 5,
-      repeatY: 2,
-      anisotropy,
-    }),
-  };
+  const created: CachedCanvasSet = { col: cCol, rgh: cRgh, nrm: heightCanvasToNormalCanvas(cBmp, 2.0) };
+  _cachedCanvasSets.set(cacheKey, created);
+  return wrapCachedSet(created, 5, 2, anisotropy);
 }
 
 /**

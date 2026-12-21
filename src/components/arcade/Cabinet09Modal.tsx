@@ -217,7 +217,7 @@ export function Cabinet09Modal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-[#04060a]/88 backdrop-blur-xs modal-safe-pad"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-[#04060a]/92 modal-safe-pad"
       role="dialog"
       aria-modal="true"
       aria-labelledby="cab09-modal-title"

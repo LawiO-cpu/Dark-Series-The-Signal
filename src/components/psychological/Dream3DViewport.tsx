@@ -284,6 +284,14 @@ export function Dream3DViewport({
     let rafId = 0;
     let disposed = false;
 
+    if (!softGl) {
+      try {
+        renderer.compile(scene, camera);
+      } catch {
+        // Ignore precompile fallback on restricted drivers
+      }
+    }
+
     const tick = (nowMs: number) => {
       if (disposed) return;
       const dt = Math.min(0.05, Math.max(0.001, (nowMs - lastMs) / 1000));

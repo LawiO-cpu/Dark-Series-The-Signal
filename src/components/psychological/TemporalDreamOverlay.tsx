@@ -437,7 +437,7 @@ export function TemporalDreamOverlay({
 
       {/* Top minimal header */}
       <header className="pointer-events-none absolute inset-x-0 top-0 z-30 flex flex-col gap-1.5 pl-[max(1rem,env(safe-area-inset-left))] pr-[max(1rem,env(safe-area-inset-right))] pt-[max(0.75rem,env(safe-area-inset-top))]">
-        <div className="pointer-events-auto flex flex-wrap items-center justify-between gap-2 border border-[#243242]/80 bg-[#060a11]/82 px-3 py-2 backdrop-blur-sm">
+        <div className="pointer-events-auto flex flex-wrap items-center justify-between gap-2 border border-[#243242]/85 bg-[#060a11]/92 px-3 py-2">
           <div className="flex min-w-0 items-center gap-2.5">
             <Sparkles className="h-4 w-4 shrink-0 text-[#eab867]" />
             <div className="min-w-0">
@@ -502,7 +502,7 @@ export function TemporalDreamOverlay({
 
         {/* Single crisp objective line */}
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <p className="inline-flex max-w-full items-center gap-2 border border-[#1f2d3b]/80 bg-[#060a11]/78 px-3 py-1 font-mono text-[10px] text-[#cfdbe8] backdrop-blur-sm sm:text-[11px]">
+          <p className="inline-flex max-w-full items-center gap-2 border border-[#1f2d3b]/85 bg-[#060a11]/90 px-3 py-1 font-mono text-[10px] text-[#cfdbe8] sm:text-[11px]">
             <DoorOpen className={`h-3.5 w-3.5 shrink-0 ${portalOpen ? 'text-[#eab867]' : 'text-[#6bc2be]'}`} />
             <span className="truncate">{objectiveText}</span>
           </p>
@@ -520,7 +520,7 @@ export function TemporalDreamOverlay({
       {radioOpen && !controlsDisabled && (
         <aside
           aria-label="Pocket Dream Radio Tuner"
-          className="absolute right-4 top-28 z-30 w-[min(320px,calc(100vw-2rem))] border border-[#345058] bg-[#071016]/94 p-3.5 shadow-2xl backdrop-blur-md"
+          className="absolute right-4 top-28 z-30 w-[min(320px,calc(100vw-2rem))] border border-[#345058] bg-[#071016]/96 p-3.5 shadow-2xl"
         >
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-1.5 font-mono text-[10px] font-semibold tracking-[0.16em] text-[#70d6d1]">
@@ -592,7 +592,7 @@ export function TemporalDreamOverlay({
 
       {/* Active Discovery / Encounter / Portal Choice Card */}
       {activeCard && (
-        <div className="absolute inset-x-0 bottom-5 z-40 mx-auto w-[min(640px,calc(100vw-2rem))] border border-[#eab867]/65 bg-[#060a11]/95 p-4 shadow-2xl backdrop-blur-md sm:p-5">
+        <div className="absolute inset-x-0 bottom-5 z-40 mx-auto w-[min(640px,calc(100vw-2rem))] border border-[#eab867]/65 bg-[#060a11]/97 p-4 shadow-2xl sm:p-5">
           {activeCard.kind === 'choice' ? (
             <>
               <p className="font-mono text-[10px] tracking-[0.2em] text-[#eab867]">
@@ -675,7 +675,7 @@ export function TemporalDreamOverlay({
 
       {/* Final Waking Echo Line */}
       {selectedChoiceMsg && (
-        <div className="absolute inset-0 z-50 flex items-center justify-center bg-[#04070c]/75 p-4 backdrop-blur-sm">
+        <div className="absolute inset-0 z-50 flex items-center justify-center bg-[#04070c]/86 p-4">
           <div className="w-full max-w-lg border border-[#eab867]/75 bg-[#060a11]/96 p-6 text-center shadow-2xl">
             <p className="font-mono text-[10px] tracking-[0.22em] text-[#6bc2be]">
               WAKING FROM {blueprint.shortTitle.toUpperCase()}

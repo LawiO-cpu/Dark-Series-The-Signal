@@ -1363,10 +1363,10 @@ export function ArcadeScreen({
                   <div
                     key={runBanner.id}
                     aria-live="polite"
-                    className={`pointer-events-none absolute bottom-3 left-1/2 z-10 max-w-[92%] -translate-x-1/2 border px-3 py-1.5 text-center font-mono shadow-lg backdrop-blur-[2px] ${
+                    className={`pointer-events-none absolute bottom-3 left-1/2 z-10 max-w-[92%] -translate-x-1/2 border px-3 py-1.5 text-center font-mono shadow-lg ${
                       runBanner.tone === 'teal'
-                        ? 'border-[#9ee0d8]/80 bg-[#061519]/92 text-[#9ee0d8]'
-                        : 'border-[#f4cf8b]/80 bg-[#1a1308]/92 text-[#f7dfad]'
+                        ? 'border-[#9ee0d8]/80 bg-[#061519]/95 text-[#9ee0d8]'
+                        : 'border-[#f4cf8b]/80 bg-[#1a1308]/95 text-[#f7dfad]'
                     }`}
                   >
                     <span className="block text-[10px] font-semibold tracking-wider sm:text-[11px]">
@@ -1399,7 +1399,7 @@ export function ArcadeScreen({
                     key={coinSeq}
                     onClick={() => activeGame && finishCoinAndLaunch(activeGame)}
                     aria-label="Inserting arcade token — click to skip"
-                    className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-3 bg-[#05080d]/88 backdrop-blur-[2px]"
+                    className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-3 bg-[#05080d]/92"
                   >
                     <span className="font-mono text-[10px] tracking-[0.26em] text-[#9ee0d8] sm:text-xs">
                       INSERTING 1986 BRASS TOKEN
@@ -1450,8 +1450,8 @@ export function ArcadeScreen({
                 {/* Start / Pause / Game Over Overlay (frosted so live attract-mode shines through) */}
                 {(!running || paused) && !coinInserting && (
                   <div
-                    className={`absolute inset-0 flex flex-col items-center justify-center gap-2 p-4 text-center backdrop-blur-[1.5px] sm:gap-3 sm:p-6 ${
-                      paused || hud.gameOver ? 'bg-[#07090d]/82' : 'bg-[#07090d]/62'
+                    className={`absolute inset-0 flex flex-col items-center justify-center gap-2 p-4 text-center sm:gap-3 sm:p-6 ${
+                      paused || hud.gameOver ? 'bg-[#07090d]/88' : 'bg-[#07090d]/72'
                     }`}
                   >
                     <p className="font-mono text-[10px] tracking-widest text-[#d99b43] sm:text-xs">
@@ -1988,7 +1988,7 @@ export function ArcadeScreen({
           </div>
 
           <div className="flex w-full flex-wrap items-center justify-between gap-2 sm:w-auto sm:justify-end">
-            <div className="border border-[#e8ac4e]/35 bg-[#070a10]/85 px-3 py-1.5 text-left backdrop-blur-[2px] sm:text-right">
+            <div className="border border-[#e8ac4e]/35 bg-[#070a10]/92 px-3 py-1.5 text-left sm:text-right">
               <span className="block font-mono text-[10px] leading-none tracking-widest text-[#9fb0c2]">
                 ARCADE TOTAL
               </span>

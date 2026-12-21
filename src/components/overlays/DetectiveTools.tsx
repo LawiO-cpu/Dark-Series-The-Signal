@@ -254,7 +254,7 @@ export function GlobalSearchModal({
 
   return (
     <div
-      className="modal-safe-pad fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-[#04060a]/85 backdrop-blur-xs sm:pt-20"
+      className="modal-safe-pad fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-[#04060a]/90 sm:pt-20"
       role="dialog"
       aria-modal="true"
       aria-label="Search investigation archive"
@@ -402,7 +402,7 @@ export function ScratchpadDrawer({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex justify-end bg-[#04060a]/60 backdrop-blur-[1px]"
+      className="fixed inset-0 z-50 flex justify-end bg-[#04060a]/76"
       role="dialog"
       aria-modal="true"
       aria-label="Investigator scratchpad"
@@ -571,7 +571,7 @@ export function ShortcutHelpModal({ onClose }: { onClose: () => void }) {
 
   return (
     <div
-      className="modal-safe-pad fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-[#04060a]/85 backdrop-blur-xs"
+      className="modal-safe-pad fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-[#04060a]/90"
       role="dialog"
       aria-modal="true"
       aria-labelledby="shortcutGuideTitle"

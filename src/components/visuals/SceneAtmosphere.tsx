@@ -314,6 +314,9 @@ export function SceneAtmosphere({
       }
     };
 
+    let cachedVigGrad: CanvasGradient | null = null;
+    let cachedVigKey = '';
+
     const frame = (now: number) => {
       raf = 0;
       if (document.hidden || !inView || isReduced()) {
@@ -991,11 +994,16 @@ export function SceneAtmosphere({
         }
       }
 
-      // 19. Subtle era vignette frame
-      const vig = ctx.createRadialGradient(w * 0.5, h * 0.5, Math.min(w, h) * 0.28, w * 0.5, h * 0.5, Math.max(w, h) * 0.74);
-      vig.addColorStop(0, 'rgba(0,0,0,0)');
-      vig.addColorStop(1, anom === 'era_bleed_2052' ? ERA_TREATMENTS[2052].vignetteTint : eraTreat.vignetteTint);
-      ctx.fillStyle = vig;
+      // 19. Subtle era vignette frame (cached gradient — rebuilt only on resize or tint change)
+      const vigTint = anom === 'era_bleed_2052' ? ERA_TREATMENTS[2052].vignetteTint : eraTreat.vignetteTint;
+      const vigKey = `${w}x${h}:${vigTint}`;
+      if (!cachedVigGrad || cachedVigKey !== vigKey) {
+        cachedVigGrad = ctx.createRadialGradient(w * 0.5, h * 0.5, Math.min(w, h) * 0.28, w * 0.5, h * 0.5, Math.max(w, h) * 0.74);
+        cachedVigGrad.addColorStop(0, 'rgba(0,0,0,0)');
+        cachedVigGrad.addColorStop(1, vigTint);
+        cachedVigKey = vigKey;
+      }
+      ctx.fillStyle = cachedVigGrad;
       ctx.fillRect(0, 0, w, h);
 
       raf = requestAnimationFrame(frame);

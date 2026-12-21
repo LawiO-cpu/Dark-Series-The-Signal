@@ -99,7 +99,7 @@ export function CinematicTransitionOverlay({
       kind === 'forest'
         ? 'bg-gradient-to-r from-[#070b10]/0 via-[#15222b]/75 to-[#070b10]/0 cin-mist-sweep'
         : kind === 'document'
-        ? 'bg-[#e8d9b8]/12 backdrop-blur-[1px] cin-quick-fade'
+        ? 'bg-[#e8d9b8]/14 cin-quick-fade'
         : kind === 'evidence'
         ? 'bg-[radial-gradient(circle_at_center,rgba(232,172,78,0.22)_0%,rgba(7,9,13,0.45)_75%)] cin-quick-fade'
         : kind === 'dialogue'
@@ -111,7 +111,7 @@ export function CinematicTransitionOverlay({
     return (
       <div
         aria-hidden="true"
-        className={`pointer-events-none fixed inset-0 z-[72] ${bgStyle}`}
+        className={`pointer-events-none fixed inset-0 z-[72] will-change-[opacity] ${bgStyle}`}
         style={{ animationDuration: `${transition.durationMs}ms` }}
       >
         {kind === 'dialogue' && letterboxingEnabled && (

@@ -166,6 +166,7 @@ const _torchDir = new THREE.Vector3();
 const _tmpAnchorPos = new THREE.Vector3();
 const _fogSrcCol = new THREE.Color();
 const _fogDstCol = new THREE.Color();
+const _nearbyXs: number[] = [];
 
 function createSoftRadialGlowTexture(): THREE.CanvasTexture | null {
   if (typeof document === 'undefined') return null;
@@ -762,10 +763,35 @@ export const Temporal3DViewport = forwardRef<Temporal3DViewportHandle, Temporal3
     camera.position.set(startCamX, baseCamY, baseZDist);
     camera.lookAt(startCamX, baseLookY, -0.35);
 
+    // Pre-compile scene shaders before first tick so transitions never hitch on GPU compile
+    if (!isSoftwareGl) {
+      try {
+        renderer.compile(scene, camera);
+      } catch {
+        // Ignore shader precompile failure on restricted drivers
+      }
+    }
+
+    // Subtle cinematic fade-in on room arrival (skipped when reducedMotion is active)
+    const canvasEl = renderer.domElement;
+    if (!latestPropsRef.current.reducedMotion) {
+      canvasEl.style.opacity = '0';
+      canvasEl.style.transition = 'opacity 260ms cubic-bezier(0.22, 1, 0.36, 1)';
+      window.requestAnimationFrame(() => {
+        if (!disposed) canvasEl.style.opacity = '1';
+      });
+    } else {
+      canvasEl.style.opacity = '1';
+      canvasEl.style.transition = 'none';
+    }
+
     latestPropsRef.current.onWebGlStatusChange(true);
 
     let lastAnchorSig = '';
-    let forceAnchorReproject = false;
+    let forceAnchorReproject = true;
+    let lastAnchorTimeMs = 0;
+    let lastProjCamX = startCamX;
+    let lastProjPlayerX = initPlayer3.x;
 
     const resizeObs = new ResizeObserver((entries) => {
       if (disposed) return;
@@ -970,8 +996,15 @@ export const Temporal3DViewport = forwardRef<Temporal3DViewportHandle, Temporal3
 
       const torchVisibleInHand = playerRig.flashlightProp.visible && p.flashlightOn;
       if (torchVisibleInHand) {
-        // Ensure bone world transforms reflect latest damped angles before reading lens origin
-        playerRig.root.updateMatrixWorld(true);
+        // Update only the flashlight ancestor chain instead of traversing every bone & mesh in the rig
+        playerRig.root.updateWorldMatrix(true, false);
+        playerRig.pelvis.updateWorldMatrix(false, false);
+        playerRig.torso.updateWorldMatrix(false, false);
+        playerRig.rightShoulder.updateWorldMatrix(false, false);
+        playerRig.rightElbow.updateWorldMatrix(false, false);
+        playerRig.rightHandSocket.updateWorldMatrix(false, false);
+        playerRig.flashlightProp.updateWorldMatrix(false, false);
+        playerRig.flashlightBeamOrigin.updateWorldMatrix(false, false);
         playerRig.flashlightBeamOrigin.getWorldPosition(_torchPos);
         torchLight.position.copy(_torchPos);
 
@@ -1256,10 +1289,13 @@ export const Temporal3DViewport = forwardRef<Temporal3DViewportHandle, Temporal3
       } else {
         renderer.toneMappingExposure = p.highVisibility ? Math.min(1.42, baseExposure + 0.08) : baseExposure;
         const baseTargetX = (p.cameraDirector.x - 50) * 0.28 * frame.panFollowScale;
-        const nearbyXs =
-          p.nearbyInteractionPoints && p.nearbyInteractionPoints.length > 0
-            ? p.nearbyInteractionPoints.map((pt) => worldPctTo3D(pt.x, pt.depth, p.roomId).x)
-            : undefined;
+        _nearbyXs.length = 0;
+        if (p.nearbyInteractionPoints && p.nearbyInteractionPoints.length > 0) {
+          for (let i = 0; i < p.nearbyInteractionPoints.length; i += 1) {
+            const pt = p.nearbyInteractionPoints[i];
+            _nearbyXs.push(worldPctTo3D(pt.x, pt.depth, p.roomId).x);
+          }
+        }
         const discoveryX = p.discoveryTarget
           ? worldPctTo3D(p.discoveryTarget.x, p.discoveryTarget.depth, p.roomId).x
           : null;
@@ -1270,7 +1306,7 @@ export const Temporal3DViewport = forwardRef<Temporal3DViewportHandle, Temporal3
           dialogueOpen: p.dialogueOpen,
           establishingActive,
           discoveryTargetX: discoveryX,
-          nearbyPointsX: nearbyXs,
+          nearbyPointsX: _nearbyXs.length > 0 ? _nearbyXs : undefined,
           profileId: frame.profileId,
           panFollowScale: frame.panFollowScale,
           baseTargetX,
@@ -1305,8 +1341,14 @@ export const Temporal3DViewport = forwardRef<Temporal3DViewportHandle, Temporal3
         renderer.render(scene, camera);
       }
 
-      // 6. Authoritative Anchor Projection (with explicit visibility flags — no silent edge clamping!)
-      if (p.onProjectedAnchors) {
+      // 6. Authoritative Anchor Projection (throttled ~22Hz to prevent 60fps full-tree React reconciliation)
+      const camShifted = Math.abs(camera.position.x - lastProjCamX) > 0.045;
+      const playerShifted = Math.abs(playerRig.root.position.x - lastProjPlayerX) > 0.045;
+      const anchorIntervalElapsed = now - lastAnchorTimeMs >= 45;
+      if (p.onProjectedAnchors && (forceAnchorReproject || anchorIntervalElapsed || camShifted || playerShifted)) {
+        lastAnchorTimeMs = now;
+        lastProjCamX = camera.position.x;
+        lastProjPlayerX = playerRig.root.position.x;
         playerRig.headAnchorWorld.getWorldPosition(_tmpAnchorPos);
         const playerHead = projectToViewportPct(_tmpAnchorPos, camera);
 

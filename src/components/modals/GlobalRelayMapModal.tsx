@@ -444,7 +444,7 @@ export function GlobalRelayMapModal({
 
   return (
     <div
-      className="modal-safe-pad fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-[#030509]/92 backdrop-blur-xs"
+      className="modal-safe-pad fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-[#030509]/95"
       role="dialog"
       aria-modal="true"
       aria-labelledby="globalRelayMapTitle"

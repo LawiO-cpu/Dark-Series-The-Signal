@@ -87,10 +87,23 @@ const CAB_NUMS: Record<ArcadeGameId, string> = {
   drive: '09',
 };
 
-const ROUND_DURATION_SEC = 18;
-const INTERMISSION_SEC = 2.4;
+const INTERMISSION_SEC = 3.2;
+const REDIRECT_COUNTDOWN_SEC = 3.5;
 const W = 960;
 const H = 540;
+
+/** Target hi-score per cabinet that unlocks the direct Signal 1986 redirect. */
+const CABINET_TARGET_HISCORES: Record<ArcadeGameId, number> = {
+  maze: 350,
+  runner: 280,
+  breakout: 260,
+  pong: 220,
+  snake: 220,
+  fisher: 250,
+  defender: 300,
+  nullascii: 200,
+  drive: 250,
+};
 
 const DRAG_CABINETS = new Set<ArcadeGameId>(['breakout', 'pong', 'defender', 'fisher', 'drive']);
 const SWIPE_CABINETS = new Set<ArcadeGameId>(['maze', 'snake']);
@@ -98,7 +111,7 @@ const SWIPE_CABINETS = new Set<ArcadeGameId>(['maze', 'snake']);
 interface RoundResult {
   gameId: ArcadeGameId;
   score: number;
-  endedBy: 'timer' | 'gameover' | 'skip';
+  endedBy: 'hiscore' | 'gameover' | 'skip';
 }
 
 export const OrbitBreakModeModal: React.FC<OrbitBreakModeModalProps> = ({
@@ -137,9 +150,11 @@ export const OrbitBreakModeModal: React.FC<OrbitBreakModeModalProps> = ({
   const [shareOpen, setShareOpen] = useState(false);
   const [roundIdx, setRoundIdx] = useState(0);
   const [roundScore, setRoundScore] = useState(0);
-  const [timeLeft, setTimeLeft] = useState(ROUND_DURATION_SEC);
   const [intermissionLeft, setIntermissionLeft] = useState(INTERMISSION_SEC);
   const [results, setResults] = useState<RoundResult[]>([]);
+  const [hiScoreUnlocked, setHiScoreUnlocked] = useState(false);
+  const [hiScoreGameId, setHiScoreGameId] = useState<ArcadeGameId | null>(null);
+  const [redirectLeft, setRedirectLeft] = useState<number | null>(null);
   const [muted, setMuted] = useState(!audioEnabled);
   const [coinSeq, setCoinSeq] = useState(0);
   const [stickPose, setStickPose] = useState<'center' | 'left' | 'right' | 'up' | 'down'>('center');
@@ -154,8 +169,9 @@ export const OrbitBreakModeModal: React.FC<OrbitBreakModeModalProps> = ({
   const engineRef = useRef<ArcadeEngineInstance | null>(null);
   const rafRef = useRef<number>(0);
   const lastTsRef = useRef<number>(0);
-  const timeLeftRef = useRef<number>(ROUND_DURATION_SEC);
   const intermissionRef = useRef<number>(INTERMISSION_SEC);
+  const redirectLeftRef = useRef<number | null>(null);
+  const redirectFiredRef = useRef(false);
   const roundFinalizedRef = useRef(false);
   const phaseRef = useRef<Phase>('intro');
   const roundIdxRef = useRef(0);
@@ -186,6 +202,7 @@ export const OrbitBreakModeModal: React.FC<OrbitBreakModeModalProps> = ({
   );
   const currentGameId = activeTrio.games[roundIdx] ?? activeTrio.games[0];
   const currentMeta = ARCADE_CABINET_META[currentGameId];
+  const currentTarget = CABINET_TARGET_HISCORES[currentGameId];
   const nextGameId = activeTrio.games[roundIdx + 1] ?? null;
   const nextMeta = nextGameId ? ARCADE_CABINET_META[nextGameId] : null;
 
@@ -230,8 +247,14 @@ export const OrbitBreakModeModal: React.FC<OrbitBreakModeModalProps> = ({
     return results.reduce((best, r) => (r.score > best.score ? r : best), results[0]);
   }, [results]);
 
+  const cancelRedirect = useCallback(() => {
+    redirectLeftRef.current = null;
+    redirectFiredRef.current = false;
+    setRedirectLeft(null);
+  }, []);
+
   const finalizeRound = useCallback(
-    (endedBy: 'timer' | 'gameover' | 'skip', explicitScore?: number) => {
+    (endedBy: 'hiscore' | 'gameover' | 'skip', explicitScore?: number) => {
       if (roundFinalizedRef.current) return;
       roundFinalizedRef.current = true;
       const gId = activeTrio.games[roundIdxRef.current] ?? activeTrio.games[0];
@@ -255,14 +278,31 @@ export const OrbitBreakModeModal: React.FC<OrbitBreakModeModalProps> = ({
         score: finalScore,
       });
 
-      if (roundIdxRef.current >= 2) {
+      if (endedBy === 'hiscore') {
         const sumScore = nextResults.reduce((acc, r) => acc + r.score, 0);
         trackArcadeEvent({
           kind: 'break_trio_complete',
           trioId: activeTrio.id,
           totalScore: sumScore,
         });
+        setHiScoreUnlocked(true);
+        setHiScoreGameId(gId);
+        redirectLeftRef.current = REDIRECT_COUNTDOWN_SEC;
+        redirectFiredRef.current = false;
+        setRedirectLeft(REDIRECT_COUNTDOWN_SEC);
         playSfx(() => soundEngine.playArcadeNewBest());
+        setPostMsg(null);
+        setShareMsg(null);
+        setPhase('transmission');
+      } else if (roundIdxRef.current >= 2) {
+        const sumScore = nextResults.reduce((acc, r) => acc + r.score, 0);
+        trackArcadeEvent({
+          kind: 'break_trio_complete',
+          trioId: activeTrio.id,
+          totalScore: sumScore,
+        });
+        cancelRedirect();
+        playSfx(() => soundEngine.playArcadeRoundClear(roundIdxRef.current));
         setPostMsg(null);
         setShareMsg(null);
         setPhase('transmission');
@@ -273,7 +313,7 @@ export const OrbitBreakModeModal: React.FC<OrbitBreakModeModalProps> = ({
         setPhase('intermission');
       }
     },
-    [activeTrio.games, activeTrio.id, playSfx]
+    [activeTrio.games, activeTrio.id, cancelRedirect, playSfx]
   );
 
   const mountRound = useCallback(
@@ -281,7 +321,7 @@ export const OrbitBreakModeModal: React.FC<OrbitBreakModeModalProps> = ({
       const eng = createArcadeEngine(gameId);
       engineRef.current = eng;
       roundFinalizedRef.current = false;
-      timeLeftRef.current = ROUND_DURATION_SEC;
+      cancelRedirect();
       inputRef.current = {
         left: false,
         right: false,
@@ -295,7 +335,6 @@ export const OrbitBreakModeModal: React.FC<OrbitBreakModeModalProps> = ({
       setRoundIdx(idx);
       roundIdxRef.current = idx;
       setRoundScore(0);
-      setTimeLeft(ROUND_DURATION_SEC);
       setCoinSeq((n) => n + 1);
       setPhase('playing');
       trackArcadeEvent({
@@ -303,28 +342,39 @@ export const OrbitBreakModeModal: React.FC<OrbitBreakModeModalProps> = ({
         trioId: activeTrio.id,
         gameId,
       });
-      // Give Breakout/Pong/etc. an immediate clean launch pulse so break rounds feel snappy
+      // Give Breakout an immediate clean launch pulse so full cabinets start snappy
       if (gameId === 'breakout') {
         eng.onKeyPress('action');
       }
     },
-    [activeTrio.id]
+    [activeTrio.id, cancelRedirect]
   );
 
   const startBreakRun = useCallback(
-    (overrideTrioIdx?: number) => {
+    (overrideTrioIdx?: number, startRoundIdx = 0) => {
       const chosenIdx = overrideTrioIdx ?? trioIdx;
       const trio = trioPool[chosenIdx % trioPool.length];
       resultsRef.current = [];
       setResults([]);
+      setHiScoreUnlocked(false);
+      setHiScoreGameId(null);
+      cancelRedirect();
       setPostMsg(null);
       setShareMsg(null);
       setShareOpen(false);
       playSfx(() => soundEngine.playArcadeCoin());
-      mountRound(0, trio.games[0]);
+      const safeIdx = Math.max(0, Math.min(2, startRoundIdx));
+      mountRound(safeIdx, trio.games[safeIdx]);
     },
-    [mountRound, playSfx, trioIdx, trioPool]
+    [cancelRedirect, mountRound, playSfx, trioIdx, trioPool]
   );
+
+  const retryCurrentRound = useCallback(() => {
+    const idx = roundIdxRef.current;
+    const gId = activeTrio.games[idx] ?? activeTrio.games[0];
+    playSfx(() => soundEngine.playArcadeCoin());
+    mountRound(idx, gId);
+  }, [activeTrio.games, mountRound, playSfx]);
 
   const advanceToNextRound = useCallback(() => {
     const nextIdx = roundIdxRef.current + 1;
@@ -374,18 +424,18 @@ export const OrbitBreakModeModal: React.FC<OrbitBreakModeModalProps> = ({
         engineRef.current.draw(ctx);
 
         const hud = engineRef.current.getHud();
-        timeLeftRef.current = Math.max(0, timeLeftRef.current - dt);
+        const activeId = activeTrio.games[roundIdxRef.current] ?? activeTrio.games[0];
+        const targetScore = CABINET_TARGET_HISCORES[activeId];
 
         if (ts - hudSyncTsRef.current > 80) {
           hudSyncTsRef.current = ts;
           setRoundScore(Math.max(0, Math.floor(hud.score)));
-          setTimeLeft(timeLeftRef.current);
         }
 
-        if (hud.gameOver) {
+        if (hud.score >= targetScore) {
+          finalizeRound('hiscore', hud.score);
+        } else if (hud.gameOver) {
           finalizeRound('gameover', hud.score);
-        } else if (timeLeftRef.current <= 0) {
-          finalizeRound('timer', hud.score);
         }
       } else if (phaseRef.current === 'intermission') {
         intermissionRef.current = Math.max(0, intermissionRef.current - dt);
@@ -401,6 +451,19 @@ export const OrbitBreakModeModal: React.FC<OrbitBreakModeModalProps> = ({
             setPhase('transmission');
           }
         }
+      } else if (phaseRef.current === 'transmission' && redirectLeftRef.current !== null) {
+        redirectLeftRef.current = Math.max(0, redirectLeftRef.current - dt);
+        if (ts - hudSyncTsRef.current > 80) {
+          hudSyncTsRef.current = ts;
+          setRedirectLeft(redirectLeftRef.current);
+        }
+        if (redirectLeftRef.current <= 0 && !redirectFiredRef.current) {
+          redirectFiredRef.current = true;
+          redirectLeftRef.current = null;
+          setRedirectLeft(null);
+          onEnterMainGame();
+          return;
+        }
       }
 
       rafRef.current = window.requestAnimationFrame(tick);
@@ -412,7 +475,7 @@ export const OrbitBreakModeModal: React.FC<OrbitBreakModeModalProps> = ({
       alive = false;
       window.cancelAnimationFrame(rafRef.current);
     };
-  }, [isOpen, activeTrio.games, finalizeRound, mountRound]);
+  }, [isOpen, activeTrio.games, finalizeRound, mountRound, onEnterMainGame]);
 
   // Keyboard bindings scoped cleanly to modal when open
   useEffect(() => {
@@ -629,14 +692,14 @@ export const OrbitBreakModeModal: React.FC<OrbitBreakModeModalProps> = ({
 
   if (!isOpen) return null;
 
-  const progressPct = Math.max(0, Math.min(100, (timeLeft / ROUND_DURATION_SEC) * 100));
+  const progressPct = Math.max(0, Math.min(100, (roundScore / Math.max(1, currentTarget)) * 100));
 
   return (
     <div
-      className="fixed inset-0 z-[120] flex items-center justify-center overflow-hidden bg-[#030508]/90 p-1.5 backdrop-blur-md sm:p-2.5"
+      className="fixed inset-0 z-[120] flex items-center justify-center overflow-hidden bg-[#030508]/94 p-1.5 sm:p-2.5"
       role="dialog"
       aria-modal="true"
-      aria-label="Orbit Arcade 1986 Break Mode"
+      aria-label="Orbit Arcade 1986 Full Cabinets"
     >
       <div className="arcade-cabinet-shell relative flex max-h-[calc(100dvh-12px)] w-full max-w-[900px] flex-col overflow-hidden rounded-[12px] shadow-[0_32px_90px_rgba(0,0,0,0.92)] sm:max-h-[calc(100dvh-20px)]">
         {/* Backlit Marquee Header with Symmetric Speaker Grilles */}
@@ -646,13 +709,15 @@ export const OrbitBreakModeModal: React.FC<OrbitBreakModeModalProps> = ({
             <div className="min-w-0">
               <div className="flex items-center gap-1.5 font-mono text-[9px] font-semibold tracking-[0.16em] text-[#7ae6db] uppercase">
                 <Radio className="h-3 w-3 shrink-0 text-[#f4cf8b]" />
-                <span className="truncate">ORBIT ARCADE · 1986 · BREAK MODE</span>
+                <span className="truncate">ORBIT ARCADE · 1986 · FULL CABINETS</span>
               </div>
               <h2 className="arcade-marquee-title truncate font-display text-base font-bold leading-tight tracking-[0.06em] text-[#fff2d4] sm:text-xl">
                 {phase === 'intro'
                   ? `${t.arcade.breakTitle} · ${activeTrio.label.toUpperCase()}`
                   : phase === 'transmission'
-                  ? t.arcade.breakCompleteHeader
+                  ? hiScoreUnlocked
+                    ? 'HI-SCORE BROKEN · SIGNAL LOCKED'
+                    : t.arcade.breakCompleteHeader
                   : `CAB ${CAB_NUMS[currentGameId]} · ${currentMeta.title}`}
               </h2>
             </div>
@@ -734,27 +799,27 @@ export const OrbitBreakModeModal: React.FC<OrbitBreakModeModalProps> = ({
 
         {/* Viewport-Fitted Non-Scrolling Cabinet Body */}
         <div className="flex min-h-0 flex-1 flex-col justify-between gap-1.5 overflow-hidden px-2 py-1.5 sm:gap-2 sm:px-3.5 sm:py-2">
-          {/* HUD Strip during active play */}
+          {/* HUD Strip during active full-cabinet play (tracks target hi-score -> Signal 1986) */}
           {phase === 'playing' && (
             <div className="flex shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 rounded-[7px] border border-[#223042] bg-[#060a12] px-2.5 py-1 font-mono text-[10px]">
               <div className="flex items-center gap-3">
                 <span className="font-bold tracking-[0.14em] text-[#f4cf8b]">
-                  {t.arcade.roundLabel} {roundIdx + 1}/3
+                  CAB {roundIdx + 1}/3
                 </span>
                 <span className="text-[#9ee0d8] tabular-nums">
                   {t.arcade.scoreLabel} {roundScore.toLocaleString()}
                 </span>
               </div>
               <div className="flex items-center gap-2.5">
-                <span className="text-[#dbe5f0] tabular-nums">
-                  {Math.ceil(timeLeft).toString().padStart(2, '0')}{t.arcade.leftSuffix}
+                <span className="text-[#f4cf8b] tabular-nums">
+                  HI-SCORE TARGET {currentTarget.toLocaleString()}
                 </span>
                 <button
                   type="button"
                   onClick={() => finalizeRound('skip')}
                   className="inline-flex items-center gap-1 rounded-[4px] border border-[#2c3c50] bg-[#0d1521] px-2 py-0.5 text-[9px] tracking-[0.1em] text-[#9fb2c7] uppercase transition hover:border-[#7ae6db]/60 hover:text-[#9ee0d8]"
                 >
-                  {t.arcade.skipBtn}
+                  {roundIdx >= 2 ? 'Summary' : t.arcade.skipBtn}
                   <FastForward className="h-3 w-3" />
                 </button>
               </div>
@@ -764,8 +829,8 @@ export const OrbitBreakModeModal: React.FC<OrbitBreakModeModalProps> = ({
                   style={{
                     width: `${progressPct}%`,
                     background:
-                      progressPct < 28
-                        ? 'linear-gradient(90deg,#e07b6b,#f4cf8b)'
+                      progressPct >= 75
+                        ? 'linear-gradient(90deg,#f4cf8b,#ffe49e)'
                         : 'linear-gradient(90deg,#5ce1d4,#f4cf8b)',
                   }}
                 />
@@ -807,7 +872,7 @@ export const OrbitBreakModeModal: React.FC<OrbitBreakModeModalProps> = ({
 
               {/* INTRO OVERLAY */}
               {phase === 'intro' && (
-                <div className="absolute inset-0 flex flex-col items-center justify-center bg-[#04070e]/78 px-4 py-3 text-center backdrop-blur-[2px]">
+                <div className="absolute inset-0 flex flex-col items-center justify-center bg-[#04070e]/88 px-4 py-3 text-center">
                   <p className="font-mono text-[10px] font-semibold tracking-[0.22em] text-[#7ae6db] uppercase">
                     {t.arcade.breakEyebrow}
                   </p>
@@ -818,14 +883,17 @@ export const OrbitBreakModeModal: React.FC<OrbitBreakModeModalProps> = ({
                     {t.arcade.breakSub}
                   </p>
 
-                  {/* Queued 3-Cabinet Lineup */}
+                  {/* Queued 3-Cabinet Full Lineup (tap any card to launch directly) */}
                   <div className="mt-3 grid w-full max-w-[600px] grid-cols-3 gap-1.5 sm:gap-2.5">
                     {activeTrio.games.map((gid, i) => {
                       const meta = ARCADE_CABINET_META[gid];
+                      const target = CABINET_TARGET_HISCORES[gid];
                       return (
-                        <div
+                        <button
                           key={`${gid}-${i}`}
-                          className="rounded-[7px] border border-[#2a3b4f] bg-[#09111c]/95 px-2 py-2 text-left sm:px-3"
+                          type="button"
+                          onClick={() => startBreakRun(trioIdx, i)}
+                          className="rounded-[7px] border border-[#2a3b4f] bg-[#09111c]/95 px-2 py-2 text-left transition hover:border-[#f4cf8b]/75 hover:bg-[#101a28] sm:px-3"
                         >
                           <span className="block font-mono text-[8px] font-bold tracking-[0.14em] text-[#7ae6db] sm:text-[9px]">
                             R{i + 1} · CAB {CAB_NUMS[gid]}
@@ -833,10 +901,10 @@ export const OrbitBreakModeModal: React.FC<OrbitBreakModeModalProps> = ({
                           <span className="mt-0.5 block truncate font-display text-xs font-bold text-[#fff2d4] sm:text-sm">
                             {meta.title}
                           </span>
-                          <span className="mt-0.5 hidden truncate font-mono text-[8px] text-[#8fa3b8] sm:block">
-                            {ROUND_DURATION_SEC}S QUICK ROUND
+                          <span className="mt-0.5 hidden truncate font-mono text-[8px] text-[#f4cf8b] sm:block">
+                            FULL · HI-SCORE {target}
                           </span>
-                        </div>
+                        </button>
                       );
                     })}
                   </div>
@@ -864,17 +932,17 @@ export const OrbitBreakModeModal: React.FC<OrbitBreakModeModalProps> = ({
 
               {/* INTERMISSION OVERLAY */}
               {phase === 'intermission' && (
-                <div className="absolute inset-0 flex flex-col items-center justify-center bg-[#04070e]/88 px-4 py-4 text-center backdrop-blur-[3px]">
+                <div className="absolute inset-0 flex flex-col items-center justify-center bg-[#04070e]/92 px-4 py-4 text-center">
                   <p className="font-mono text-[10px] font-semibold tracking-[0.2em] text-[#7ae6db] uppercase">
-                    {t.arcade.roundLabel} {roundIdx + 1}/3 · {t.arcade.roundComplete}
+                    CAB {CAB_NUMS[currentGameId]} · TARGET {currentTarget.toLocaleString()} PTS
                   </p>
                   <p className="mt-1 font-display text-3xl font-bold text-[#f4cf8b] tabular-nums sm:text-4xl">
-                    +{roundScore.toLocaleString()} PTS
+                    {roundScore.toLocaleString()} PTS
                   </p>
                   {nextMeta && nextGameId && (
                     <div className="mt-3 w-full max-w-[420px] rounded-[8px] border border-[#2a3b4f] bg-[#08101b] p-3">
                       <span className="font-mono text-[9px] font-bold tracking-[0.16em] text-[#f4cf8b] uppercase">
-                        {t.arcade.nextUp} · CAB {CAB_NUMS[nextGameId]}
+                        {t.arcade.nextUp} · CAB {CAB_NUMS[nextGameId]} · HI-SCORE {CABINET_TARGET_HISCORES[nextGameId]}
                       </span>
                       <p className="mt-0.5 font-display text-xl font-bold text-[#fff2d4]">
                         {nextMeta.title}
@@ -884,34 +952,53 @@ export const OrbitBreakModeModal: React.FC<OrbitBreakModeModalProps> = ({
                       </p>
                     </div>
                   )}
-                  <button
-                    type="button"
-                    onClick={advanceToNextRound}
-                    className="arcade-dome-btn-amber mt-3.5 inline-flex min-h-[42px] items-center gap-2 rounded-[8px] px-5 py-2 font-mono text-[10px] font-bold tracking-[0.16em] uppercase"
-                  >
-                    {t.arcade.nextCabinetBtn} ({intermissionLeft.toFixed(1)}s)
-                    <ArrowRight className="h-3.5 w-3.5" />
-                  </button>
+                  <div className="mt-3.5 flex flex-wrap items-center justify-center gap-2">
+                    <button
+                      type="button"
+                      onClick={retryCurrentRound}
+                      className="inline-flex min-h-[42px] items-center gap-1.5 rounded-[8px] border border-[#32465d] bg-[#0c1420] px-4 py-2 font-mono text-[10px] font-bold tracking-[0.12em] text-[#cbd5e1] uppercase transition hover:border-[#7ae6db] hover:text-[#9ee0d8]"
+                    >
+                      <RotateCcw className="h-3.5 w-3.5" />
+                      Retry
+                    </button>
+                    <button
+                      type="button"
+                      onClick={advanceToNextRound}
+                      className="arcade-dome-btn-amber inline-flex min-h-[42px] items-center gap-2 rounded-[8px] px-5 py-2 font-mono text-[10px] font-bold tracking-[0.16em] uppercase"
+                    >
+                      {t.arcade.nextCabinetBtn} ({intermissionLeft.toFixed(1)}s)
+                      <ArrowRight className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
                 </div>
               )}
 
-              {/* FINALE TRANSMISSION OVERLAY (FORWARDS TO DARK SERIES GAME) */}
+              {/* FINALE TRANSMISSION OVERLAY (AUTO-REDIRECTS ON HI-SCORE INTO DARK SERIES GAME) */}
               {phase === 'transmission' && (
-                <div className="absolute inset-0 flex flex-col items-center justify-center overflow-hidden bg-[#04070e]/92 px-3 py-2 text-center backdrop-blur-[3px] sm:px-5">
+                <div className="absolute inset-0 flex flex-col items-center justify-center overflow-hidden bg-[#04070e]/95 px-3 py-2 text-center sm:px-5">
                   <p className="font-mono text-[9px] font-semibold tracking-[0.2em] text-[#7ae6db] uppercase">
-                    {t.arcade.carrierLocked}
+                    {hiScoreUnlocked && hiScoreGameId
+                      ? `HI-SCORE PASSED ON ${ARCADE_CABINET_META[hiScoreGameId].title.toUpperCase()} · SIGNAL 1986 UNLOCKED`
+                      : t.arcade.carrierLocked}
                   </p>
                   <h3 className="arcade-marquee-title mt-0.5 font-display text-xl font-bold text-[#fff2d4] sm:text-3xl">
-                    {t.arcade.totalLabel}: {totalScore.toLocaleString()} PTS
+                    {hiScoreUnlocked
+                      ? `${roundScore.toLocaleString()} PTS · NEW HI-SCORE`
+                      : `${t.arcade.totalLabel}: ${totalScore.toLocaleString()} PTS`}
                   </h3>
 
                   <div className="mt-2 grid w-full max-w-[520px] grid-cols-3 gap-1.5 sm:gap-2">
                     {activeTrio.games.map((gid, i) => {
                       const row = results[i];
+                      const hit = row?.endedBy === 'hiscore';
                       return (
                         <div
                           key={`${gid}-res-${i}`}
-                          className="rounded-[6px] border border-[#26364a] bg-[#08101a] px-2 py-1 text-center sm:py-1.5"
+                          className={`rounded-[6px] border px-2 py-1 text-center sm:py-1.5 ${
+                            hit
+                              ? 'border-[#f4cf8b]/80 bg-[#1a1306]'
+                              : 'border-[#26364a] bg-[#08101a]'
+                          }`}
                         >
                           <span className="block font-mono text-[8px] tracking-[0.12em] text-[#7ae6db]">
                             R{i + 1} · CAB {CAB_NUMS[gid]}
@@ -921,6 +1008,7 @@ export const OrbitBreakModeModal: React.FC<OrbitBreakModeModalProps> = ({
                           </span>
                           <span className="block font-mono text-xs font-bold text-[#f4cf8b] tabular-nums">
                             {(row?.score ?? 0).toLocaleString()}
+                            {hit ? ' ★' : ` / ${CABINET_TARGET_HISCORES[gid]}`}
                           </span>
                         </div>
                       );
@@ -928,18 +1016,34 @@ export const OrbitBreakModeModal: React.FC<OrbitBreakModeModalProps> = ({
                   </div>
 
                   {/* Primary Forward CTA into overall DARK Series game */}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      playSfx(() => soundEngine.playArcadeCoin());
-                      onEnterMainGame();
-                    }}
-                    className="arcade-dome-btn-amber mt-2.5 inline-flex min-h-[40px] items-center justify-center gap-2 rounded-[8px] px-5 py-2 font-mono text-[10px] font-bold tracking-[0.15em] uppercase sm:min-h-[44px] sm:px-6 sm:text-[11px]"
-                  >
-                    <Radio className="h-3.5 w-3.5" />
-                    {hasSave ? t.arcade.continueMainBtn : t.arcade.enterMainBtn}
-                    <ArrowRight className="h-3.5 w-3.5" />
-                  </button>
+                  <div className="mt-2.5 flex flex-wrap items-center justify-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        cancelRedirect();
+                        playSfx(() => soundEngine.playArcadeCoin());
+                        onEnterMainGame();
+                      }}
+                      className="arcade-dome-btn-amber inline-flex min-h-[40px] items-center justify-center gap-2 rounded-[8px] px-5 py-2 font-mono text-[10px] font-bold tracking-[0.15em] uppercase sm:min-h-[44px] sm:px-6 sm:text-[11px]"
+                    >
+                      <Radio className="h-3.5 w-3.5" />
+                      {redirectLeft !== null
+                        ? `Entering Signal 1986 (${Math.ceil(redirectLeft)}s)…`
+                        : hasSave
+                        ? t.arcade.continueMainBtn
+                        : t.arcade.enterMainBtn}
+                      <ArrowRight className="h-3.5 w-3.5" />
+                    </button>
+                    {redirectLeft !== null && (
+                      <button
+                        type="button"
+                        onClick={cancelRedirect}
+                        className="inline-flex min-h-[40px] items-center justify-center rounded-[8px] border border-[#3a4f66] bg-[#0e1826] px-3.5 py-2 font-mono text-[10px] font-bold tracking-[0.12em] text-[#cbd5e1] uppercase transition hover:border-[#7ae6db] hover:text-[#9ee0d8] sm:min-h-[44px]"
+                      >
+                        Stay &amp; Shuffle
+                      </button>
+                    )}
+                  </div>
 
                   {/* Social initials + Share + Post Top 10 */}
                   <div className="mt-2 flex flex-wrap items-center justify-center gap-1.5">

@@ -223,7 +223,7 @@ export const DeveloperMediaStudioModal: React.FC<DeveloperMediaStudioModalProps>
 
   return (
     <div
-      className="fixed inset-0 z-[var(--z-media-studio)] flex items-center justify-center bg-black/85 p-3 sm:p-5 backdrop-blur-sm"
+      className="fixed inset-0 z-[var(--z-media-studio)] flex items-center justify-center bg-black/90 p-3 sm:p-5"
       role="dialog"
       aria-modal="true"
       aria-label="Developer Media Studio"

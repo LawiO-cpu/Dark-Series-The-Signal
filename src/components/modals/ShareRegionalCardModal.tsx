@@ -138,7 +138,7 @@ export function ShareRegionalCardModal({
       role="dialog"
       aria-modal="true"
       aria-label="Share Regional Stats Card"
-      className="fixed inset-0 z-[130] flex items-center justify-center bg-black/82 p-2.5 backdrop-blur-sm sm:p-5"
+      className="fixed inset-0 z-[130] flex items-center justify-center bg-black/88 p-2.5 sm:p-5"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}

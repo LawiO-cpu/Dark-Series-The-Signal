@@ -361,6 +361,7 @@ export default function App() {
   const [scrollToPuzzleSignal, setScrollToPuzzleSignal] = useState(0);
   const [toast, setToast] = useState<{ type: string; title: string; body: string } | null>(null);
   const [achievementQueue, setAchievementQueue] = useState<string[]>([]);
+  const [achievementToastPaused, setAchievementToastPaused] = useState(false);
   const [caption, setCaption] = useState<string | null>(null);
   const [unlockBanner, setUnlockBanner] = useState<{ title: string; text: string; action: () => void } | null>(null);
   const [unlockBannerVisible, setUnlockBannerVisible] = useState(false);
@@ -415,8 +416,27 @@ export default function App() {
     }, 240);
   }, []);
 
+  const modalBlocked =
+    pauseOpen ||
+    terminalOpen ||
+    assistOpen ||
+    searchOpen ||
+    scratchpadOpen ||
+    shortcutsOpen ||
+    recapOpen ||
+    landingSettingsOpen ||
+    ownerConsoleOpen ||
+    globalMapOpen ||
+    psychDebugOpen ||
+    mediaStudioOpen ||
+    signalRunTeaserOpen ||
+    breakModeOpen ||
+    puzzleFocus ||
+    mobileMoreOpen ||
+    Boolean(activeDreamSeq);
+
   useEffect(() => {
-    if (!unlockBanner) {
+    if (!unlockBanner || modalBlocked || achievementQueue.length > 0) {
       setUnlockBannerVisible(false);
       return;
     }
@@ -435,13 +455,13 @@ export default function App() {
       window.cancelAnimationFrame(enterRaf);
       window.clearTimeout(t);
     };
-  }, [unlockBanner, unlockBannerPaused, dismissUnlockBanner]);
+  }, [unlockBanner, unlockBannerPaused, modalBlocked, achievementQueue.length, dismissUnlockBanner]);
 
   useEffect(() => {
-    if (!toast) return;
+    if (!toast || modalBlocked || achievementQueue.length > 0 || Boolean(unlockBanner)) return;
     const t = window.setTimeout(() => setToast(null), 3200);
     return () => window.clearTimeout(t);
-  }, [toast]);
+  }, [toast, modalBlocked, achievementQueue.length, unlockBanner]);
 
   // Evaluate retroactive & multi-step achievements continuously
   useEffect(() => {
@@ -482,8 +502,8 @@ export default function App() {
   );
 
   useEffect(() => {
-    if (!activeAchievementDef) {
-      lastSoundedBadgeIdRef.current = null;
+    if (!activeAchievementDef || modalBlocked) {
+      if (!activeAchievementDef) lastSoundedBadgeIdRef.current = null;
       return;
     }
     if (lastSoundedBadgeIdRef.current !== activeAchievementDef.id) {
@@ -493,11 +513,12 @@ export default function App() {
         `Commendation unlocked: ${activeAchievementDef.title}`
       );
     }
+    if (achievementToastPaused) return;
     const t = window.setTimeout(() => {
       setAchievementQueue((q) => q.slice(1));
-    }, 4400);
+    }, 4600);
     return () => window.clearTimeout(t);
-  }, [activeAchievementDef]);
+  }, [activeAchievementDef, modalBlocked, achievementToastPaused]);
 
   useEffect(() => {
     soundEngine.setCaptionListener((txt) => {
@@ -965,25 +986,6 @@ export default function App() {
     setMobileMoreOpen(false);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }, []);
-
-  const modalBlocked =
-    pauseOpen ||
-    terminalOpen ||
-    assistOpen ||
-    searchOpen ||
-    scratchpadOpen ||
-    shortcutsOpen ||
-    recapOpen ||
-    landingSettingsOpen ||
-    ownerConsoleOpen ||
-    globalMapOpen ||
-    psychDebugOpen ||
-    mediaStudioOpen ||
-    signalRunTeaserOpen ||
-    breakModeOpen ||
-    puzzleFocus ||
-    mobileMoreOpen ||
-    Boolean(activeDreamSeq);
 
   // Keep canonical link, og:url, and share image URLs synced with the active deployment origin
   useEffect(() => {
@@ -3361,7 +3363,7 @@ export default function App() {
       <div className="scanline-overlay" aria-hidden="true" />
 
       {/* CLEAN 3-ZONE TOP BAR */}
-      <header className="sticky top-0 z-30 flex h-14 items-center justify-between gap-2 border-b border-[#1a222d] bg-[#07090d]/95 px-2.5 backdrop-blur-xs sm:gap-4 sm:px-6">
+      <header className="sticky top-0 z-30 flex h-14 items-center justify-between gap-2 border-b border-[#1a222d] bg-[#07090d]/97 px-2.5 sm:gap-4 sm:px-6">
         <button
           type="button"
           onClick={() => {
@@ -4597,7 +4599,7 @@ export default function App() {
       {/* PUZZLE FOCUS BACKDROP */}
       {puzzleFocus && (
         <div
-          className="fixed inset-0 z-40 bg-[#04060a]/85 backdrop-blur-xs"
+          className="fixed inset-0 z-40 bg-[#04060a]/88"
           onClick={() => setPuzzleFocus(false)}
           aria-hidden="true"
         />
@@ -4872,7 +4874,7 @@ export default function App() {
           type="button"
           onClick={() => setMediaStudioOpen(true)}
           title="Developer Media Studio (Ctrl/Cmd+Shift+M)"
-          className="fixed bottom-3 right-3 z-[60] hidden border border-amber-400/35 bg-[#070c14]/90 px-2.5 py-1 font-mono text-[10px] tracking-[0.16em] text-amber-300/90 uppercase backdrop-blur-sm transition hover:border-amber-400 hover:text-amber-100 md:inline-flex"
+          className="fixed bottom-3 right-3 z-[60] hidden border border-amber-400/35 bg-[#070c14]/94 px-2.5 py-1 font-mono text-[10px] tracking-[0.16em] text-amber-300/90 uppercase transition hover:border-amber-400 hover:text-amber-100 md:inline-flex"
         >
           Media Studio (Dev)
         </button>
@@ -4961,8 +4963,19 @@ export default function App() {
 
       {shortcutsOpen && <ShortcutHelpModal onClose={() => setShortcutsOpen(false)} />}
 
-      <OfflineIndicator />
-      <PWAUpdateToast />
+      <OfflineIndicator
+        compact={screen === 'game' && panel === 'storyPanel'}
+        hidden={modalBlocked}
+        raised={Boolean(screen === 'game' && bgTape && (panel !== 'storyPanel' || !cassetteOpen))}
+      />
+      <PWAUpdateToast
+        suppressed={
+          modalBlocked ||
+          Boolean(activeAchievementDef) ||
+          Boolean(unlockBanner) ||
+          (screen === 'game' && panel === 'storyPanel')
+        }
+      />
 
       {assistOpen && (
         <RescueAssistTray
@@ -5076,7 +5089,7 @@ export default function App() {
       {screen === 'game' && bgTape && (panel !== 'storyPanel' || !cassetteOpen) && (
         <aside
           aria-label="Pinned cassette mini-player"
-          className="safe-bottom-toast fixed inset-x-2.5 z-[55] flex items-center gap-2 border border-[#493b25] bg-[#0e1116]/96 px-2.5 py-2 shadow-xl backdrop-blur-xs sm:inset-x-auto sm:left-4 sm:max-w-xs sm:gap-2.5 sm:px-3"
+          className="safe-bottom-toast fixed inset-x-2.5 z-[55] flex items-center gap-2 border border-[#493b25] bg-[#0e1116]/97 px-2.5 py-2 shadow-xl sm:inset-x-auto sm:left-4 sm:max-w-xs sm:gap-2.5 sm:px-3"
         >
           <Disc
             className={`h-4 w-4 shrink-0 ${
@@ -5132,30 +5145,35 @@ export default function App() {
         </aside>
       )}
 
-      {/* ACHIEVEMENT UNLOCK CELEBRATION */}
-      {activeAchievementDef && (
+      {/* ACHIEVEMENT UNLOCK CELEBRATION (deferred while modals are active) */}
+      {activeAchievementDef && !modalBlocked && (
         <AchievementUnlockToast
           badge={activeAchievementDef}
           queueRemaining={Math.max(0, achievementQueue.length - 1)}
+          onPauseChange={setAchievementToastPaused}
           onInspectHall={() => {
+            setAchievementToastPaused(false);
             setAchievementQueue([]);
             if (screen !== 'game') {
               setScreen('game');
             }
             selectPanel('achievementsPanel');
           }}
-          onDismiss={() => setAchievementQueue((q) => q.slice(1))}
+          onDismiss={() => {
+            setAchievementToastPaused(false);
+            setAchievementQueue((q) => q.slice(1));
+          }}
         />
       )}
 
-      {/* FEEDBACK TOAST (suppressed while Achievement celebration is active to avoid overlapping banners) */}
-      {toast && !activeAchievementDef && (
+      {/* FEEDBACK TOAST (non-blocking, suppressed during modals or higher-priority notices) */}
+      {toast && !modalBlocked && !activeAchievementDef && !unlockBanner && (
         <div
           className={`${
             screen === 'game' && bgTape && (panel !== 'storyPanel' || !cassetteOpen)
               ? 'safe-bottom-toast-raised'
               : 'safe-bottom-toast'
-          } toast-settle-in fixed inset-x-3 z-[60] border border-[#232f40] border-l-2 bg-[#0c1118]/97 px-3.5 py-2.5 shadow-xl sm:inset-x-auto sm:right-4 sm:max-w-xs sm:px-4 sm:py-3 ${
+          } toast-settle-in pointer-events-none fixed inset-x-3 z-[60] border border-[#232f40] border-l-2 bg-[#0c1118]/97 px-3.5 py-2.5 shadow-xl sm:inset-x-auto sm:right-4 sm:max-w-xs sm:px-4 sm:py-3 ${
             /ANOMALY|PARADOX|ECHO|STATIC/i.test(toast.type)
               ? 'border-l-[#d86655]'
               : /SOLVED|CONFIRMED|UNLOCK/i.test(toast.type)
@@ -5172,17 +5190,13 @@ export default function App() {
           <span className="block text-xs leading-snug text-[#9fb0c2]">{toast.body}</span>
         </div>
       )}
-      {/* FLOATING POP-IN / POP-OUT INVESTIGATION TOOL TOAST (zero layout shift, auto-dismisses, pauses on hover) */}
-      {unlockBanner && (
+      {/* FLOATING POP-IN / POP-OUT INVESTIGATION TOOL TOAST (below modals, non-blocking body) */}
+      {unlockBanner && !modalBlocked && !activeAchievementDef && (
         <div
           role="status"
           aria-live="polite"
-          onMouseEnter={() => setUnlockBannerPaused(true)}
-          onMouseLeave={() => setUnlockBannerPaused(false)}
-          onFocus={() => setUnlockBannerPaused(true)}
-          onBlur={() => setUnlockBannerPaused(false)}
-          className={`fixed top-[58px] right-3 z-[85] w-[min(23rem,calc(100vw-1.5rem))] border border-[#d99b43]/70 border-l-2 border-l-[#eab867] bg-[#120f0a]/97 px-3.5 py-2.5 shadow-[0_14px_36px_rgba(0,0,0,0.75)] transition-all duration-200 ease-out sm:right-4 ${
-            unlockBannerVisible ? 'translate-y-0 scale-100 opacity-100' : '-translate-y-3 scale-[0.98] opacity-0 pointer-events-none'
+          className={`pointer-events-none fixed top-[58px] right-3 z-[62] w-[min(23rem,calc(100vw-1.5rem))] border border-[#d99b43]/70 border-l-2 border-l-[#eab867] bg-[#120f0a]/97 px-3.5 py-2.5 shadow-[0_14px_36px_rgba(0,0,0,0.75)] transition-all duration-200 ease-out sm:right-4 ${
+            unlockBannerVisible ? 'translate-y-0 scale-100 opacity-100' : '-translate-y-3 scale-[0.98] opacity-0'
           }`}
         >
           <div className="flex items-start justify-between gap-2.5">
@@ -5198,8 +5212,12 @@ export default function App() {
             <button
               type="button"
               onClick={dismissUnlockBanner}
+              onMouseEnter={() => setUnlockBannerPaused(true)}
+              onMouseLeave={() => setUnlockBannerPaused(false)}
+              onFocus={() => setUnlockBannerPaused(true)}
+              onBlur={() => setUnlockBannerPaused(false)}
               aria-label="Dismiss"
-              className="shrink-0 p-1 text-[#939fae] hover:text-[#f0f4f8]"
+              className="pointer-events-auto shrink-0 p-1 text-[#939fae] hover:text-[#f0f4f8]"
             >
               <X className="h-3.5 w-3.5" />
             </button>
@@ -5211,7 +5229,11 @@ export default function App() {
             <button
               type="button"
               onClick={unlockBanner.action}
-              className="border border-[#d99b43] bg-[#1e170c] px-3 py-1 font-mono text-[11px] font-medium text-[#f7dfad] transition-colors hover:bg-[#d99b43] hover:text-[#07090d]"
+              onMouseEnter={() => setUnlockBannerPaused(true)}
+              onMouseLeave={() => setUnlockBannerPaused(false)}
+              onFocus={() => setUnlockBannerPaused(true)}
+              onBlur={() => setUnlockBannerPaused(false)}
+              className="pointer-events-auto border border-[#d99b43] bg-[#1e170c] px-3 py-1 font-mono text-[11px] font-medium text-[#f7dfad] transition-colors hover:bg-[#d99b43] hover:text-[#07090d]"
             >
               Open
             </button>

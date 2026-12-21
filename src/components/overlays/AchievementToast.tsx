@@ -8,11 +8,13 @@ export function AchievementUnlockToast({
   queueRemaining,
   onInspectHall,
   onDismiss,
+  onPauseChange,
 }: {
   badge: AchievementDef;
   queueRemaining: number;
   onInspectHall: () => void;
   onDismiss: () => void;
+  onPauseChange?: (paused: boolean) => void;
 }) {
   const meta = ACHIEVEMENT_TIER_META[badge.tier];
 
@@ -20,7 +22,7 @@ export function AchievementUnlockToast({
     <aside
       role="status"
       aria-live="polite"
-      className={`fixed inset-x-3 top-[calc(env(safe-area-inset-top,0px)+3.85rem)] z-[64] border bg-[#0b1017]/98 p-3 shadow-2xl backdrop-blur-sm transition-all sm:inset-x-auto sm:top-16 sm:right-4 sm:w-[376px] sm:p-4 ${meta.borderClass}`}
+      className={`pointer-events-none fixed inset-x-3 top-[calc(env(safe-area-inset-top,0px)+3.85rem)] z-[64] border bg-[#0b1017]/97 p-3 shadow-2xl transition-all sm:inset-x-auto sm:top-16 sm:right-4 sm:w-[376px] sm:p-4 ${meta.borderClass}`}
       style={{
         boxShadow: `0 18px 42px rgba(0, 0, 0, 0.72), 0 0 24px ${meta.glowRgba}`,
       }}
@@ -50,8 +52,12 @@ export function AchievementUnlockToast({
             <button
               type="button"
               onClick={onDismiss}
+              onMouseEnter={() => onPauseChange?.(true)}
+              onMouseLeave={() => onPauseChange?.(false)}
+              onFocus={() => onPauseChange?.(true)}
+              onBlur={() => onPauseChange?.(false)}
               aria-label="Dismiss badge notification"
-              className="-mt-2 -mr-2 inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center text-[#8c9bae] touch-manipulation hover:text-[#f0f4f8] sm:-mt-1 sm:-mr-1 sm:min-h-[30px] sm:min-w-[30px]"
+              className="pointer-events-auto -mt-2 -mr-2 inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center text-[#8c9bae] touch-manipulation hover:text-[#f0f4f8] sm:-mt-1 sm:-mr-1 sm:min-h-[30px] sm:min-w-[30px]"
             >
               <X className="h-3.5 w-3.5" />
             </button>
@@ -79,7 +85,11 @@ export function AchievementUnlockToast({
             <button
               type="button"
               onClick={onInspectHall}
-              className="-mr-2 inline-flex min-h-[38px] items-center gap-1 px-2 whitespace-nowrap text-[#f7cf80] touch-manipulation hover:underline sm:mr-0 sm:min-h-[28px] sm:px-0"
+              onMouseEnter={() => onPauseChange?.(true)}
+              onMouseLeave={() => onPauseChange?.(false)}
+              onFocus={() => onPauseChange?.(true)}
+              onBlur={() => onPauseChange?.(false)}
+              className="pointer-events-auto -mr-2 inline-flex min-h-[38px] items-center gap-1 px-2 whitespace-nowrap text-[#f7cf80] touch-manipulation hover:underline sm:mr-0 sm:min-h-[28px] sm:px-0"
             >
               View Hall
               <ArrowUpRight className="h-3 w-3" />

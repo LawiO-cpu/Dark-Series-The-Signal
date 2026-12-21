@@ -1073,7 +1073,7 @@ export function OwnerTelemetryModal({ onClose }: { onClose: () => void }) {
 
   return (
     <div
-      className="modal-safe-pad fixed inset-0 z-[70] flex items-center justify-center overflow-y-auto bg-[#04060a]/92 backdrop-blur-sm"
+      className="modal-safe-pad fixed inset-0 z-[70] flex items-center justify-center overflow-y-auto bg-[#04060a]/95"
       role="dialog"
       aria-modal="true"
       aria-labelledby="ownerTelemetryTitle"

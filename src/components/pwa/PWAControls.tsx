@@ -116,7 +116,7 @@ export function PWAInstallButton({ compact = false }: { compact?: boolean }) {
         </button>
         {showGuide && (
           <div
-            className="modal-safe-pad fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-[#04060a]/85 backdrop-blur-xs"
+            className="modal-safe-pad fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-[#04060a]/90"
             role="dialog"
             aria-modal="true"
             aria-labelledby="iosInstallTitle"
@@ -163,23 +163,41 @@ export function PWAInstallButton({ compact = false }: { compact?: boolean }) {
   return null;
 }
 
-export function OfflineIndicator() {
+export function OfflineIndicator({
+  compact = false,
+  hidden = false,
+  raised = false,
+}: {
+  compact?: boolean;
+  hidden?: boolean;
+  raised?: boolean;
+}) {
   const isOnline = useOnlineStatus();
-  if (isOnline) return null;
+  if (isOnline || hidden) return null;
 
   return (
     <div
       role="status"
-      style={{ bottom: 'calc(4rem + env(safe-area-inset-bottom, 0px))' }}
-      className="fixed inset-x-3 z-50 flex max-w-[calc(100vw-1.5rem)] items-center gap-2 border border-[#d99b43]/70 bg-[#141008]/95 px-3 py-1.5 font-mono text-[11px] text-[#eab867] shadow-lg sm:inset-x-auto sm:right-4 lg:bottom-4!"
+      style={{
+        bottom: raised
+          ? 'calc(6.5rem + env(safe-area-inset-bottom, 0px))'
+          : 'calc(0.75rem + env(safe-area-inset-bottom, 0px))',
+      }}
+      className={`pointer-events-none fixed left-3 z-50 flex items-center gap-1.5 border border-[#d99b43]/60 bg-[#141008]/95 font-mono text-[#eab867] shadow-lg ${
+        compact
+          ? 'px-2 py-1 text-[10px] tracking-wider'
+          : 'max-w-[calc(100vw-1.5rem)] px-3 py-1.5 text-[11px]'
+      }`}
     >
-      <WifiOff className="h-3.5 w-3.5 shrink-0" />
-      <span className="truncate">OFFLINE MODE · Local save &amp; cache active</span>
+      <WifiOff className="h-3 w-3 shrink-0" />
+      <span className="truncate">
+        {compact ? 'OFFLINE' : 'OFFLINE MODE · Local save & cache active'}
+      </span>
     </div>
   );
 }
 
-export function PWAUpdateToast() {
+export function PWAUpdateToast({ suppressed = false }: { suppressed?: boolean }) {
   const [waitingWorker, setWaitingWorker] = useState<ServiceWorker | null>(null);
   const [dismissed, setDismissed] = useState(false);
 
@@ -222,14 +240,14 @@ export function PWAUpdateToast() {
     };
   }, []);
 
-  if (!waitingWorker || dismissed) return null;
+  if (!waitingWorker || dismissed || suppressed) return null;
 
   return (
     <div
       role="status"
       aria-live="polite"
       style={{ top: 'calc(4rem + env(safe-area-inset-top, 0px))' }}
-      className="fixed inset-x-3 z-[61] flex max-w-[calc(100vw-1.5rem)] flex-wrap items-center gap-2 border border-[#70c7c4]/80 bg-[#081519]/98 px-3 py-2 font-mono text-[11px] text-[#d8f3f1] shadow-xl sm:left-auto sm:right-4 sm:gap-2.5 sm:px-3.5"
+      className="pointer-events-none fixed inset-x-3 z-[61] flex max-w-[calc(100vw-1.5rem)] flex-wrap items-center gap-2 border border-[#70c7c4]/80 bg-[#081519]/97 px-3 py-2 font-mono text-[11px] text-[#d8f3f1] shadow-xl sm:left-auto sm:right-4 sm:gap-2.5 sm:px-3.5"
     >
       <span>NEW SIGNAL BUILD READY</span>
       <button
@@ -238,7 +256,7 @@ export function PWAUpdateToast() {
           waitingWorker.postMessage({ type: 'SKIP_WAITING' });
           window.setTimeout(() => window.location.reload(), 180);
         }}
-        className="border border-[#70c7c4] bg-[#70c7c4]/20 px-2.5 py-0.5 text-[10px] font-semibold text-[#ffffff] hover:bg-[#70c7c4] hover:text-[#07090d]"
+        className="pointer-events-auto border border-[#70c7c4] bg-[#70c7c4]/20 px-2.5 py-0.5 text-[10px] font-semibold text-[#ffffff] hover:bg-[#70c7c4] hover:text-[#07090d]"
       >
         Refresh
       </button>
@@ -246,7 +264,7 @@ export function PWAUpdateToast() {
         type="button"
         onClick={() => setDismissed(true)}
         aria-label="Dismiss update notice"
-        className="p-0.5 text-[#9fb0c2] hover:text-[#ffffff]"
+        className="pointer-events-auto p-0.5 text-[#9fb0c2] hover:text-[#ffffff]"
       >
         <X className="h-3.5 w-3.5" />
       </button>

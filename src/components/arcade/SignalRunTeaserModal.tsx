@@ -1416,7 +1416,7 @@ export const SignalRunTeaserModal: React.FC<SignalRunTeaserModalProps> = ({
 
   return (
     <div
-      className="modal-safe-pad fixed inset-0 z-[var(--z-modal)] flex items-center justify-center overflow-y-auto bg-[#020408]/92 backdrop-blur-sm"
+      className="modal-safe-pad fixed inset-0 z-[var(--z-modal)] flex items-center justify-center overflow-y-auto bg-[#020408]/95"
       role="dialog"
       aria-modal="true"
       aria-label="Signal Runner — 3-Round Preview"

@@ -837,7 +837,7 @@ export type ArcadeTelemetryPayload =
       kind: 'break_round';
       trioId?: string;
       gameId: string;
-      endedBy: 'timer' | 'gameover' | 'skip';
+      endedBy: 'timer' | 'gameover' | 'skip' | 'hiscore';
       score: number;
       cycle?: number;
     }

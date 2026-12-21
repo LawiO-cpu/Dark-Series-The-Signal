@@ -205,9 +205,6 @@ export default defineConfig(() => {
             if (norm.includes('/src/components/arcade/')) {
               return 'feature-arcade';
             }
-            if (norm.includes('/src/components/visuals/')) {
-              return 'feature-visuals';
-            }
             return undefined;
           },
         },

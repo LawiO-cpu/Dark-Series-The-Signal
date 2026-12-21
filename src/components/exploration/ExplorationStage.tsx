@@ -2411,7 +2411,7 @@ export function ExplorationStage({
       {gamepadNotice && (
         <div
           role="status"
-          className="pointer-events-none absolute left-1/2 top-16 z-40 -translate-x-1/2 border border-[#3d4d64] bg-[#080c12]/94 px-3.5 py-1.5 font-mono text-[11px] text-[#f7dfad] shadow-lg"
+          className="pointer-events-none absolute left-1/2 bottom-20 z-40 max-w-[calc(100%-1.5rem)] -translate-x-1/2 border border-[#3d4d64] bg-[#080c12]/94 px-3.5 py-1.5 font-mono text-[11px] text-[#f7dfad] shadow-lg sm:bottom-5"
         >
           {gamepadNotice}
         </div>
@@ -2673,7 +2673,11 @@ export function ExplorationStage({
 
       {/* NON-BLOCKING EVIDENCE TOAST */}
       {stageToast && overlay === 'none' && (
-        <div className="pointer-events-none absolute top-16 left-3 z-35 max-w-sm">
+        <div
+          className={`pointer-events-none absolute left-3 z-35 max-w-[min(22rem,calc(100%-1.5rem))] ${
+            temporalCompareEra !== null ? 'top-[8.25rem] sm:top-[6.75rem]' : 'top-16'
+          }`}
+        >
           <EvidenceToast toast={stageToast} onDismiss={() => setStageToast(null)} />
         </div>
       )}

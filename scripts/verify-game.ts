@@ -3564,7 +3564,10 @@ test('v1.47.0 The Invisible Details — SIGNAL RUNNER teaser match, micro-intera
 
   // 4. App feedback toast suppresses overlap during achievement celebrations
   const appSrc = fs.readFileSync(path.join(root, 'src/App.tsx'), 'utf8');
-  assert.ok(appSrc.includes('{toast && !activeAchievementDef && ('), 'Toast must not overlap achievement banner');
+  assert.ok(
+    appSrc.includes('{toast && !modalBlocked && !activeAchievementDef && !unlockBanner && ('),
+    'Toast must not overlap modals, achievement banners, or unlock banners'
+  );
 
   // 5. All 6 canonical endings have distinct cinematography entries & Credits modal exists
   const landingSrc = fs.readFileSync(path.join(root, 'src/components/screens/LandingAndMeta.tsx'), 'utf8');
@@ -5009,6 +5012,9 @@ test('Arcade Telemetry — Sample cabinet, Break Mode trios, per-cabinet rounds,
 
   assert.ok(sampleSrc.includes("kind: 'sample_open'") && sampleSrc.includes("kind: 'sample_round'"));
   assert.ok(breakSrc.includes("kind: 'break_open'") && breakSrc.includes("kind: 'break_start'") && breakSrc.includes("kind: 'break_round'") && breakSrc.includes("kind: 'break_trio_complete'"));
+  assert.ok(!breakSrc.includes('ROUND_DURATION_SEC'), 'Landing Orbit Arcade should launch full cabinets without a timer cap');
+  assert.ok(breakSrc.includes('CABINET_TARGET_HISCORES') && breakSrc.includes("finalizeRound('hiscore', hud.score)"), 'Passing hi-score must trigger redirect flow');
+  assert.ok(breakSrc.includes('BREAK_TRIOS') && breakSrc.includes('shuffleLineup'), '3-game shuffle option must remain available');
   assert.ok(arcadeSrc.includes("kind: 'cabinet_open'") && arcadeSrc.includes("kind: 'cabinet_round'"));
   assert.ok(serverSrc.includes('applyArcadeTelemetryEvent') && serverSrc.includes('resetArcadeBreakdown'));
   assert.ok(modalSrc.includes('Orbit Arcade &amp; Instant Play') && modalSrc.includes('expressStats?.arcadePlayed'));

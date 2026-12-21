@@ -67,7 +67,7 @@ export const CreditsModal: React.FC<CreditsModalProps> = ({ isOpen, onClose }) =
 
   return (
     <div
-      className="modal-safe-pad fixed inset-0 z-[var(--z-modal)] flex items-center justify-center bg-black/82 backdrop-blur-sm"
+      className="modal-safe-pad fixed inset-0 z-[var(--z-modal)] flex items-center justify-center bg-black/90"
       role="dialog"
       aria-modal="true"
       aria-label="Credits and Licensing"

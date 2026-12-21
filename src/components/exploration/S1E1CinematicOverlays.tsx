@@ -896,7 +896,7 @@ export function EvidenceToast({ toast, onDismiss }: EvidenceToastProps) {
       data-stage-ui="true"
       role="status"
       aria-live="polite"
-      className="pointer-events-auto flex items-center justify-between gap-3 border border-[#d99b43]/65 bg-[#090e15]/96 px-3.5 py-2 shadow-xl"
+      className="pointer-events-none flex items-center justify-between gap-3 border border-[#d99b43]/65 bg-[#090e15]/96 px-3.5 py-2 shadow-xl"
     >
       <div className="flex items-center gap-2 min-w-0">
         <Sparkles className="h-3.5 w-3.5 shrink-0 text-[#eab867]" />
@@ -911,7 +911,7 @@ export function EvidenceToast({ toast, onDismiss }: EvidenceToastProps) {
         type="button"
         onClick={onDismiss}
         aria-label="Dismiss notification"
-        className="shrink-0 p-1 text-[#8fa0b3] hover:text-[#f0f4f8]"
+        className="pointer-events-auto shrink-0 p-1 text-[#8fa0b3] hover:text-[#f0f4f8]"
       >
         <X className="h-3.5 w-3.5" />
       </button>

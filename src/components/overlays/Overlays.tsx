@@ -118,7 +118,7 @@ export function LandingSettingsModal({
 
   return (
     <div
-      className="modal-safe-pad fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-[#04060a]/85 backdrop-blur-xs"
+      className="modal-safe-pad fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-[#04060a]/90"
       role="dialog"
       aria-modal="true"
       aria-labelledby="landingSettingsTitle"
@@ -661,7 +661,7 @@ export function ReturnRecapModal({
 
   return (
     <div
-      className="modal-safe-pad fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-[#04060a]/88 backdrop-blur-xs"
+      className="modal-safe-pad fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-[#04060a]/92"
       role="dialog"
       aria-modal="true"
       aria-labelledby="returnRecapTitle"
@@ -839,7 +839,7 @@ export function PauseOverlay({
 
   return (
     <div
-      className="modal-safe-pad fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-[#04060a]/88 backdrop-blur-xs"
+      className="modal-safe-pad fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-[#04060a]/92"
       role="dialog"
       aria-modal="true"
       aria-labelledby="pauseTitle"
@@ -1459,7 +1459,7 @@ export function SignalOsOverlay({
 
   return (
     <div
-      className="modal-safe-pad fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-[#030507]/88 backdrop-blur-xs"
+      className="modal-safe-pad fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-[#030507]/92"
       role="dialog"
       aria-modal="true"
       aria-labelledby="signalOsTitle"
@@ -1694,7 +1694,7 @@ export function RescueAssistTray({
 
   return (
     <div
-      className="modal-safe-pad fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-[#04060a]/84 backdrop-blur-xs"
+      className="modal-safe-pad fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-[#04060a]/90"
       role="dialog"
       aria-modal="true"
       aria-labelledby="rescueTitle"
