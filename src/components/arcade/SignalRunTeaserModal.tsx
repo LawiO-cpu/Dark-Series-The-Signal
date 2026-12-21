@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { useGamepad } from '../../hooks/useGamepad';
 import { soundEngine } from '../../audio/soundEngine';
+import { trackArcadeEvent } from '../../telemetry/telemetryClient';
 import {
   buildArcadeShareUrl,
   fetchArcadeLeaderboard,
@@ -208,11 +209,21 @@ export const SignalRunTeaserModal: React.FC<SignalRunTeaserModalProps> = ({
   const [globalError, setGlobalError] = useState<string | null>(null);
   const [globalLoading, setGlobalLoading] = useState(false);
 
+  const openTrackedRef = useRef(false);
+  const roundReportedRef = useRef(false);
+
   useEffect(() => {
     if (typeof window !== 'undefined' && isOpen) {
       setBestScore(readBestScore());
       setInitials(loadArcadeInitials());
       setMuted(!audioEnabled && !soundEngine.isEnabled());
+      if (!openTrackedRef.current) {
+        openTrackedRef.current = true;
+        trackArcadeEvent({ kind: 'sample_open' });
+      }
+    } else if (!isOpen) {
+      openTrackedRef.current = false;
+      roundReportedRef.current = false;
     }
   }, [isOpen, audioEnabled]);
 
@@ -425,6 +436,7 @@ export const SignalRunTeaserModal: React.FC<SignalRunTeaserModalProps> = ({
     setHudTimeLeft(ROUNDS[0].durationSec);
     setIsNewBest(false);
     setRoundFlash(`ROUND 1 · ${ROUNDS[0].timeLabel} · ${ROUNDS[0].location}`);
+    roundReportedRef.current = false;
     setPhase('playing');
     playSfx('coin');
     window.setTimeout(() => setRoundFlash(null), 1600);
@@ -620,6 +632,10 @@ export const SignalRunTeaserModal: React.FC<SignalRunTeaserModalProps> = ({
             }
             return prev;
           });
+          if (!roundReportedRef.current) {
+            roundReportedRef.current = true;
+            trackArcadeEvent({ kind: 'sample_round', reason: 'cleared', score: s.score });
+          }
           setPhase('transmission');
           if (beatBest) playSfx('newBest');
           else playTransmissionChord();
@@ -772,6 +788,10 @@ export const SignalRunTeaserModal: React.FC<SignalRunTeaserModalProps> = ({
               }
               return prev;
             });
+            if (!roundReportedRef.current) {
+              roundReportedRef.current = true;
+              trackArcadeEvent({ kind: 'sample_round', reason: 'static_hit', score: s.score });
+            }
             setPhase('transmission');
             if (beatBest) playSfx('newBest');
             else playTransmissionChord();
@@ -1786,6 +1806,14 @@ export const SignalRunTeaserModal: React.FC<SignalRunTeaserModalProps> = ({
                         }
                         return prev;
                       });
+                      if (!roundReportedRef.current) {
+                        roundReportedRef.current = true;
+                        trackArcadeEvent({
+                          kind: 'sample_round',
+                          reason: 'skipped',
+                          score: simRef.current.score,
+                        });
+                      }
                       setPhase('transmission');
                       playTransmissionChord();
                     }}

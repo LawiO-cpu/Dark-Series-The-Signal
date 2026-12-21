@@ -1092,15 +1092,13 @@ export function LandingGeographyPanel({
   const activeSet = surfaceScope === 'landing' ? landingGeo : allGeo;
   const activeRecord = activeSet[geoDimension] ?? {};
 
-  const barItems = useMemo(
-    () =>
-      Object.entries(activeRecord)
-        .sort((a, b) => b[1] - a[1])
-        .slice(0, 10),
+  const allEntries = useMemo(
+    () => Object.entries(activeRecord).sort((a, b) => b[1] - a[1]),
     [activeRecord],
   );
+  const barItems = useMemo(() => allEntries.slice(0, 10), [allEntries]);
   const maxBar = useMemo(() => Math.max(1, ...barItems.map(([, v]) => v)), [barItems]);
-  const totalCount = useMemo(() => barItems.reduce((s, [, v]) => s + v, 0), [barItems]);
+  const totalCount = useMemo(() => allEntries.reduce((s, [, v]) => s + v, 0), [allEntries]);
 
   const conversionRows =
     convLevel === 'region' ? landingGeo.conversionByRegion : landingGeo.conversionByCountry;
@@ -1194,7 +1192,9 @@ export function LandingGeographyPanel({
                 : 'Macro-Region'}
             </span>
             <span className="font-mono text-[10px] tabular-nums text-[#8f9cab]">
-              {totalCount} located
+              {allEntries.length > 10
+                ? `Top 10 of ${allEntries.length} · ${totalCount} located`
+                : `${totalCount} located`}
             </span>
           </div>
 

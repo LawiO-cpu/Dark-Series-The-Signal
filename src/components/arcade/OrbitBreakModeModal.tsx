@@ -19,6 +19,7 @@ import {
 import { ARCADE_CABINET_META } from '../../data/world';
 import type { ArcadeGameId } from '../../types/game';
 import { soundEngine } from '../../audio/soundEngine';
+import { trackArcadeEvent } from '../../telemetry/telemetryClient';
 import { useGamepad } from '../../hooks/useGamepad';
 import {
   createArcadeEngine,
@@ -204,6 +205,16 @@ export const OrbitBreakModeModal: React.FC<OrbitBreakModeModalProps> = ({
     reducedMotionRef.current = reducedMotion;
   }, [reducedMotion]);
 
+  const breakOpenTrackedRef = useRef(false);
+  useEffect(() => {
+    if (isOpen && !breakOpenTrackedRef.current) {
+      breakOpenTrackedRef.current = true;
+      trackArcadeEvent({ kind: 'break_open', trioId: activeTrio.id });
+    } else if (!isOpen) {
+      breakOpenTrackedRef.current = false;
+    }
+  }, [isOpen, activeTrio.id]);
+
   const playSfx = useCallback((fn: () => void) => {
     if (mutedRef.current) return;
     if (soundEngine.isEnabled()) fn();
@@ -236,7 +247,21 @@ export const OrbitBreakModeModal: React.FC<OrbitBreakModeModalProps> = ({
       setResults(nextResults);
       setRoundScore(finalScore);
 
+      trackArcadeEvent({
+        kind: 'break_round',
+        trioId: activeTrio.id,
+        gameId: gId,
+        endedBy,
+        score: finalScore,
+      });
+
       if (roundIdxRef.current >= 2) {
+        const sumScore = nextResults.reduce((acc, r) => acc + r.score, 0);
+        trackArcadeEvent({
+          kind: 'break_trio_complete',
+          trioId: activeTrio.id,
+          totalScore: sumScore,
+        });
         playSfx(() => soundEngine.playArcadeNewBest());
         setPostMsg(null);
         setShareMsg(null);
@@ -248,7 +273,7 @@ export const OrbitBreakModeModal: React.FC<OrbitBreakModeModalProps> = ({
         setPhase('intermission');
       }
     },
-    [activeTrio.games, playSfx]
+    [activeTrio.games, activeTrio.id, playSfx]
   );
 
   const mountRound = useCallback(
@@ -273,12 +298,17 @@ export const OrbitBreakModeModal: React.FC<OrbitBreakModeModalProps> = ({
       setTimeLeft(ROUND_DURATION_SEC);
       setCoinSeq((n) => n + 1);
       setPhase('playing');
+      trackArcadeEvent({
+        kind: 'break_start',
+        trioId: activeTrio.id,
+        gameId,
+      });
       // Give Breakout/Pong/etc. an immediate clean launch pulse so break rounds feel snappy
       if (gameId === 'breakout') {
         eng.onKeyPress('action');
       }
     },
-    []
+    [activeTrio.id]
   );
 
   const startBreakRun = useCallback(

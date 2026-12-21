@@ -2,6 +2,7 @@ import {
   formatRegionKey,
   getCountryName,
   getMacroRegion,
+  isGenericRelayHub,
   resolveReadableRegion,
   roundCoarseCoord,
 } from '../data/geoHubs';
@@ -11,6 +12,11 @@ import type {
   HourlyActivitySlot,
   TimeSeriesBucket,
 } from '../components/modals/TelemetryCharts';
+import {
+  applyArcadeTelemetryEvent,
+  createEmptyArcadeBreakdown,
+  type ArcadeTelemetryBreakdown,
+} from './arcadeTelemetry';
 
 export type HistoricalRangePreset = '12h' | '24h' | '7d' | '30d' | '90d' | 'all' | 'custom';
 export type TimeGranularity = 'hourly' | 'daily' | 'weekly';
@@ -312,6 +318,18 @@ export interface SessionGeoSummary {
   macroRegion?: string;
 }
 
+export interface CloudGeoDiagnostics {
+  totalSessions: number;
+  locatedSessions: number;
+  missingGeoSessions: number;
+  geoCoveragePct: number;
+  genericFallbackSessions: number;
+  matchedWorldSignals: number;
+  unmatchedWorldSignals: number;
+  upgradedFromBeaconSessions: number;
+  untaggedLegacyLandingBeacons: number;
+}
+
 export interface AggregatedCloudTelemetry {
   uniqueVisitors: number;
   newVisitors: number;
@@ -338,7 +356,9 @@ export interface AggregatedCloudTelemetry {
   macroRegions: Record<string, number>;
   landingGeo: LandingGeoSummary;
   sessionGeoById: Record<string, SessionGeoSummary>;
+  geoDiagnostics: CloudGeoDiagnostics;
   arcade: Record<string, number>;
+  arcadeBreakdown: ArcadeTelemetryBreakdown;
   sharesByEpisode: Record<string, number>;
   shareMethods: Record<string, number>;
   sharedEpReferrals: Record<string, number>;
@@ -361,6 +381,7 @@ export function aggregateCloudTelemetry(
   const referrers: Record<string, number> = {};
   const channels: Record<string, number> = {};
   const arcade: Record<string, number> = {};
+  const arcadeBreakdown = createEmptyArcadeBreakdown();
   const cycles: Record<string, number> = {};
   const sharesByEpisode: Record<string, number> = {};
   const shareMethods: Record<string, number> = {};
@@ -463,6 +484,7 @@ export function aggregateCloudTelemetry(
       if (r.sessionId) sessionsWithEnding.add(r.sessionId);
     } else if (r.eventType === 'arcade_played' && r.episodeId) {
       arcade[r.episodeId] = (arcade[r.episodeId] || 0) + 1;
+      applyArcadeTelemetryEvent(arcadeBreakdown, r.episodeId, r.detail || '');
     } else if (r.eventType === 'episode_share') {
       totalShares += 1;
       if (r.episodeId) {
@@ -498,20 +520,24 @@ export function aggregateCloudTelemetry(
       : 0;
   const medianDurSec = durations.length > 0 ? durations[Math.floor(durations.length / 2)] : 0;
 
-  // Correlate historical `world_signals` (city + country logged since launch) onto matching
-  // historical sessions lacking geo fields via timestamp & episode proximity (1-to-1, zero double-count).
+  // Correlate historical `world_signals` (city + country) onto matching sessions lacking geo OR
+  // sessions stuck on a generic continent relay fallback (1-to-1, zero double-count).
   const CORRELATION_WINDOW_MS = 180_000;
   const matchedWorldIndices = new Set<number>();
+  let upgradedFromBeaconSessions = 0;
   const sortedSessions = [...allSessionRecords].sort((a, b) => a.minMs - b.minMs);
 
   for (const s of sortedSessions) {
-    if (s.countryCode || s.countryName || s.region || s.city) continue;
+    const hasGeo = Boolean(s.countryCode || s.countryName || s.region || s.city);
+    const hasGenericOnly = hasGeo && isGenericRelayHub(s);
+    if (hasGeo && !hasGenericOnly) continue;
     let bestIdx = -1;
     let bestScore = Number.POSITIVE_INFINITY;
 
     for (let i = 0; i < worldSignalRows.length; i += 1) {
       if (matchedWorldIndices.has(i)) continue;
       const w = worldSignalRows[i];
+      if (hasGenericOnly && isGenericRelayHub(w)) continue;
       const deltaMin = Math.abs(w.createdAtMs - s.minMs);
       const withinRange =
         w.createdAtMs >= s.minMs - CORRELATION_WINDOW_MS &&
@@ -535,6 +561,9 @@ export function aggregateCloudTelemetry(
       s.region = resolveReadableRegion(w.region, cc, undefined, w.city);
       s.city = w.city;
       s.macroRegion = w.macroRegion || (cc ? getMacroRegion(cc) : 'Global');
+      if (hasGenericOnly) {
+        upgradedFromBeaconSessions += 1;
+      }
     }
   }
 
@@ -543,9 +572,13 @@ export function aggregateCloudTelemetry(
   const cities: Record<string, number> = {};
   const macroRegions: Record<string, number> = {};
   const sessionGeoById: Record<string, SessionGeoSummary> = {};
+  let locatedSessions = 0;
+  let genericFallbackSessions = 0;
 
   for (const s of allSessionRecords) {
     if (!s.countryCode && !s.countryName && !s.region && !s.city) continue;
+    locatedSessions += 1;
+    if (isGenericRelayHub(s)) genericFallbackSessions += 1;
     const cc = (s.countryCode || '').toUpperCase();
     const countryLabel = s.countryName || (cc ? getCountryName(cc) : 'Unknown Region');
     const regLabel = resolveReadableRegion(s.region, cc, undefined, s.city);
@@ -649,11 +682,16 @@ export function aggregateCloudTelemetry(
   }
 
   // Enrich landing geo with unmatched world_signals recorded from landing (or legacy pre-tag beacons)
+  let untaggedLegacyLandingBeacons = 0;
   for (const w of unmatchedWorldSignals) {
     const isExplicitLanding = w.surface === 'landing';
+    const epLower = (w.episodeId || '').toLowerCase();
     const isLegacyInitialBeacon =
-      w.surface === undefined && (!w.episodeId || w.episodeId === 's1e1');
+      w.surface === undefined && (!epLower || epLower === 's1e1' || epLower === 'landing');
     if (!isExplicitLanding && !isLegacyInitialBeacon) continue;
+    if (!isExplicitLanding && isLegacyInitialBeacon) {
+      untaggedLegacyLandingBeacons += 1;
+    }
 
     const cc = (w.countryCode || '').toUpperCase();
     const countryLabel = w.countryName || (cc ? getCountryName(cc) : 'Unknown Region');
@@ -727,6 +765,22 @@ export function aggregateCloudTelemetry(
     },
   };
 
+  const missingGeoSessions = Math.max(0, allSessionRecords.length - locatedSessions);
+  const geoDiagnostics: CloudGeoDiagnostics = {
+    totalSessions: allSessionRecords.length,
+    locatedSessions,
+    missingGeoSessions,
+    geoCoveragePct:
+      allSessionRecords.length > 0
+        ? Math.round((locatedSessions / allSessionRecords.length) * 1000) / 10
+        : 0,
+    genericFallbackSessions,
+    matchedWorldSignals: matchedWorldIndices.size,
+    unmatchedWorldSignals: unmatchedWorldSignals.length,
+    upgradedFromBeaconSessions,
+    untaggedLegacyLandingBeacons,
+  };
+
   return {
     uniqueVisitors: visitors.size,
     newVisitors: Math.max(0, visitors.size - returningVisitors),
@@ -753,7 +807,9 @@ export function aggregateCloudTelemetry(
     macroRegions,
     landingGeo,
     sessionGeoById,
+    geoDiagnostics,
     arcade,
+    arcadeBreakdown,
     sharesByEpisode,
     shareMethods,
     sharedEpReferrals,

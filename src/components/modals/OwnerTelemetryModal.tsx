@@ -15,8 +15,10 @@ import {
   startAfter,
   where,
   type DocumentData,
+  type Query,
   type QueryConstraint,
   type QueryDocumentSnapshot,
+  type QuerySnapshot,
 } from 'firebase/firestore';
 import { auth, db, googleProvider } from '../../firebase';
 import { OperationType, handleFirestoreError } from '../../firestoreErrors';
@@ -41,6 +43,11 @@ import {
   type LandingGeoSummary,
   type TimeGranularity,
 } from '../../telemetry/telemetryHistorical';
+import {
+  mergeArcadeBreakdowns,
+  resolveArcadeLabel,
+  type ArcadeTelemetryBreakdown,
+} from '../../telemetry/arcadeTelemetry';
 import {
   CampaignFunnelExploration,
   CohortQualitySplitCard,
@@ -82,6 +89,8 @@ import {
 const OWNER_EMAIL = 'schizoidlawi@gmail.com';
 const CLOUD_PAGE_SIZE = 1000;
 const CLOUD_MAX_ROWS = 5000;
+const WORLD_SIGNALS_PAGE_SIZE = 2000;
+const WORLD_SIGNALS_MAX_ROWS = 6000;
 
 interface ExpressLiveSession {
   sessionId: string;
@@ -152,6 +161,7 @@ interface ExpressStatsPayload {
   endingsReached: Record<string, number>;
   screenViews: Record<string, number>;
   arcadePlayed: Record<string, number>;
+  arcadeBreakdown?: ArcadeTelemetryBreakdown;
   deviceCounts: Record<string, number>;
   browserCounts: Record<string, number>;
   osCounts: Record<string, number>;
@@ -161,6 +171,17 @@ interface ExpressStatsPayload {
   regionCounts?: Record<string, number>;
   cityCounts?: Record<string, number>;
   macroRegionCounts?: Record<string, number>;
+  geoResolution?: {
+    locatedSessionsCount: number;
+    unlocatedSessionsCount: number;
+    geoCoveragePct: number;
+    sources: {
+      edge_header: number;
+      ip_geoip: number;
+      timezone_hub: number;
+      unlocated: number;
+    };
+  };
   landingGeo?: LandingGeoSummary;
   sharesByEpisode?: Record<string, number>;
   shareMethodCounts?: Record<string, number>;
@@ -282,7 +303,9 @@ export function OwnerTelemetryModal({ onClose }: { onClose: () => void }) {
   const [hasMoreCloud, setHasMoreCloud] = useState(false);
   const [worldSignalRows, setWorldSignalRows] = useState<FirestoreWorldSignalRow[]>([]);
   const [worldSignalsTotalCount, setWorldSignalsTotalCount] = useState<number | null>(null);
+  const [worldSignalsHasMore, setWorldSignalsHasMore] = useState(false);
   const [worldSignalsReadError, setWorldSignalsReadError] = useState<string | null>(null);
+  const [expressReadError, setExpressReadError] = useState<string | null>(null);
   const [relayDiag, setRelayDiag] = useState<RelayDiagnosticsSnapshot>(() =>
     getRelayDiagnosticsState()
   );
@@ -402,15 +425,24 @@ export function OwnerTelemetryModal({ onClose }: { onClose: () => void }) {
     try {
       const idToken = await user.getIdToken();
 
-      const expressRes = await fetch('/api/owner/stats', {
-        headers: { Authorization: `Bearer ${idToken}` },
-      });
-      if (!expressRes.ok) {
-        const errPayload = (await expressRes.json().catch(() => ({}))) as { error?: string };
-        throw new Error(errPayload.error || `Express stats returned HTTP ${expressRes.status}`);
+      // Isolate Express fetch so a transient server error never blocks Firestore archive reads
+      try {
+        const expressRes = await fetch('/api/owner/stats', {
+          headers: { Authorization: `Bearer ${idToken}` },
+        });
+        if (!expressRes.ok) {
+          const errPayload = (await expressRes.json().catch(() => ({}))) as { error?: string };
+          setExpressReadError(errPayload.error || `Express stats returned HTTP ${expressRes.status}`);
+        } else {
+          const expressJson = (await expressRes.json()) as ExpressStatsPayload;
+          setExpressStats(expressJson);
+          setExpressReadError(null);
+        }
+      } catch (expErr) {
+        setExpressReadError(
+          expErr instanceof Error ? expErr.message : 'Unable to reach Express live telemetry.'
+        );
       }
-      const expressJson = (await expressRes.json()) as ExpressStatsPayload;
-      setExpressStats(expressJson);
 
       const baseConstraints = buildTelemetryBaseConstraints(queryBounds);
 
@@ -446,32 +478,59 @@ export function OwnerTelemetryModal({ onClose }: { onClose: () => void }) {
         handleFirestoreError(err, OperationType.LIST, 'telemetry_events');
       }
 
+      // Paginate world_signals safely up to WORLD_SIGNALS_MAX_ROWS (Firestore rule max 2000/page)
       try {
-        const worldConstraints: QueryConstraint[] = [];
+        const worldBaseConstraints: QueryConstraint[] = [];
         if (queryBounds.startMs > 0) {
-          worldConstraints.push(where('createdAt', '>=', Timestamp.fromMillis(queryBounds.startMs)));
+          worldBaseConstraints.push(where('createdAt', '>=', Timestamp.fromMillis(queryBounds.startMs)));
         }
         if (queryBounds.hasEndCap) {
-          worldConstraints.push(where('createdAt', '<=', Timestamp.fromMillis(queryBounds.endMs)));
+          worldBaseConstraints.push(where('createdAt', '<=', Timestamp.fromMillis(queryBounds.endMs)));
         }
-        worldConstraints.push(orderBy('createdAt', 'desc'), limit(2000));
-        const wq = query(collection(db, 'world_signals'), ...worldConstraints);
-        const wSnap = await getDocs(wq);
-        const wRows: FirestoreWorldSignalRow[] = wSnap.docs.map((d) => {
-          const raw = d.data() as Record<string, unknown>;
-          const ts = raw.createdAt as Timestamp | undefined;
-          return {
-            countryCode: String(raw.countryCode || 'US'),
-            countryName: String(raw.countryName || 'Unknown'),
-            region: typeof raw.region === 'string' ? raw.region : undefined,
-            macroRegion: typeof raw.macroRegion === 'string' ? raw.macroRegion : undefined,
-            city: String(raw.city || ''),
-            surface: raw.surface === 'landing' || raw.surface === 'game' ? raw.surface : undefined,
-            episodeId: String(raw.episodeId || ''),
-            createdAtMs: ts && typeof ts.toMillis === 'function' ? ts.toMillis() : Date.now(),
-          };
-        });
+        worldBaseConstraints.push(orderBy('createdAt', 'desc'));
+
+        const wRows: FirestoreWorldSignalRow[] = [];
+        let wCursor: QueryDocumentSnapshot<DocumentData> | null = null;
+        let hasMoreSignals = false;
+        const maxPages = Math.ceil(WORLD_SIGNALS_MAX_ROWS / WORLD_SIGNALS_PAGE_SIZE);
+
+        for (let page = 0; page < maxPages; page += 1) {
+          const batchLimit = Math.min(WORLD_SIGNALS_PAGE_SIZE, WORLD_SIGNALS_MAX_ROWS - wRows.length);
+          if (batchLimit <= 0) {
+            hasMoreSignals = true;
+            break;
+          }
+          const wq: Query<DocumentData> = query(
+            collection(db, 'world_signals'),
+            ...worldBaseConstraints,
+            ...(wCursor ? [startAfter(wCursor)] : []),
+            limit(batchLimit),
+          );
+          const wSnap: QuerySnapshot<DocumentData> = await getDocs(wq);
+          wSnap.docs.forEach((d: QueryDocumentSnapshot<DocumentData>) => {
+            const raw = d.data() as Record<string, unknown>;
+            const ts = raw.createdAt as Timestamp | undefined;
+            wRows.push({
+              countryCode: String(raw.countryCode || 'US'),
+              countryName: String(raw.countryName || 'Unknown'),
+              region: typeof raw.region === 'string' ? raw.region : undefined,
+              macroRegion: typeof raw.macroRegion === 'string' ? raw.macroRegion : undefined,
+              city: String(raw.city || ''),
+              surface: raw.surface === 'landing' || raw.surface === 'game' ? raw.surface : undefined,
+              episodeId: String(raw.episodeId || ''),
+              createdAtMs: ts && typeof ts.toMillis === 'function' ? ts.toMillis() : Date.now(),
+            });
+          });
+          if (wSnap.docs.length < batchLimit) {
+            hasMoreSignals = false;
+            break;
+          }
+          wCursor = wSnap.docs[wSnap.docs.length - 1] ?? null;
+          hasMoreSignals = true;
+        }
+
         setWorldSignalRows(wRows);
+        setWorldSignalsHasMore(hasMoreSignals);
         setWorldSignalsReadError(null);
         try {
           const wCountSnap = await getCountFromServer(collection(db, 'world_signals'));
@@ -483,6 +542,7 @@ export function OwnerTelemetryModal({ onClose }: { onClose: () => void }) {
         const msg = err instanceof Error ? err.message : String(err);
         setWorldSignalsReadError(msg.slice(0, 180));
         setWorldSignalsTotalCount(null);
+        setWorldSignalsHasMore(false);
       }
       setRelayDiag(getRelayDiagnosticsState());
 
@@ -895,9 +955,25 @@ export function OwnerTelemetryModal({ onClose }: { onClose: () => void }) {
   );
   const mergedScreensAndArcade = useMemo(
     () =>
-      mergeMaxCounts(cloudSummary.arcade, expressStats?.screenViews ?? {}, includeExpressForWindow),
-    [cloudSummary.arcade, expressStats?.screenViews, includeExpressForWindow]
+      mergeMaxCounts(
+        cloudSummary.arcade,
+        { ...(expressStats?.screenViews ?? {}), ...(expressStats?.arcadePlayed ?? {}) },
+        includeExpressForWindow
+      ),
+    [cloudSummary.arcade, expressStats?.screenViews, expressStats?.arcadePlayed, includeExpressForWindow]
   );
+  const mergedArcadeBreakdown = useMemo(
+    () =>
+      mergeArcadeBreakdowns(
+        cloudSummary.arcadeBreakdown,
+        includeExpressForWindow ? expressStats?.arcadeBreakdown : null
+      ),
+    [cloudSummary.arcadeBreakdown, expressStats?.arcadeBreakdown, includeExpressForWindow]
+  );
+  const totalArcadeRounds =
+    mergedArcadeBreakdown.sampleCabinetRounds +
+    mergedArcadeBreakdown.breakModeRounds +
+    mergedArcadeBreakdown.fullArcadeRounds;
 
   const campaignFunnelSteps = useMemo(() => {
     const sess = gaKpis.totalSessions;
@@ -1157,6 +1233,11 @@ export function OwnerTelemetryModal({ onClose }: { onClose: () => void }) {
               {dataError && (
                 <div className="border border-red-500/40 bg-red-950/30 p-3 font-mono text-xs text-red-200">
                   {dataError}
+                </div>
+              )}
+              {expressReadError && (
+                <div className="border border-[#d99b43]/50 bg-[#1a1308] p-2.5 font-mono text-xs text-[#f5d79b]">
+                  Express live buffer unavailable ({expressReadError}). Showing persistent Firestore archive.
                 </div>
               )}
               {statusMessage && (
@@ -1518,6 +1599,94 @@ export function OwnerTelemetryModal({ onClose }: { onClose: () => void }) {
                     }}
                   />
 
+                  {/* Source & Visit-Location Parity Check */}
+                  <div className="border border-[#1e2937] bg-[#0b1017] p-3.5 sm:p-4 lg:p-5">
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#161f2b] pb-2.5">
+                      <div>
+                        <h4 className="font-display text-base font-semibold text-[#f0f4f8] sm:text-lg">
+                          Source &amp; Visit-Location Parity Check
+                        </h4>
+                        <p className="text-xs text-[#939fae]">
+                          Reconciles live Express operator telemetry against persistent Firestore archives. Note: no external GA4 tag is embedded; &ldquo;GA4 &middot; 86.6 FM&rdquo; is this in-app first-party model.
+                        </p>
+                      </div>
+                      {(worldSignalsHasMore || cloudRows.length < cloudRangeTotalCount) && (
+                        <span className="border border-[#d99b43]/55 bg-[#181208] px-2 py-0.5 font-mono text-[10px] text-[#f5d79b]">
+                          Partial Archive Loaded
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="mt-3 grid gap-2.5 font-mono text-[11px] sm:grid-cols-2 lg:grid-cols-4">
+                      <div className="border border-[#17212e] bg-[#080d14] p-2.5">
+                        <span className="block text-[10px] text-[#8f9cab]">EXPRESS LIVE (OPERATOR)</span>
+                        <strong className="mt-0.5 block text-base text-[#eab867] tabular-nums">
+                          {expressStats?.geoResolution
+                            ? `${expressStats.geoResolution.geoCoveragePct}% located`
+                            : expressReadError
+                            ? 'Unavailable'
+                            : '—'}
+                        </strong>
+                        <span className="mt-0.5 block text-[10px] text-[#9aa7b8] tabular-nums">
+                          {expressStats?.geoResolution
+                            ? `${expressStats.geoResolution.locatedSessionsCount} located · ${expressStats.geoResolution.unlocatedSessionsCount} missing`
+                            : 'Awaiting live stats'}
+                        </span>
+                      </div>
+                      <div className="border border-[#17212e] bg-[#080d14] p-2.5">
+                        <span className="block text-[10px] text-[#8f9cab]">EXPRESS GEO SOURCES</span>
+                        <strong className="mt-0.5 block text-[#70c7c4] tabular-nums">
+                          {expressStats?.geoResolution
+                            ? `Edge ${expressStats.geoResolution.sources.edge_header} · IP ${expressStats.geoResolution.sources.ip_geoip}`
+                            : '—'}
+                        </strong>
+                        <span className="mt-0.5 block text-[10px] text-[#9aa7b8] tabular-nums">
+                          {expressStats?.geoResolution
+                            ? `TZ Hub ${expressStats.geoResolution.sources.timezone_hub} · None ${expressStats.geoResolution.sources.unlocated}`
+                            : 'Boot-scoped buffer'}
+                        </span>
+                      </div>
+                      <div className="border border-[#17212e] bg-[#080d14] p-2.5">
+                        <span className="block text-[10px] text-[#8f9cab]">FIRESTORE SESSIONS</span>
+                        <strong className="mt-0.5 block text-base text-[#70c7c4] tabular-nums">
+                          {cloudSummary.geoDiagnostics.geoCoveragePct}% located
+                        </strong>
+                        <span className="mt-0.5 block text-[10px] text-[#9aa7b8] tabular-nums">
+                          {cloudSummary.geoDiagnostics.locatedSessions}/{cloudSummary.geoDiagnostics.totalSessions} sess · {cloudSummary.geoDiagnostics.missingGeoSessions} missing
+                        </span>
+                      </div>
+                      <div className="border border-[#17212e] bg-[#080d14] p-2.5">
+                        <span className="block text-[10px] text-[#8f9cab]">BEACON RECONCILIATION</span>
+                        <strong className="mt-0.5 block text-[#f0f4f8] tabular-nums">
+                          {worldSignalRows.length} / {worldSignalsTotalCount ?? worldSignalRows.length} beacons
+                        </strong>
+                        <span className="mt-0.5 block text-[10px] text-[#9aa7b8] tabular-nums">
+                          {cloudSummary.geoDiagnostics.matchedWorldSignals} matched ({cloudSummary.geoDiagnostics.upgradedFromBeaconSessions} upgraded) · {cloudSummary.geoDiagnostics.unmatchedWorldSignals} solo
+                        </span>
+                      </div>
+                    </div>
+
+                    {(cloudSummary.geoDiagnostics.genericFallbackSessions > 0 ||
+                      cloudSummary.geoDiagnostics.untaggedLegacyLandingBeacons > 0 ||
+                      expressStats?.landingGeo?.totalLandingVisits !== cloudSummary.landingGeo.totalLandingVisits) && (
+                      <div className="mt-2.5 flex flex-wrap gap-x-4 gap-y-1 border-t border-[#161f2b] pt-2 font-mono text-[10px] text-[#9aa7b8]">
+                        {cloudSummary.geoDiagnostics.genericFallbackSessions > 0 && (
+                          <span>
+                            Generic continent-relay sessions: <strong className="text-[#eab867]">{cloudSummary.geoDiagnostics.genericFallbackSessions}</strong>
+                          </span>
+                        )}
+                        {cloudSummary.geoDiagnostics.untaggedLegacyLandingBeacons > 0 && (
+                          <span>
+                            Legacy pre-surface beacons inferred as landing: <strong className="text-[#eab867]">{cloudSummary.geoDiagnostics.untaggedLegacyLandingBeacons}</strong>
+                          </span>
+                        )}
+                        <span>
+                          Landing visits — Express: <strong className="text-[#f0f4f8]">{expressStats?.landingGeo?.totalLandingVisits ?? 0}</strong> · Cloud: <strong className="text-[#f0f4f8]">{cloudSummary.landingGeo.totalLandingVisits}</strong>
+                        </span>
+                      </div>
+                    )}
+                  </div>
+
                   <div className="grid gap-4 lg:grid-cols-2">
                     <DonutDistributionChart
                       title="Acquisition Channels"
@@ -1526,33 +1695,44 @@ export function OwnerTelemetryModal({ onClose }: { onClose: () => void }) {
                       emptyLabel="No session channel attributions yet."
                     />
                     <div>
-                      <div className="mb-2 flex items-center justify-end gap-1.5">
-                        {(
-                          [
-                            { id: 'device', label: 'Devices' },
-                            { id: 'browser', label: 'Browsers' },
-                            { id: 'os', label: 'OS' },
-                          ] as const
-                        ).map((dim) => (
-                          <button
-                            key={dim.id}
-                            type="button"
-                            onClick={() => setClientDimension(dim.id)}
-                            className={`inline-flex min-h-[40px] items-center whitespace-nowrap shrink-0 border px-3 font-mono text-[11px] transition-colors touch-manipulation sm:min-h-[30px] sm:px-2.5 ${
-                              clientDimension === dim.id
-                                ? 'border-[#5ba4a4] bg-[#5ba4a4]/15 text-[#70c7c4]'
-                                : 'border-[#1f2937] bg-[#0b1017] text-[#9aa7b8] hover:text-[#f0f4f8]'
-                            }`}
-                          >
-                            {dim.label}
-                          </button>
-                        ))}
+                      <div className="mb-2 flex items-center justify-between gap-2">
+                        <span className="font-mono text-[10px] text-[#8f9cab]">
+                          {clientDimension === 'device'
+                            ? 'Cloud + Express'
+                            : 'Live Express buffer only (since boot)'}
+                        </span>
+                        <div className="flex items-center gap-1.5">
+                          {(
+                            [
+                              { id: 'device', label: 'Devices' },
+                              { id: 'browser', label: 'Browsers' },
+                              { id: 'os', label: 'OS' },
+                            ] as const
+                          ).map((dim) => (
+                            <button
+                              key={dim.id}
+                              type="button"
+                              onClick={() => setClientDimension(dim.id)}
+                              className={`inline-flex min-h-[40px] items-center whitespace-nowrap shrink-0 border px-3 font-mono text-[11px] transition-colors touch-manipulation sm:min-h-[30px] sm:px-2.5 ${
+                                clientDimension === dim.id
+                                  ? 'border-[#5ba4a4] bg-[#5ba4a4]/15 text-[#70c7c4]'
+                                  : 'border-[#1f2937] bg-[#0b1017] text-[#9aa7b8] hover:text-[#f0f4f8]'
+                              }`}
+                            >
+                              {dim.label}
+                            </button>
+                          ))}
+                        </div>
                       </div>
                       <DonutDistributionChart
                         title={`Client Technology (${clientDimension.toUpperCase()})`}
                         items={clientItems}
                         centerLabel={clientDimension}
-                        emptyLabel="Client distribution populates as new sessions connect."
+                        emptyLabel={
+                          clientDimension === 'device'
+                            ? 'Client distribution populates as new sessions connect.'
+                            : 'Browser and OS counts are tracked in the live Express buffer since server boot.'
+                        }
                       />
                     </div>
                   </div>
@@ -1645,11 +1825,109 @@ export function OwnerTelemetryModal({ onClose }: { onClose: () => void }) {
                     />
                     <HorizontalBarBreakdown
                       title="Screens & Arcade Visits"
-                      subtitle="Express screen & Orbit Arcade engagement"
+                      subtitle="Express screen & Orbit Arcade activity"
                       items={topEntries(mergedScreensAndArcade, 8)}
                       accentColor="#91c0ee"
+                      labelResolver={resolveArcadeLabel}
                       emptyLabel="No screen transitions or arcade sessions recorded in this window."
                     />
+                  </div>
+
+                  {/* Dedicated Orbit Arcade, Break Mode & Sample Cabinet Breakdown */}
+                  <div className="border border-[#1e2937] bg-[#0b1017] p-3.5 sm:p-5">
+                    <div className="flex flex-wrap items-baseline justify-between gap-2">
+                      <div>
+                        <h4 className="font-display text-base font-semibold text-[#f0f4f8] sm:text-lg">
+                          Orbit Arcade &amp; Instant Play
+                        </h4>
+                        <p className="text-xs text-[#939fae]">
+                          Sample cabinet, Break Mode trios, and individual Orbit Arcade cabinets &amp; rounds
+                        </p>
+                      </div>
+                      <span className="font-mono text-xs tabular-nums text-[#70c7c4]">
+                        {totalArcadeRounds.toLocaleString()} total rounds
+                      </span>
+                    </div>
+
+                    <div className="mt-3.5 grid gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
+                      <div className="border border-[#1c2635] bg-[#080c12] p-3">
+                        <div className="font-mono text-[10px] tracking-[0.12em] text-[#939fae] uppercase">
+                          Sample Cabinet
+                        </div>
+                        <div className="mt-1 font-display text-xl font-semibold tabular-nums text-[#f0f4f8]">
+                          {mergedArcadeBreakdown.sampleCabinetOpens.toLocaleString()}
+                        </div>
+                        <div className="mt-0.5 font-mono text-[11px] tabular-nums text-[#70c7c4]">
+                          {mergedArcadeBreakdown.sampleCabinetRounds.toLocaleString()} rounds · Best{' '}
+                          {mergedArcadeBreakdown.sampleCabinetBestScore.toLocaleString()}
+                        </div>
+                      </div>
+
+                      <div className="border border-[#1c2635] bg-[#080c12] p-3">
+                        <div className="font-mono text-[10px] tracking-[0.12em] text-[#939fae] uppercase">
+                          Break Mode (Instant Play)
+                        </div>
+                        <div className="mt-1 font-display text-xl font-semibold tabular-nums text-[#f0f4f8]">
+                          {mergedArcadeBreakdown.breakModeOpens.toLocaleString()}
+                        </div>
+                        <div className="mt-0.5 font-mono text-[11px] tabular-nums text-[#eab867]">
+                          {mergedArcadeBreakdown.breakModeRounds.toLocaleString()} rounds ·{' '}
+                          {mergedArcadeBreakdown.breakModeTrioCompletes.toLocaleString()} trios cleared
+                        </div>
+                      </div>
+
+                      <div className="border border-[#1c2635] bg-[#080c12] p-3">
+                        <div className="font-mono text-[10px] tracking-[0.12em] text-[#939fae] uppercase">
+                          Orbit Arcade Floor
+                        </div>
+                        <div className="mt-1 font-display text-xl font-semibold tabular-nums text-[#f0f4f8]">
+                          {mergedArcadeBreakdown.floorVisits.toLocaleString()}
+                        </div>
+                        <div className="mt-0.5 font-mono text-[11px] tabular-nums text-[#91c0ee]">
+                          {mergedArcadeBreakdown.fullArcadeCabinetOpens.toLocaleString()} opens ·{' '}
+                          {mergedArcadeBreakdown.fullArcadeRounds.toLocaleString()} rounds
+                        </div>
+                      </div>
+
+                      <div className="border border-[#1c2635] bg-[#080c12] p-3">
+                        <div className="font-mono text-[10px] tracking-[0.12em] text-[#939fae] uppercase">
+                          Top Trio Best Score
+                        </div>
+                        <div className="mt-1 font-display text-xl font-semibold tabular-nums text-[#f0f4f8]">
+                          {mergedArcadeBreakdown.breakModeBestTrioScore.toLocaleString()}
+                        </div>
+                        <div className="mt-0.5 font-mono text-[11px] tabular-nums text-[#939fae]">
+                          {Object.keys(mergedArcadeBreakdown.cabinetRounds).length} active cabinets
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="mt-4 grid gap-4 md:grid-cols-2 lg:grid-cols-3">
+                      <HorizontalBarBreakdown
+                        title="Rounds by Cabinet"
+                        subtitle="Full Arcade, Break Mode & Sample Runner"
+                        items={topEntries(mergedArcadeBreakdown.cabinetRounds, 9)}
+                        accentColor="#70c7c4"
+                        labelResolver={resolveArcadeLabel}
+                        emptyLabel="No arcade rounds recorded in this window yet."
+                      />
+                      <HorizontalBarBreakdown
+                        title="Cabinet Opens & Launches"
+                        subtitle="Selections across arcade modes"
+                        items={topEntries(mergedArcadeBreakdown.cabinetOpens, 9)}
+                        accentColor="#91c0ee"
+                        labelResolver={resolveArcadeLabel}
+                        emptyLabel="No individual cabinet launches recorded yet."
+                      />
+                      <HorizontalBarBreakdown
+                        title="Best Scores by Cabinet"
+                        subtitle="Highest reported score per cabinet"
+                        items={topEntries(mergedArcadeBreakdown.cabinetBestScores, 9)}
+                        accentColor="#d99b43"
+                        labelResolver={resolveArcadeLabel}
+                        emptyLabel="Scores appear after players finish rounds."
+                      />
+                    </div>
                   </div>
                 </div>
               )}

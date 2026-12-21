@@ -271,7 +271,9 @@ import {
   formatGeoLocationLine,
   formatRegionKey,
   getMacroRegion,
+  isGenericRelayHub,
   resolveReadableRegion,
+  resolveTimezoneHub,
 } from '../src/data/geoHubs';
 import {
   aggregateCloudTelemetry,
@@ -281,6 +283,13 @@ import {
   mergeLandingGeo,
   resolveRangeBounds,
 } from '../src/telemetry/telemetryHistorical';
+import {
+  applyArcadeTelemetryEvent,
+  createEmptyArcadeBreakdown,
+  mergeArcadeBreakdowns,
+  parseArcadeEventDetail,
+  resolveArcadeLabel,
+} from '../src/telemetry/arcadeTelemetry';
 import { evaluateTerminalCommand } from '../src/logic/terminalCommands';
 import { getCanonicalNpcRoomId, resolveExplorationScene } from '../src/data/explorationScenes';
 import {
@@ -4768,6 +4777,240 @@ test('v1.50.0 Lucid Signal — Interactive 3D Temporal Dreams, blueprints, movem
   assert.ok(dreamSceneSrc.includes('buildCharacterRig3D') && dreamSceneSrc.includes('createBeveledBoxGeometry'), 'Dream world reuses v1.49.0 rigs & chamfered noir geometry');
   assert.ok(journalSrc.includes('dreamJournal') && journalSrc.includes('CANONICAL LINK:'), 'AnomalyJournalSection displays spoiler-safe Dream Journal');
   assert.ok(appSrc.includes('gameState={state}') && appSrc.includes('dreamCompletedIds'), 'App passes live state & merges dream outcomes non-destructively');
+});
+
+test('Analytics, Visit Location & Parity — Expanded geo hubs, generic relay detection, beacon upgrades & source wiring', () => {
+  const root = path.resolve(process.cwd());
+  // 1. Expanded global timezones resolve to real countries rather than generic relays
+  const tzExpectations: Array<[string, string, string]> = [
+    ['Africa/Dar_es_Salaam', 'TZ', 'Tanzania'],
+    ['Africa/Kampala', 'UG', 'Uganda'],
+    ['Europe/Zagreb', 'HR', 'Croatia'],
+    ['Asia/Colombo', 'LK', 'Sri Lanka'],
+    ['America/Edmonton', 'CA', 'Canada'],
+    ['America/Costa_Rica', 'CR', 'Costa Rica'],
+  ];
+  for (const [tz, expectedCode, expectedCountry] of tzExpectations) {
+    const hub = resolveTimezoneHub(tz);
+    assert.ok(hub, `Expected timezone hub for ${tz}`);
+    assert.equal(hub.countryCode, expectedCode, `${tz} should map to ${expectedCode}`);
+    assert.equal(hub.countryName, expectedCountry, `${tz} should map to ${expectedCountry}`);
+    assert.equal(isGenericRelayHub(hub), false, `${tz} should not fall back to generic relay`);
+  }
+
+  // 2. isGenericRelayHub accurately distinguishes relay fallbacks from real city hubs
+  assert.equal(isGenericRelayHub({ countryCode: 'EU', countryName: 'Europe', city: 'Central Relay' }), true);
+  assert.equal(isGenericRelayHub({ countryCode: 'XX', countryName: 'Americas', city: 'Americas Relay' }), true);
+  assert.equal(isGenericRelayHub({ countryCode: 'XX', countryName: 'Africa', city: 'Africa Relay' }), true);
+  assert.equal(isGenericRelayHub({ countryCode: 'KE', countryName: 'Kenya', city: 'Nairobi' }), false);
+  assert.equal(isGenericRelayHub({ countryCode: 'GB', countryName: 'United Kingdom', city: 'London' }), false);
+
+  // 3. aggregateCloudTelemetry upgrades generic-relay sessions via non-generic world_signals & computes diagnostics
+  const baseMs = 1_760_000_000_000;
+  const rows = [
+    {
+      id: 'ev1',
+      visitorId: 'v_generic',
+      sessionId: 's_generic',
+      eventType: 'session_start',
+      episodeId: 'S1E1',
+      detail: 'landing',
+      deviceType: 'Desktop',
+      referrerHost: 'direct',
+      cycle: 1,
+      countryCode: 'EU',
+      countryName: 'Europe',
+      region: 'Europe',
+      city: 'Central Relay',
+      macroRegion: 'Europe',
+      surface: 'landing' as const,
+      createdAtMs: baseMs,
+    },
+    {
+      id: 'ev2',
+      visitorId: 'v_missing',
+      sessionId: 's_missing',
+      eventType: 'session_start',
+      episodeId: 'S1E1',
+      detail: 'landing',
+      deviceType: 'Mobile',
+      referrerHost: 'direct',
+      cycle: 1,
+      surface: 'landing' as const,
+      createdAtMs: baseMs + 600_000,
+    },
+  ];
+  const beacons = [
+    {
+      countryCode: 'DE',
+      countryName: 'Germany',
+      region: 'Berlin',
+      macroRegion: 'Europe',
+      city: 'Berlin',
+      surface: 'landing' as const,
+      episodeId: 'S1E1',
+      createdAtMs: baseMs + 10_000,
+    },
+    {
+      countryCode: 'US',
+      countryName: 'United States',
+      region: 'California',
+      macroRegion: 'North America',
+      city: 'San Francisco',
+      episodeId: 'LANDING',
+      createdAtMs: baseMs + 900_000,
+    },
+  ];
+  const agg = aggregateCloudTelemetry(rows, beacons);
+  assert.equal(agg.geoDiagnostics.totalSessions, 2, 'Counts all sessions');
+  assert.equal(agg.geoDiagnostics.upgradedFromBeaconSessions, 1, 'Upgrades generic relay session with accurate beacon');
+  assert.equal(agg.geoDiagnostics.matchedWorldSignals, 1, 'Matches beacon 1-to-1 without double counting');
+  assert.equal(agg.geoDiagnostics.unmatchedWorldSignals, 1, 'Counts unmatched beacon outside window');
+  assert.equal(agg.geoDiagnostics.locatedSessions, 1, 'Counts upgraded session as located');
+  assert.equal(agg.geoDiagnostics.missingGeoSessions, 1, 'Reports unlocated session accurately');
+  assert.equal(agg.geoDiagnostics.geoCoveragePct, 50, 'Coverage % matches 1/2 sessions');
+  assert.equal(agg.geoDiagnostics.genericFallbackSessions, 0, 'Upgraded session is no longer counted as generic fallback');
+  assert.equal(agg.geoDiagnostics.untaggedLegacyLandingBeacons, 1, 'Detects legacy LANDING beacon missing surface tag');
+  assert.equal(agg.countries['Germany'], 1, 'Upgraded session attributed to Germany');
+  assert.equal(agg.countries['Europe'] ?? 0, 0, 'Generic relay country replaced without double count');
+
+  // 4. Source wiring checks across Express, Client, Modal & Charts
+  const serverSrc = fs.readFileSync(path.join(root, 'server.ts'), 'utf8');
+  const clientSrc = fs.readFileSync(path.join(root, 'src/telemetry/telemetryClient.ts'), 'utf8');
+  const modalSrc = fs.readFileSync(path.join(root, 'src/components/modals/OwnerTelemetryModal.tsx'), 'utf8');
+  const chartsSrc = fs.readFileSync(path.join(root, 'src/components/modals/TelemetryCharts.tsx'), 'utf8');
+
+  assert.ok(serverSrc.includes('cf-ipcountry') && serverSrc.includes('x-vercel-ip-country') && serverSrc.includes('x-real-ip'), 'server.ts reads CDN/proxy geo & IP headers');
+  assert.ok(serverSrc.includes('recordSessionGeoOnce') && serverSrc.includes('totalLandingVisitsSinceBoot') && serverSrc.includes('geoResolution'), 'server.ts backfills session geo, tracks cumulative landing visits, and exposes geoResolution');
+  assert.ok(clientSrc.includes('s86_telemetry_geo_cache_v1') && clientSrc.includes('2200') && clientSrc.includes('isGenericRelayHub'), 'telemetryClient.ts caches non-generic geo and tolerates cold starts');
+  assert.ok(modalSrc.includes('WORLD_SIGNALS_MAX_ROWS') && modalSrc.includes('expressReadError') && modalSrc.includes('Source & Visit-Location Parity Check'), 'OwnerTelemetryModal paginates world_signals, isolates Express errors, and renders parity diagnostics');
+  assert.ok(chartsSrc.includes('allEntries') && chartsSrc.includes('totalCount'), 'TelemetryCharts computes location shares from all entries rather than only top 10');
+});
+
+test('Arcade Telemetry — Sample cabinet, Break Mode trios, per-cabinet rounds, merging & owner console wiring', () => {
+  const root = path.resolve(process.cwd());
+
+  // 1. Structured parser handles all 3 modes + legacy floor visit
+  assert.deepEqual(parseArcadeEventDetail('sample_runner', 'sample_cabinet:open'), {
+    mode: 'sample_runner',
+    action: 'open',
+    gameId: 'runner',
+  });
+  assert.deepEqual(parseArcadeEventDetail('sample_runner', 'sample_cabinet:round:cleared:1450'), {
+    mode: 'sample_runner',
+    action: 'round',
+    gameId: 'runner',
+    reason: 'cleared',
+    score: 1450,
+  });
+  assert.deepEqual(parseArcadeEventDetail('break_mode', 'break_mode:open:midnight_rush'), {
+    mode: 'break_mode',
+    action: 'open',
+    trioId: 'midnight_rush',
+  });
+  assert.deepEqual(parseArcadeEventDetail('break_pong', 'break_mode:round:midnight_rush:pong:timer:320'), {
+    mode: 'break_mode',
+    action: 'round',
+    trioId: 'midnight_rush',
+    gameId: 'pong',
+    reason: 'timer',
+    score: 320,
+  });
+  assert.deepEqual(parseArcadeEventDetail('break_mode', 'break_mode:trio_complete:midnight_rush:980'), {
+    mode: 'break_mode',
+    action: 'trio_complete',
+    trioId: 'midnight_rush',
+    score: 980,
+  });
+  assert.deepEqual(parseArcadeEventDetail('cab_maze', 'orbit_arcade:round:maze:740:3'), {
+    mode: 'orbit_arcade',
+    action: 'round',
+    gameId: 'maze',
+    score: 740,
+    stage: 3,
+  });
+  assert.deepEqual(parseArcadeEventDetail('arcade_floor', 'orbit_arcade'), {
+    mode: 'orbit_arcade',
+    action: 'floor_visit',
+  });
+
+  // 2. Aggregator & merge max deduplication
+  const b = createEmptyArcadeBreakdown();
+  applyArcadeTelemetryEvent(b, 'sample_runner', 'sample_cabinet:open');
+  applyArcadeTelemetryEvent(b, 'sample_runner', 'sample_cabinet:round:cleared:1200');
+  applyArcadeTelemetryEvent(b, 'break_mode', 'break_mode:open:starter');
+  applyArcadeTelemetryEvent(b, 'break_pong', 'break_mode:start:starter:pong');
+  applyArcadeTelemetryEvent(b, 'break_pong', 'break_mode:round:starter:pong:timer:260');
+  applyArcadeTelemetryEvent(b, 'break_mode', 'break_mode:trio_complete:starter:810');
+  applyArcadeTelemetryEvent(b, 'arcade_floor', 'orbit_arcade');
+  applyArcadeTelemetryEvent(b, 'cab_runner', 'orbit_arcade:open:runner');
+  applyArcadeTelemetryEvent(b, 'cab_runner', 'orbit_arcade:round:runner:1650');
+
+  assert.equal(b.sampleCabinetOpens, 1);
+  assert.equal(b.sampleCabinetRounds, 1);
+  assert.equal(b.sampleCabinetBestScore, 1200);
+  assert.equal(b.breakModeOpens, 1);
+  assert.equal(b.breakModeRounds, 1);
+  assert.equal(b.breakModeTrioCompletes, 1);
+  assert.equal(b.breakModeBestTrioScore, 810);
+  assert.equal(b.floorVisits, 1);
+  assert.equal(b.fullArcadeCabinetOpens, 1);
+  assert.equal(b.fullArcadeRounds, 1);
+  assert.equal(b.cabinetRounds.runner, 2, 'Combines sample runner & full cabinet runner rounds');
+  assert.equal(b.cabinetBestScores.runner, 1650);
+  assert.equal(b.cabinetRounds.pong, 1);
+
+  const cloudAgg = aggregateCloudTelemetry(
+    [
+      {
+        id: 'arc1',
+        visitorId: 'v_arc',
+        sessionId: 's_arc',
+        eventType: 'arcade_played',
+        episodeId: 'sample_runner',
+        detail: 'sample_cabinet:round:static_hit:900',
+        deviceType: 'mobile',
+        referrerHost: 'direct',
+        cycle: 1,
+        surface: 'landing',
+        createdAtMs: 1_760_000_000_000,
+      },
+    ],
+    []
+  );
+  assert.equal(cloudAgg.arcadeBreakdown.sampleCabinetRounds, 1);
+  assert.equal(cloudAgg.arcadeBreakdown.sampleCabinetBestScore, 900);
+
+  const merged = mergeArcadeBreakdowns(cloudAgg.arcadeBreakdown, b);
+  assert.equal(merged.sampleCabinetRounds, 1, 'Max-merges Cloud & Express without double counting');
+  assert.equal(merged.sampleCabinetBestScore, 1200);
+  assert.equal(merged.breakModeTrioCompletes, 1);
+
+  // 3. Human-readable label resolver
+  assert.equal(resolveArcadeLabel('cab_runner'), 'Signal Runner');
+  assert.equal(resolveArcadeLabel('break_pong'), 'Twin Frequency (Break)');
+  assert.equal(resolveArcadeLabel('sample_runner'), 'Signal Run (Sample Cabinet)');
+  assert.equal(resolveArcadeLabel('break_mode'), 'Orbit Break Mode');
+  assert.equal(resolveArcadeLabel('arcade_floor'), 'Orbit Arcade Floor');
+
+  // 4. Source wiring & firestore.rules constraint sanity
+  const sampleSrc = fs.readFileSync(path.join(root, 'src/components/arcade/SignalRunTeaserModal.tsx'), 'utf8');
+  const breakSrc = fs.readFileSync(path.join(root, 'src/components/arcade/OrbitBreakModeModal.tsx'), 'utf8');
+  const arcadeSrc = fs.readFileSync(path.join(root, 'src/components/arcade/ArcadeScreen.tsx'), 'utf8');
+  const serverSrc = fs.readFileSync(path.join(root, 'server.ts'), 'utf8');
+  const modalSrc = fs.readFileSync(path.join(root, 'src/components/modals/OwnerTelemetryModal.tsx'), 'utf8');
+
+  assert.ok(sampleSrc.includes("kind: 'sample_open'") && sampleSrc.includes("kind: 'sample_round'"));
+  assert.ok(breakSrc.includes("kind: 'break_open'") && breakSrc.includes("kind: 'break_start'") && breakSrc.includes("kind: 'break_round'") && breakSrc.includes("kind: 'break_trio_complete'"));
+  assert.ok(arcadeSrc.includes("kind: 'cabinet_open'") && arcadeSrc.includes("kind: 'cabinet_round'"));
+  assert.ok(serverSrc.includes('applyArcadeTelemetryEvent') && serverSrc.includes('resetArcadeBreakdown'));
+  assert.ok(modalSrc.includes('Orbit Arcade &amp; Instant Play') && modalSrc.includes('expressStats?.arcadePlayed'));
+
+  // All canonical episodeIds match firestore.rules ^[a-zA-Z0-9_\-]*$ and <= 32 chars
+  const sampleIds = ['sample_runner', 'break_mode', 'break_defender', 'arcade_floor', 'cab_nullascii'];
+  for (const id of sampleIds) {
+    assert.ok(id.length <= 32 && /^[a-zA-Z0-9_-]*$/.test(id), `episodeId ${id} violates firestore.rules`);
+  }
 });
 
 console.log(`\nAll ${passed} integrity & logic suites passed.`);

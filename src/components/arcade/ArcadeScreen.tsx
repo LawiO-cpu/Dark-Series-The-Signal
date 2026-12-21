@@ -16,6 +16,7 @@ import {
   type ArcadeInputState,
 } from './arcadeEngines';
 import { soundEngine } from '../../audio/soundEngine';
+import { trackArcadeEvent } from '../../telemetry/telemetryClient';
 import { useGamepad } from '../../hooks/useGamepad';
 import {
   ArcadeCabinetCard,
@@ -280,6 +281,13 @@ export function ArcadeScreen({
   } | null>(null);
   const [filter, setFilter] = useState<'all' | 'quick' | 'relax' | 'challenge' | 'ascii'>('all');
   const [activeGame, setActiveGame] = useState<ArcadeGameId | null>(initialGame);
+  const initialOpenTrackedRef = useRef(false);
+  useEffect(() => {
+    if (initialGame && !initialOpenTrackedRef.current) {
+      initialOpenTrackedRef.current = true;
+      trackArcadeEvent({ kind: 'cabinet_open', gameId: initialGame });
+    }
+  }, [initialGame]);
   const [running, setRunning] = useState(false);
   const [paused, setPaused] = useState(false);
 
@@ -505,6 +513,12 @@ export function ArcadeScreen({
     const mazeStage = activeGame === 'maze' ? Math.max(1, hud.round) : undefined;
     if (hud.score > 0 || (mazeStage !== undefined && mazeStage > 1)) {
       reportedRef.current = true;
+      trackArcadeEvent({
+        kind: 'cabinet_round',
+        gameId: activeGame,
+        score: hud.score,
+        stage: mazeStage,
+      });
       onRecordScore(activeGame, hud.score, mazeStage);
     }
   }, [activeGame, hud.score, hud.round, onRecordScore]);
@@ -583,6 +597,7 @@ export function ArcadeScreen({
       setRunning(false);
       setPaused(false);
       reportedRef.current = false;
+      trackArcadeEvent({ kind: 'cabinet_open', gameId: id });
       const eng = createArcadeEngine(id);
       engineRef.current = eng;
       setHud(eng.getHud());
@@ -826,6 +841,12 @@ export function ArcadeScreen({
           if (snap.score > arcade.scores[activeGame]) {
             soundEngine.playArcadeNewBest();
           }
+          trackArcadeEvent({
+            kind: 'cabinet_round',
+            gameId: activeGame,
+            score: snap.score,
+            stage: snap.gameOver.stageReached,
+          });
           onRecordScore(activeGame, snap.score, snap.gameOver.stageReached);
           return;
         }

@@ -19,6 +19,7 @@ import { OperationType, handleFirestoreError } from '../firestoreErrors';
 import {
   getCountryName,
   getMacroRegion,
+  isGenericRelayHub,
   resolveTimezoneHub,
   roundCoarseCoord,
   type CoarseGeoHub,
@@ -72,6 +73,7 @@ const FIRESTORE_MILESTONES = new Set<TelemetryEventType>([
 
 const VISITOR_STORAGE_KEY = 's86_telemetry_visitor_id';
 const SESSION_STORAGE_KEY = 's86_telemetry_session_id';
+const GEO_SESSION_CACHE_KEY = 's86_telemetry_geo_cache_v1';
 const SETTINGS_STORAGE_KEY = 'signal1986_settings_v1';
 const RELAY_CACHE_KEY = 's86_global_relay_cache_v2';
 
@@ -185,11 +187,68 @@ function clearBeaconRetryTimer(): void {
   }
 }
 
+function saveSessionGeoCache(geo: CoarseGeoHub): void {
+  try {
+    if (typeof window === 'undefined' || !window.sessionStorage) return;
+    window.sessionStorage.setItem(GEO_SESSION_CACHE_KEY, JSON.stringify(geo));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+function readSessionGeoCache(): CoarseGeoHub | null {
+  try {
+    if (typeof window === 'undefined' || !window.sessionStorage) return null;
+    const raw = window.sessionStorage.getItem(GEO_SESSION_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as CoarseGeoHub;
+    if (
+      !parsed ||
+      typeof parsed.countryCode !== 'string' ||
+      !/^[A-Z]{2}$/.test(parsed.countryCode.toUpperCase()) ||
+      typeof parsed.city !== 'string' ||
+      !parsed.city.trim() ||
+      typeof parsed.lat !== 'number' ||
+      typeof parsed.lng !== 'number'
+    ) {
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function clearSessionGeoCache(): void {
+  try {
+    if (typeof window === 'undefined' || !window.sessionStorage) return;
+    window.sessionStorage.removeItem(GEO_SESSION_CACHE_KEY);
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+function setCachedResolvedGeo(next: CoarseGeoHub): void {
+  if (!cachedResolvedGeo) {
+    cachedResolvedGeo = next;
+    saveSessionGeoCache(next);
+    return;
+  }
+  // Never downgrade a specific city/country hub to a generic continent relay fallback
+  if (isGenericRelayHub(next) && !isGenericRelayHub(cachedResolvedGeo)) {
+    return;
+  }
+  cachedResolvedGeo = next;
+  saveSessionGeoCache(next);
+}
+
 export function setTelemetryShareGeo(enabled: boolean): void {
   shareGeoEnabled = enabled;
   if (!enabled) {
     clearBeaconRetryTimer();
     pendingBeaconPayload = null;
+    cachedResolvedGeo = null;
+    clearSessionGeoCache();
     if (beaconStatus !== 'recorded') {
       beaconStatus = 'disabled_by_preference';
     }
@@ -217,6 +276,9 @@ export function isTelemetryShareGeoEnabled(): boolean {
 }
 
 export function getResolvedClientGeo(): CoarseGeoHub | null {
+  if (!cachedResolvedGeo && isTelemetryShareGeoEnabled()) {
+    cachedResolvedGeo = readSessionGeoCache();
+  }
   return cachedResolvedGeo;
 }
 
@@ -363,23 +425,32 @@ async function resolveGeoForMilestone(
   expressPromise: Promise<CoarseGeoHub | null> | null,
 ): Promise<CoarseGeoHub | null> {
   if (!shareGeo) return null;
-  if (cachedResolvedGeo) return cachedResolvedGeo;
+  const cached = getResolvedClientGeo();
+  if (cached && !isGenericRelayHub(cached)) return cached;
   const source = expressPromise ?? inFlightGeoPromise;
   if (source) {
     try {
       const winner = await Promise.race<CoarseGeoHub | null>([
         source,
         new Promise<null>((resolve) => {
-          window.setTimeout(() => resolve(null), 900);
+          window.setTimeout(() => resolve(null), 2200);
         }),
       ]);
-      if (winner) return winner;
+      if (winner) {
+        setCachedResolvedGeo(winner);
+        return getResolvedClientGeo() ?? winner;
+      }
     } catch {
-      // Fallback cleanly to timezone hub below
+      // Fallback cleanly to cached or timezone hub below
     }
   }
-  if (cachedResolvedGeo) return cachedResolvedGeo;
-  return timeZone ? resolveTimezoneHub(timeZone) : null;
+  const postRace = getResolvedClientGeo();
+  if (postRace) return postRace;
+  const tzFallback = timeZone ? resolveTimezoneHub(timeZone) : null;
+  if (tzFallback) {
+    setCachedResolvedGeo(tzFallback);
+  }
+  return tzFallback;
 }
 
 async function persistFirestoreMilestone(payload: {
@@ -663,25 +734,41 @@ export function trackTelemetryEvent(
     }),
   })
     .then(async (res): Promise<CoarseGeoHub | null> => {
-      if (!res.ok) return null;
-      const json = (await res.json()) as { geo?: CoarseGeoHub | null };
-      if (shareGeo && json.geo) {
-        cachedResolvedGeo = json.geo;
-        if (beaconStatus !== 'recorded' && beaconStatus !== 'pending' && beaconStatus !== 'retry_scheduled') {
-          void persistCoarseWorldSignal(json.geo, episodeId || 's1e1', inferredSurface).catch(
-            () => {},
-          );
+      if (!res.ok) {
+        if (shareGeo) {
+          const fallback = getResolvedClientGeo() ?? resolveTimezoneHub(timeZone);
+          if (fallback) {
+            setCachedResolvedGeo(fallback);
+            if (beaconStatus !== 'recorded' && beaconStatus !== 'pending' && beaconStatus !== 'retry_scheduled') {
+              void persistCoarseWorldSignal(fallback, episodeId || 's1e1', inferredSurface).catch(() => {});
+            }
+            return fallback;
+          }
         }
-        return json.geo;
+        return null;
+      }
+      const json = (await res.json()) as { geo?: CoarseGeoHub | null };
+      if (shareGeo) {
+        const resolved = json.geo ?? getResolvedClientGeo() ?? resolveTimezoneHub(timeZone);
+        if (resolved) {
+          setCachedResolvedGeo(resolved);
+          const bestGeo = getResolvedClientGeo() ?? resolved;
+          if (beaconStatus !== 'recorded' && beaconStatus !== 'pending' && beaconStatus !== 'retry_scheduled') {
+            void persistCoarseWorldSignal(bestGeo, episodeId || 's1e1', inferredSurface).catch(
+              () => {},
+            );
+          }
+          return bestGeo;
+        }
       }
       return null;
     })
     .catch((): CoarseGeoHub | null => {
       // Offline / fallback: resolve timezone hub locally if sharing is enabled
       if (shareGeo) {
-        const localHub = resolveTimezoneHub(timeZone);
+        const localHub = getResolvedClientGeo() ?? resolveTimezoneHub(timeZone);
         if (localHub) {
-          cachedResolvedGeo = localHub;
+          setCachedResolvedGeo(localHub);
           if (beaconStatus !== 'recorded' && beaconStatus !== 'pending' && beaconStatus !== 'retry_scheduled') {
             void persistCoarseWorldSignal(localHub, episodeId || 's1e1', inferredSurface).catch(
               () => {},
@@ -739,6 +826,113 @@ export function trackFunnelStep(
     cycle,
     surface,
   });
+}
+
+export type ArcadeTelemetryPayload =
+  | { kind: 'sample_open'; cycle?: number }
+  | { kind: 'sample_round'; reason: 'cleared' | 'static_hit' | 'skipped'; score: number; cycle?: number }
+  | { kind: 'break_open'; trioId?: string; cycle?: number }
+  | { kind: 'break_start'; trioId?: string; gameId: string; cycle?: number }
+  | {
+      kind: 'break_round';
+      trioId?: string;
+      gameId: string;
+      endedBy: 'timer' | 'gameover' | 'skip';
+      score: number;
+      cycle?: number;
+    }
+  | { kind: 'break_trio_complete'; trioId?: string; totalScore: number; cycle?: number }
+  | { kind: 'cabinet_open'; gameId: string; cycle?: number }
+  | { kind: 'cabinet_round'; gameId: string; score: number; stage?: number; cycle?: number };
+
+export function trackArcadeEvent(payload: ArcadeTelemetryPayload): void {
+  if (typeof window === 'undefined') return;
+  const clampScore = (n: number) =>
+    Number.isFinite(n) ? Math.max(0, Math.min(9_999_999, Math.floor(n))) : 0;
+  const safeTok = (raw: string | undefined, fallback: string, maxLen = 24) => {
+    const clean = (raw || '').toLowerCase().replace(/[^a-z0-9_-]/g, '').slice(0, maxLen);
+    return clean || fallback;
+  };
+  const cycle = payload.cycle ?? 1;
+
+  switch (payload.kind) {
+    case 'sample_open':
+      trackTelemetryEvent('arcade_played', {
+        episodeId: 'sample_runner',
+        detail: 'sample_cabinet:open',
+        surface: 'landing',
+        cycle,
+      });
+      return;
+    case 'sample_round':
+      trackTelemetryEvent('arcade_played', {
+        episodeId: 'sample_runner',
+        detail: `sample_cabinet:round:${safeTok(payload.reason, 'cleared')}:${clampScore(payload.score)}`,
+        surface: 'landing',
+        cycle,
+      });
+      return;
+    case 'break_open':
+      trackTelemetryEvent('arcade_played', {
+        episodeId: 'break_mode',
+        detail: `break_mode:open:${safeTok(payload.trioId, 'default')}`,
+        surface: 'landing',
+        cycle,
+      });
+      return;
+    case 'break_start': {
+      const gameId = safeTok(payload.gameId, 'unknown', 20);
+      trackTelemetryEvent('arcade_played', {
+        episodeId: `break_${gameId}`,
+        detail: `break_mode:start:${safeTok(payload.trioId, 'default')}:${gameId}`,
+        surface: 'landing',
+        cycle,
+      });
+      return;
+    }
+    case 'break_round': {
+      const gameId = safeTok(payload.gameId, 'unknown', 20);
+      trackTelemetryEvent('arcade_played', {
+        episodeId: `break_${gameId}`,
+        detail: `break_mode:round:${safeTok(payload.trioId, 'default')}:${gameId}:${safeTok(payload.endedBy, 'timer')}:${clampScore(payload.score)}`,
+        surface: 'landing',
+        cycle,
+      });
+      return;
+    }
+    case 'break_trio_complete':
+      trackTelemetryEvent('arcade_played', {
+        episodeId: 'break_mode',
+        detail: `break_mode:trio_complete:${safeTok(payload.trioId, 'default')}:${clampScore(payload.totalScore)}`,
+        surface: 'landing',
+        cycle,
+      });
+      return;
+    case 'cabinet_open': {
+      const gameId = safeTok(payload.gameId, 'unknown', 20);
+      trackTelemetryEvent('arcade_played', {
+        episodeId: `cab_${gameId}`,
+        detail: `orbit_arcade:open:${gameId}`,
+        surface: 'game',
+        cycle,
+      });
+      return;
+    }
+    case 'cabinet_round': {
+      const gameId = safeTok(payload.gameId, 'unknown', 20);
+      const stagePart =
+        typeof payload.stage === 'number' && Number.isFinite(payload.stage)
+          ? `:${Math.max(1, Math.min(999, Math.floor(payload.stage)))}`
+          : '';
+      trackTelemetryEvent('arcade_played', {
+        episodeId: `cab_${gameId}`,
+        detail: `orbit_arcade:round:${gameId}:${clampScore(payload.score)}${stagePart}`,
+        surface: 'game',
+        cycle,
+      });
+      return;
+    }
+  }
 }
 
 export type { GlobalRelayMapData, GlobalRelayNode, GlobalRelayRange, RelaySourceStatus, RelayTimelinePoint };
