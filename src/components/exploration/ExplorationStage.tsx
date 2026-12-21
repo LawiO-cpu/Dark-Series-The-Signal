@@ -1742,10 +1742,12 @@ export function ExplorationStage({
   );
 
   const flashlightDeg = useMemo(() => {
-    const dx = aimWorld.x - lampOrigin.x;
+    const dirSign = kinematics.facing === 'right' ? 1 : -1;
+    const rawDx = aimWorld.x - lampOrigin.x;
+    const safeDx = dirSign * Math.max(4, rawDx * dirSign);
     const dy = aimWorld.y - lampOrigin.y;
-    return (Math.atan2(dx, -dy) * 180) / Math.PI;
-  }, [aimWorld, lampOrigin]);
+    return (Math.atan2(safeDx, -dy) * 180) / Math.PI;
+  }, [aimWorld, lampOrigin, kinematics.facing]);
 
   const handleStagePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     // When WebGL is active, let Temporal3DViewport's raycast aim handler stay authoritative across ALL episodes
@@ -2175,7 +2177,7 @@ export function ExplorationStage({
       ref={stageOuterRef}
       onPointerMove={handleStagePointerMove}
       onClick={handleStageBackgroundClick}
-      className="relative h-[calc(100dvh-113px)] min-h-[340px] w-full overflow-hidden bg-[#04060a] select-none sm:min-h-[400px] lg:h-full lg:min-h-0"
+      className="relative h-[calc(100dvh-113px)] min-h-[260px] w-full overflow-hidden bg-[#04060a] select-none sm:min-h-[340px] lg:h-full lg:min-h-0"
     >
       {/* UNIFIED HYBRID LOW-POLY 3D + PAINTERLY STAGE (S1 E1 -> S3 E5) */}
       <Temporal3DViewport

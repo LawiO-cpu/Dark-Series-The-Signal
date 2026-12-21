@@ -5090,4 +5090,113 @@ test('Regional Stats Card — 4 social formats, % vs raw counts, privacy rollup,
   );
 });
 
+test('Suite 62: Flashlight grip, barrel direction, equipment orientation & responsive viewports', () => {
+  const root = path.resolve(import.meta.dirname, '..');
+  const stubMat = new THREE.MeshStandardMaterial({ color: 0x333333 });
+  const stubMats = new Proxy(
+    {},
+    {
+      get: (_t, prop) => (prop === 'dispose' ? () => {} : stubMat),
+    }
+  ) as unknown as Parameters<typeof buildCharacterRig3D>[2];
+  const stubTex = new THREE.Texture();
+
+  const rig = buildCharacterRig3D('investigator', 1986, stubMats, stubTex);
+  rig.root.rotation.set(0, 0, 0); // Character local +Z = forward
+
+  // Step rig to settle damped angles for a given pose & aim
+  const settlePose = (
+    pose: Parameters<typeof computeInvestigatorTargets>[0]['pose'],
+    flashlightOn: boolean,
+    aimPitchRad: number
+  ) => {
+    const targets = computeInvestigatorTargets({
+      pose,
+      stridePhase: 0.4,
+      breathPhase: 0.2,
+      flashlightOn,
+      aimPitchRad,
+      reducedMotion: true,
+    });
+    for (let i = 0; i < 90; i += 1) {
+      applyMotionTargetsToRig(rig, targets, 0.03, 'right', {
+        showFlashlight: pose !== 'camera' && pose !== 'radio' && pose !== 'operate',
+        flashlightOn,
+        aimPitchRad,
+        showRadio: pose === 'radio',
+        showCamera: pose === 'camera',
+        showTool: pose === 'operate',
+      });
+    }
+    rig.root.updateMatrixWorld(true);
+  };
+
+  const propDirInCharSpace = (obj: THREE.Object3D, localAxis: THREE.Vector3) => {
+    const qWorld = new THREE.Quaternion();
+    const qRoot = new THREE.Quaternion();
+    obj.getWorldQuaternion(qWorld);
+    rig.root.getWorldQuaternion(qRoot);
+    return localAxis.clone().applyQuaternion(qWorld).applyQuaternion(qRoot.invert()).normalize();
+  };
+
+  // 1. Flashlight barrel (+Y in flashlightProp) must point FORWARD (+Z), never straight up (+Y)
+  for (const pose of ['idle', 'walk', 'brisk', 'crouch', 'inspect'] as const) {
+    for (const pitch of [-0.35, 0, 0.32]) {
+      settlePose(pose, true, pitch);
+      const dir = propDirInCharSpace(rig.flashlightProp, new THREE.Vector3(0, 1, 0));
+      assert.ok(
+        dir.z > 0.72,
+        `Flashlight in ${pose} (pitch=${pitch}) must point forward (+Z > 0.72), got z=${dir.z.toFixed(3)}, y=${dir.y.toFixed(3)}`
+      );
+      assert.ok(
+        Math.abs(dir.y) < 0.65,
+        `Flashlight in ${pose} (pitch=${pitch}) must not point straight up into the sky, got y=${dir.y.toFixed(3)}`
+      );
+      // Confirm beam origin sits ahead of the prop pivot in world forward direction
+      const pPivot = new THREE.Vector3();
+      const pOrigin = new THREE.Vector3();
+      rig.flashlightProp.getWorldPosition(pPivot);
+      rig.flashlightBeamOrigin.getWorldPosition(pOrigin);
+      const worldDelta = pOrigin.sub(pPivot);
+      assert.ok(worldDelta.length() > 0.12, 'flashlightBeamOrigin must project forward of pivot');
+    }
+  }
+
+  // 2. Flashlight lens emissive dims cleanly when OFF and illuminates warmly when ON
+  settlePose('idle', true, 0);
+  assert.ok(rig.flashlightLensMat.emissiveIntensity > 1.8, 'Flashlight lens must glow when ON');
+  settlePose('idle', false, 0);
+  assert.ok(rig.flashlightLensMat.emissiveIntensity < 0.05, 'Flashlight lens must dim to unlit when OFF');
+
+  // 3. Camera lens (+Z) points forward, radio antenna (+Y) stands upright, tool tip (+Y) aims forward
+  settlePose('camera', false, 0);
+  const camDir = propDirInCharSpace(rig.cameraProp, new THREE.Vector3(0, 0, 1));
+  assert.ok(camDir.z > 0.9, `Camera lens must point forward (+Z), got z=${camDir.z.toFixed(3)}`);
+
+  settlePose('radio', false, 0);
+  const radioUp = propDirInCharSpace(rig.radioProp, new THREE.Vector3(0, 1, 0));
+  assert.ok(radioUp.y > 0.85, `Radio antenna must point upright (+Y), got y=${radioUp.y.toFixed(3)}`);
+
+  settlePose('operate', false, 0);
+  const toolDir = propDirInCharSpace(rig.toolProp, new THREE.Vector3(0, 1, 0));
+  assert.ok(toolDir.z > 0.85, `Console tool must point forward (+Z), got z=${toolDir.z.toFixed(3)}`);
+
+  rig.geometriesToDispose.forEach((g) => g.dispose());
+  rig.materialsToDispose.forEach((m) => m.dispose());
+  stubMat.dispose();
+  stubTex.dispose();
+
+  // 4. Viewport volumetric beam cone, forward-hemisphere clamp, disposal & responsive layout wiring
+  const vpSrc = fs.readFileSync(path.join(root, 'src/components/exploration/Temporal3DViewport.tsx'), 'utf8');
+  const stageSrc = fs.readFileSync(path.join(root, 'src/components/exploration/ExplorationStage.tsx'), 'utf8');
+  const landingSrc = fs.readFileSync(path.join(root, 'src/components/screens/LandingAndMeta.tsx'), 'utf8');
+
+  assert.ok(vpSrc.includes('flashlight_volumetric_cone'), 'Temporal3DViewport renders volumetric beam cone');
+  assert.ok(vpSrc.includes('torchLight.target.updateMatrixWorld()'), 'SpotLight target matrix updates every frame');
+  assert.ok(vpSrc.includes('torchConeGeo.dispose()') && vpSrc.includes('torchGlowTex.dispose()'), 'Flashlight GPU assets disposed');
+  assert.ok(stageSrc.includes('const safeDx = dirSign * Math.max(4, rawDx * dirSign)'), '2D fallback clamps flashlight to forward hemisphere');
+  assert.ok(stageSrc.includes('min-h-[260px]'), 'ExplorationStage supports short landscape mobile viewports');
+  assert.ok(landingSrc.includes('md:grid-cols-2') && landingSrc.includes('lg:max-h-[415px]'), 'Landing homepage places arcade rail in 2 columns with balanced hero clamp');
+});
+
 console.log(`\nAll ${passed} integrity & logic suites passed.`);

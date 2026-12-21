@@ -510,8 +510,11 @@ export function computeInvestigatorTargets(params: {
     t.leftElbowX = -0.32 - Math.max(0, s) * 0.25;
 
     if (flashlightOn) {
-      t.rightShoulderX = -0.95 + THREE.MathUtils.clamp(aimPitchRad, -0.55, 0.55) + s * 0.06;
-      t.rightElbowX = -0.38;
+      const clampedAim = THREE.MathUtils.clamp(aimPitchRad, -0.58, 0.52);
+      // Natural bent-elbow detective grip aimed along forward horizon + aim pitch
+      t.rightShoulderX = -0.66 - clampedAim * 0.62 + s * 0.045;
+      t.rightShoulderZ = -0.06;
+      t.rightElbowX = -0.82 - clampedAim * 0.32 + Math.abs(c) * 0.03;
     } else {
       t.rightShoulderX = -s * armAmp;
       t.rightShoulderZ = prof.shoulderGuard * 0.85;
@@ -538,7 +541,14 @@ export function computeInvestigatorTargets(params: {
     t.rightKneeX = 0.14;
     t.rightAnkleX = -0.12;
     t.pelvisY = computeFootPlantPelvisY(t);
-    t.rightShoulderX = flashlightOn ? -0.95 : -0.18;
+    if (flashlightOn) {
+      const clampedAim = THREE.MathUtils.clamp(aimPitchRad, -0.58, 0.52);
+      t.rightShoulderX = -0.68 - clampedAim * 0.6;
+      t.rightShoulderZ = -0.06;
+      t.rightElbowX = -0.82 - clampedAim * 0.3;
+    } else {
+      t.rightShoulderX = -0.18;
+    }
     t.scarf1X = 0.28;
     t.scarf2X = 0.32;
     return t;
@@ -557,8 +567,10 @@ export function computeInvestigatorTargets(params: {
     t.pelvisY = Math.min(0.47, computeFootPlantPelvisY(t));
     t.leftShoulderX = 0.22;
     t.leftElbowX = -0.48;
-    t.rightShoulderX = -0.82;
-    t.rightElbowX = -0.36;
+    const crouchAim = THREE.MathUtils.clamp(aimPitchRad, -0.62, 0.38);
+    t.rightShoulderX = -0.64 - crouchAim * 0.48;
+    t.rightShoulderZ = -0.05;
+    t.rightElbowX = -0.78 - crouchAim * 0.25;
     t.scarf1X = 0.45;
     t.scarf2X = 0.35;
     return t;
@@ -596,8 +608,10 @@ export function computeInvestigatorTargets(params: {
     t.rightKneeX = 0.12;
     t.rightAnkleX = -0.14;
     t.pelvisY = computeFootPlantPelvisY(t);
-    t.rightShoulderX = -0.92 + THREE.MathUtils.clamp(aimPitchRad * 0.3, -0.25, 0.25);
-    t.rightElbowX = -0.42;
+    const inspectAim = THREE.MathUtils.clamp(aimPitchRad, -0.58, 0.4);
+    t.rightShoulderX = -0.72 - inspectAim * 0.42;
+    t.rightShoulderZ = -0.06;
+    t.rightElbowX = -0.74 - inspectAim * 0.22;
     t.leftShoulderX = -0.18;
     t.leftElbowX = -0.48;
     return t;
@@ -725,21 +739,30 @@ export function computeInvestigatorTargets(params: {
   t.rightAnkleX = -t.rightKneeX * 0.5;
   t.pelvisY = computeFootPlantPelvisY(t) + breath * 0.008 - stopWave * 0.018;
 
-  t.headPitch = prof.headTilt - breath * 0.018 + (reducedMotion ? 0 : anomalyShake * 0.08);
+  const idleAimClamped = THREE.MathUtils.clamp(aimPitchRad, -0.58, 0.52);
+  t.headPitch =
+    prof.headTilt -
+    breath * 0.018 +
+    (flashlightOn ? -idleAimClamped * 0.38 : 0) +
+    (reducedMotion ? 0 : anomalyShake * 0.08);
   t.headYaw =
     reducedMotion
       ? 0
       : anomalyShake * 0.22 +
         (isNervous ? Math.sin(breathPhase * 1.35) * 0.1 : Math.sin(breathPhase * 0.34) * 0.045);
   t.eyeYaw = reducedMotion ? 0 : THREE.MathUtils.clamp(Math.sin(breathPhase * 0.52) * 0.08, -0.22, 0.22);
+  if (flashlightOn) {
+    t.eyePitch = THREE.MathUtils.clamp(-idleAimClamped * 0.28, -0.14, 0.14);
+  }
 
   t.leftShoulderX = 0.06 + breath * 0.028 - tensionShoulders * 1.6;
   t.leftShoulderZ = -prof.shoulderGuard - tensionShoulders * 0.4;
   t.leftElbowX = -0.2 - tensionShoulders * 3.8;
 
   if (flashlightOn) {
-    t.rightShoulderX = -1.02 + THREE.MathUtils.clamp(aimPitchRad, -0.58, 0.52);
-    t.rightElbowX = -0.32;
+    t.rightShoulderX = -0.68 - idleAimClamped * 0.62 + breath * 0.012;
+    t.rightShoulderZ = -0.06;
+    t.rightElbowX = -0.84 - idleAimClamped * 0.32 - breath * 0.01;
   } else {
     t.rightShoulderX = 0.05 - breath * 0.02 - tensionShoulders * 1.2;
     t.rightElbowX = -0.22 - tensionShoulders * 3.2;
@@ -1121,6 +1144,8 @@ export function applyMotionTargetsToRig(
   facing: 'left' | 'right',
   options: {
     showFlashlight: boolean;
+    flashlightOn?: boolean;
+    aimPitchRad?: number;
     showRadio: boolean;
     showEvidenceProp?: boolean;
     showCamera?: boolean;
@@ -1235,6 +1260,41 @@ export function applyMotionTargetsToRig(
     7.5,
     safeDt
   );
+
+  // Dynamic world-space orientation compensation for every hand-socketed prop
+  // so equipment physically points forward / upright regardless of arm swing or crouch pitch.
+  const rightChainX = rig.torso.rotation.x + rig.rightShoulder.rotation.x + rig.rightElbow.rotation.x;
+  const leftChainX = rig.torso.rotation.x + rig.leftShoulder.rotation.x + rig.leftElbow.rotation.x;
+  const aimPitch = THREE.MathUtils.clamp(options.aimPitchRad ?? 0, -0.58, 0.52);
+  const lampOn = Boolean(options.flashlightOn);
+
+  // Flashlight barrel is along prop local +Y: totalX = PI/2 - aimPitch -> points straight along aim vector
+  const desiredTorchPitch = lampOn ? aimPitch : -0.58;
+  rig.flashlightProp.rotation.x = Math.PI * 0.5 - desiredTorchPitch - rightChainX;
+
+  // Toggle incandescent lens glow cleanly so OFF clearly looks unlit
+  const targetLensEmissive = lampOn ? 2.4 : 0.0;
+  rig.flashlightLensMat.emissiveIntensity = THREE.MathUtils.damp(
+    rig.flashlightLensMat.emissiveIntensity,
+    targetLensEmissive,
+    22,
+    safeDt
+  );
+
+  // Camera lens is along prop local +Z: totalX = -aimPitch keeps lens aimed forward at target height
+  rig.cameraProp.rotation.x = -aimPitch - rightChainX;
+
+  // Radio antenna (+Y) stands upright tilted slightly back for readability
+  rig.radioProp.rotation.x = -0.18 - rightChainX;
+
+  // Evidence folio, cassette deck & screwdriver/tool point cleanly forward/upright
+  rig.evidenceProp.rotation.x = -0.16 - rightChainX;
+  rig.cassetteProp.rotation.x = -0.22 - rightChainX;
+  rig.compassProp.rotation.x = -1.08 - rightChainX;
+  rig.toolProp.rotation.x = Math.PI * 0.5 + 0.08 - rightChainX;
+
+  // Left-hand notebook tilts comfortably upward for reading/writing
+  rig.notebookProp.rotation.x = -0.56 - leftChainX;
 
   rig.flashlightProp.visible = options.showFlashlight;
   rig.radioProp.visible = options.showRadio;

@@ -317,9 +317,9 @@ export function LandingScreen({
     Boolean(onJumpToSharedEpisode);
 
   return (
-    <section className="mx-auto flex min-h-[calc(100dvh-56px)] max-w-[1360px] flex-col justify-between gap-3 px-3 pt-2.5 pb-5 sm:gap-4 sm:px-6 sm:pt-3.5 sm:pb-6 lg:gap-4 lg:px-8 lg:pt-4 lg:pb-6">
+    <section className="mx-auto flex min-h-[calc(100dvh-56px)] max-w-[1360px] flex-col justify-between gap-2.5 px-3 pt-2 pb-4 sm:gap-3.5 sm:px-6 sm:pt-3 sm:pb-5 lg:gap-3.5 lg:px-8 lg:pt-3.5 lg:pb-4">
       {/* Compact utility & feature meta row */}
-      <div className="relative z-10 flex shrink-0 flex-col gap-2 border-b border-[#1a222d] pb-2.5 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-3 sm:pb-2.5">
+      <div className="relative z-10 flex shrink-0 flex-col gap-1.5 border-b border-[#1a222d] pb-2 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-3 sm:pb-2">
         <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 font-mono text-[10px] tracking-[0.14em] text-[#939fae] sm:gap-3 sm:text-xs sm:tracking-[0.18em]">
           <span className="truncate">
             DARK SERIES <span className="text-[#d99b43]">·</span> SIGNAL 1986
@@ -369,8 +369,8 @@ export function LandingScreen({
       </div>
 
       {/* Main 2-column viewport-scaled hero */}
-      <div className="grid flex-1 items-center gap-4 sm:gap-6 lg:grid-cols-[1.1fr_1fr] lg:gap-10">
-        <div className="relative aspect-[16/9] min-h-[205px] w-full overflow-hidden border border-[#1f2733] lg:max-h-[540px] lg:min-h-[300px]">
+      <div className="grid flex-1 items-center gap-4 sm:gap-5 lg:grid-cols-[1.12fr_1fr] lg:gap-8 xl:gap-10">
+        <div className="relative aspect-[16/9] min-h-[190px] w-full overflow-hidden border border-[#1f2733] sm:min-h-[240px] lg:max-h-[415px] lg:min-h-[280px] xl:max-h-[460px]">
           <div className={`h-full w-full ${settingsReducedMotion ? '' : 'title-living-drift'}`}>
             <CoverArt />
           </div>
@@ -408,12 +408,12 @@ export function LandingScreen({
           )}
 
           {/* Tune 86.6 FM Preview Trigger */}
-          <div className="absolute top-2.5 right-2.5 z-10 sm:top-3.5 sm:right-3.5">
+          <div className="absolute top-2.5 right-2.5 z-10 sm:top-3 sm:right-3">
             <button
               type="button"
               aria-pressed={previewActive}
               onClick={toggleHeroPreview}
-              className={`inline-flex min-h-[44px] items-center gap-1.5 whitespace-nowrap border px-3 py-1.5 font-mono text-[11px] tracking-[0.12em] transition-colors touch-manipulation sm:min-h-[36px] ${
+              className={`inline-flex min-h-[44px] items-center gap-1.5 whitespace-nowrap border px-3 py-1.5 font-mono text-[11px] tracking-[0.12em] transition-colors touch-manipulation sm:min-h-[34px] ${
                 previewActive
                   ? 'border-[#d99b43] bg-[#1a1308]/95 text-[#f7dfad]'
                   : 'border-[#2c3849] bg-[#070a0f]/92 text-[#e2e8f0] hover:border-[#d99b43] hover:text-[#f7dfad]'
@@ -437,9 +437,9 @@ export function LandingScreen({
             </button>
           </div>
 
-          <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-[#06080c]/95 via-[#06080c]/65 to-transparent px-3 pt-5 pb-2 sm:px-4 sm:pt-7 sm:pb-2.5">
+          <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-[#06080c]/95 via-[#06080c]/65 to-transparent px-3 pt-4 pb-2 sm:px-4 sm:pt-6 sm:pb-2.5">
             {previewActive && (
-              <p className="mb-1.5 truncate font-mono text-[10px] tracking-[0.06em] text-[#f5d79b] sm:text-[11px]">
+              <p className="mb-1 truncate font-mono text-[10px] tracking-[0.06em] text-[#f5d79b] sm:text-[11px]">
                 {settingsAudioEnabled
                   ? '“Daniel? Don’t follow the 02:12 tape into the clearing…”'
                   : '86.6 FM visual carrier sweep active · Enable Sound for live audio'}
@@ -452,7 +452,7 @@ export function LandingScreen({
               <span className="shrink-0 tabular-nums">BLACKWOOD · 02:12</span>
             </div>
             <OscilloscopeCanvas
-              heightClass="h-6 sm:h-8"
+              heightClass="h-6 sm:h-7"
               grid={false}
               color="#d99b43"
               secondaryColor="#5ba4a4"
@@ -464,9 +464,9 @@ export function LandingScreen({
           </div>
         </div>
 
-        <div className="flex min-w-0 flex-col justify-center space-y-2.5 py-0.5 sm:space-y-3 lg:space-y-3.5">
+        <div className="flex min-w-0 flex-col justify-center space-y-2.5 py-0.5 sm:space-y-3 lg:space-y-3">
           {sharedEp && (
-            <div className="flex items-start justify-between gap-2.5 border border-[#2f4255] bg-[#0b131d] px-3 py-2.5 sm:px-3.5">
+            <div className="flex items-start justify-between gap-2.5 border border-[#2f4255] bg-[#0b131d] px-3 py-2 sm:px-3.5">
               <div className="min-w-0 flex-1 space-y-1">
                 <p className="font-mono text-[10px] tracking-[0.16em] text-[#70c7c4]">
                   INTERCEPTED SIGNAL · {sharedEp.code} · {sharedEp.year}
@@ -504,7 +504,7 @@ export function LandingScreen({
           </p>
 
           <h1
-            className="font-display text-[clamp(1.95rem,7.8vw,3.1rem)] font-semibold leading-[1.02] tracking-tight text-[#f0f4f8] lg:text-[clamp(2.4rem,4.5vw,4.1rem)]"
+            className="font-display text-[clamp(1.9rem,7.2vw,3rem)] font-semibold leading-[1.02] tracking-tight text-[#f0f4f8] lg:text-[clamp(2.35rem,4.1vw,3.9rem)]"
             style={{ textWrap: 'balance' }}
           >
             {t.landing.heroLine1}
@@ -512,12 +512,12 @@ export function LandingScreen({
             <em className="font-normal italic text-[#e8c68c]">{t.landing.heroLine2}</em>
           </h1>
 
-          <p className="max-w-lg text-sm leading-relaxed text-[#a9b4c2] sm:text-base">
+          <p className="max-w-lg text-sm leading-relaxed text-[#a9b4c2] sm:text-[15px]">
             {t.landing.heroSub}
           </p>
 
           {hasSave && (
-            <div className="flex flex-col gap-2 border border-[#2b3647] bg-[#0c1118] px-3 py-2.5 sm:flex-row sm:items-center sm:justify-between sm:gap-3 sm:px-3.5">
+            <div className="flex flex-col gap-2 border border-[#2b3647] bg-[#0c1118] px-3 py-2 sm:flex-row sm:items-center sm:justify-between sm:gap-3 sm:px-3.5">
               <div className="min-w-0 flex-1">
                 <span className="font-mono text-[10px] tracking-widest text-[#d99b43]">{t.landing.welcomeBack}</span>
                 <strong className="block truncate text-sm text-[#f0f4f8]">{state.playerName || 'Investigator'}</strong>
@@ -530,7 +530,7 @@ export function LandingScreen({
                   </p>
                 )}
               </div>
-              <div className="grid grid-cols-3 gap-2 border-t border-[#1b2432] pt-2 font-mono text-left tabular-nums sm:flex sm:shrink-0 sm:gap-4 sm:border-t-0 sm:pt-0 sm:text-right">
+              <div className="grid grid-cols-3 gap-2 border-t border-[#1b2432] pt-1.5 font-mono text-left tabular-nums sm:flex sm:shrink-0 sm:gap-4 sm:border-t-0 sm:pt-0 sm:text-right">
                 <div>
                   <strong className="block text-xs text-[#eab867]">{route.id}</strong>
                   <small className="text-[10px] text-[#667282]">{t.landing.routeLabel}</small>
@@ -556,7 +556,7 @@ export function LandingScreen({
                   <button
                     type="button"
                     onClick={onContinue}
-                    className="inline-flex min-h-[44px] items-center justify-center gap-2 whitespace-nowrap bg-[#d99b43] px-4 py-2.5 text-xs font-semibold tracking-[0.14em] text-[#07090d] transition-colors touch-manipulation hover:bg-[#eab867] sm:min-h-[42px] sm:px-6 sm:py-3 sm:tracking-[0.16em]"
+                    className="inline-flex min-h-[44px] items-center justify-center gap-2 whitespace-nowrap bg-[#d99b43] px-4 py-2.5 text-xs font-semibold tracking-[0.14em] text-[#07090d] transition-colors touch-manipulation hover:bg-[#eab867] sm:min-h-[42px] sm:px-6 sm:py-2.5 sm:tracking-[0.16em]"
                   >
                     {t.landing.continueBtn}
                     <ArrowRight className="h-4 w-4 shrink-0" />
@@ -564,7 +564,7 @@ export function LandingScreen({
                   <button
                     type="button"
                     onClick={onNewGame}
-                    className="min-h-[44px] whitespace-nowrap border border-[#2c3849] bg-[#0e141d] px-4 py-2.5 text-xs font-semibold tracking-[0.14em] text-[#e6eaef] transition-colors touch-manipulation hover:border-[#d99b43] sm:min-h-[42px] sm:px-5 sm:py-3 sm:tracking-[0.16em]"
+                    className="min-h-[44px] whitespace-nowrap border border-[#2c3849] bg-[#0e141d] px-4 py-2.5 text-xs font-semibold tracking-[0.14em] text-[#e6eaef] transition-colors touch-manipulation hover:border-[#d99b43] sm:min-h-[42px] sm:px-5 sm:py-2.5 sm:tracking-[0.16em]"
                   >
                     {cycleTier.isSecondCycle ? t.landing.secondCycleBtn : t.landing.newGameBtn}
                   </button>
@@ -574,7 +574,7 @@ export function LandingScreen({
                   <button
                     type="button"
                     onClick={onInstantPlay}
-                    className="inline-flex min-h-[44px] items-center justify-center gap-2 whitespace-nowrap bg-[#d99b43] px-5 py-2.5 text-xs font-semibold tracking-[0.14em] text-[#07090d] transition-colors touch-manipulation hover:bg-[#eab867] sm:min-h-[42px] sm:px-7 sm:py-3 sm:tracking-[0.16em]"
+                    className="inline-flex min-h-[44px] items-center justify-center gap-2 whitespace-nowrap bg-[#d99b43] px-5 py-2.5 text-xs font-semibold tracking-[0.14em] text-[#07090d] transition-colors touch-manipulation hover:bg-[#eab867] sm:min-h-[42px] sm:px-7 sm:py-2.5 sm:tracking-[0.16em]"
                   >
                     {t.landing.startEp1Btn}
                     <ArrowRight className="h-4 w-4 shrink-0" />
@@ -582,7 +582,7 @@ export function LandingScreen({
                   <button
                     type="button"
                     onClick={onNewGame}
-                    className="min-h-[44px] whitespace-nowrap border border-[#2c3849] bg-[#0e141d] px-4 py-2.5 text-xs font-medium tracking-[0.1em] text-[#cbd5e1] transition-colors touch-manipulation hover:border-[#d99b43] hover:text-[#f0f4f8] sm:min-h-[42px] sm:px-5 sm:py-3"
+                    className="min-h-[44px] whitespace-nowrap border border-[#2c3849] bg-[#0e141d] px-4 py-2.5 text-xs font-medium tracking-[0.1em] text-[#cbd5e1] transition-colors touch-manipulation hover:border-[#d99b43] hover:text-[#f0f4f8] sm:min-h-[42px] sm:px-5 sm:py-2.5"
                   >
                     {t.landing.customizeBtn}
                   </button>
@@ -596,15 +596,50 @@ export function LandingScreen({
             )}
           </div>
 
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[#939fae] sm:gap-x-4">
+            <button type="button" onClick={onOpenChapters} className="inline-flex min-h-[40px] items-center underline-offset-4 hover:text-[#eab867] hover:underline sm:min-h-0">
+              {t.landing.chapterSelect}
+            </button>
+            <span aria-hidden="true">·</span>
+            <button type="button" onClick={onOpenGallery} className="inline-flex min-h-[40px] items-center underline-offset-4 hover:text-[#eab867] hover:underline sm:min-h-0">
+              {t.landing.endingGallery}
+            </button>
+            <span aria-hidden="true">·</span>
+            <button type="button" onClick={() => setCreditsOpen(true)} className="inline-flex min-h-[40px] items-center underline-offset-4 hover:text-[#eab867] hover:underline sm:min-h-0">
+              {t.landing.credits}
+            </button>
+            <span className="hidden text-[#4e5968] sm:inline" aria-hidden="true">|</span>
+            <span className="truncate font-mono text-[10px] text-[#7c8a9b]">
+              {hasSave
+                ? `Saved · ${state.lastSavedAt ?? 'Active'}`
+                : topRelayNode
+                ? `Latest relay: ${topRelayNode.city}${
+                    topRelayNode.region && topRelayNode.region.toLowerCase() !== topRelayNode.city.toLowerCase()
+                      ? `, ${topRelayNode.region}`
+                      : ''
+                  }, ${topRelayNode.countryCode}${topRelayEp ? ` · ${topRelayEp.code}` : ''}`
+                : t.landing.offlineAutosave}
+            </span>
+          </div>
+        </div>
+      </div>
+
+      {/* Balanced 2-Column Instant-Play Arcade Rail (fits cleanly above the fold on 1280x720+) */}
+      {(onOpenSignalRunTeaser || onOpenBreakMode) && (
+        <div
+          className={`grid shrink-0 gap-2.5 sm:gap-3 ${
+            onOpenSignalRunTeaser && onOpenBreakMode ? 'grid-cols-1 md:grid-cols-2' : 'grid-cols-1'
+          }`}
+        >
           {onOpenSignalRunTeaser && (
             <button
               type="button"
               onClick={onOpenSignalRunTeaser}
-              className="arcade-cabinet-shell group relative flex w-full flex-col gap-2.5 overflow-hidden rounded-[10px] p-2.5 text-left transition-all touch-manipulation hover:border-[#f4cf8b]/75 sm:flex-row sm:items-center sm:justify-between sm:gap-3.5 sm:p-3"
+              className="arcade-cabinet-shell group relative flex w-full min-w-0 flex-col gap-2 overflow-hidden rounded-[10px] p-2.5 text-left transition-all touch-manipulation hover:border-[#f4cf8b]/75 sm:flex-row sm:items-center sm:justify-between sm:gap-3"
             >
               {/* Recessed Miniature Curved CRT Monitor Well */}
-              <div className="w-full shrink-0 rounded-[12px] border border-[#243244] bg-[#030509] p-1 shadow-[inset_0_3px_12px_rgba(0,0,0,0.95)] sm:w-[132px]">
-                <div className="relative h-[78px] w-full overflow-hidden rounded-[9px] bg-[#050911] sm:h-[70px]">
+              <div className="w-full shrink-0 rounded-[10px] border border-[#243244] bg-[#030509] p-1 shadow-[inset_0_3px_12px_rgba(0,0,0,0.95)] sm:w-[116px]">
+                <div className="relative h-[68px] w-full overflow-hidden rounded-[7px] bg-[#050911] sm:h-[60px]">
                   <svg
                     viewBox="0 0 180 90"
                     className="h-full w-full"
@@ -635,16 +670,12 @@ export function LandingScreen({
                       <line x1="122" y1="78" x2="142" y2="78" stroke="#d99b43" strokeOpacity="0.72" strokeWidth="2" />
                       <line x1="166" y1="78" x2="186" y2="78" stroke="#d99b43" strokeOpacity="0.72" strokeWidth="2" />
                     </g>
-                    {/* Fracture */}
                     <polygon points="74,68 79,54 85,61 91,50 97,68" fill="#5ce1d4" fillOpacity="0.34" stroke="#9ee0d8" strokeWidth="1.3" />
-                    {/* Overhead Static Arc */}
                     <path d="M126 42 L134 34 L142 46 L150 35 L158 44" fill="none" stroke="#ffaea0" strokeWidth="1.8" className="arcade-arc-flicker" />
-                    {/* 86.6 Amber Shard */}
                     <g transform="translate(110, 32)" className="arcade-shard-bob">
                       <circle cx="0" cy="0" r="10" fill="#d99b43" fillOpacity="0.22" />
                       <polygon points="0,-7.5 6.5,0 0,7.5 -6.5,0" fill="#fff0cc" stroke="#d99b43" strokeWidth="1" />
                     </g>
-                    {/* Leaping Runner */}
                     <g transform="translate(46, 62)" className="arcade-runner-hop">
                       <path d="M-4 -18 C-11 -19, -16 -14, -22 -15" fill="none" stroke="#5ce1d4" strokeWidth="2.2" strokeLinecap="round" />
                       <line x1="-1" y1="-8" x2="-6" y2="0" stroke="#f0f4f8" strokeWidth="2.1" />
@@ -654,28 +685,28 @@ export function LandingScreen({
                     </g>
                   </svg>
                   <div aria-hidden="true" className="arcade-crt-glass pointer-events-none absolute inset-0" />
-                  <span className="arcade-blink-prompt pointer-events-none absolute top-1 left-2 font-mono text-[8px] font-bold tracking-[0.14em] text-[#fce3ad]">
+                  <span className="arcade-blink-prompt pointer-events-none absolute top-1 left-1.5 font-mono text-[8px] font-bold tracking-[0.12em] text-[#fce3ad]">
                     86.6 FM
                   </span>
-                  <span className="pointer-events-none absolute right-2 bottom-1 font-mono text-[8px] tracking-[0.1em] text-[#7ae6db]">
+                  <span className="pointer-events-none absolute right-1.5 bottom-1 font-mono text-[8px] tracking-[0.1em] text-[#7ae6db]">
                     3 ROUNDS
                   </span>
                 </div>
               </div>
 
-              <div className="flex min-w-0 flex-1 items-center justify-between gap-3">
+              <div className="flex min-w-0 flex-1 items-center justify-between gap-2.5">
                 <div className="min-w-0 space-y-0.5">
-                  <p className="font-mono text-[9px] font-semibold tracking-[0.14em] text-[#7ae6db] uppercase sm:text-[10px]">
+                  <p className="truncate font-mono text-[9px] font-semibold tracking-[0.14em] text-[#7ae6db] uppercase">
                     {t.landing.signalRunnerEyebrow || 'Instant Play · 30s Mini-Game'}
                   </p>
-                  <p className="arcade-marquee-title font-display text-lg font-bold leading-tight tracking-[0.06em] text-[#fff2d4] group-hover:text-[#fde6a6] sm:text-xl">
+                  <p className="arcade-marquee-title truncate font-display text-base font-bold leading-tight tracking-[0.06em] text-[#fff2d4] group-hover:text-[#fde6a6] sm:text-lg">
                     SIGNAL RUNNER
                   </p>
-                  <p className="line-clamp-2 text-[11px] leading-snug text-[#a9b9ca] sm:truncate">
+                  <p className="line-clamp-1 text-[11px] leading-snug text-[#a9b9ca]">
                     {t.landing.signalRunnerDesc || 'Jump fractures, duck static arcs & grab amber 86.6 fragments'}
                   </p>
                 </div>
-                <span className="arcade-dome-btn-amber inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1.5 rounded-[8px] px-4 py-2 font-mono text-[10px] font-bold tracking-[0.14em] uppercase sm:min-h-[42px]">
+                <span className="arcade-dome-btn-amber inline-flex min-h-[42px] shrink-0 items-center justify-center gap-1 rounded-[8px] px-3 py-1.5 font-mono text-[10px] font-bold tracking-[0.12em] uppercase">
                   {t.landing.playBtn}
                   <ArrowRight className="h-3.5 w-3.5" />
                 </span>
@@ -687,7 +718,7 @@ export function LandingScreen({
             <button
               type="button"
               onClick={onOpenBreakMode}
-              className="arcade-cabinet-shell group relative flex w-full items-center justify-between gap-3 overflow-hidden rounded-[10px] px-3 py-2.5 text-left transition-all touch-manipulation hover:border-[#7ae6db]/75 sm:px-3.5 sm:py-2.5"
+              className="arcade-cabinet-shell group relative flex w-full min-w-0 items-center justify-between gap-3 overflow-hidden rounded-[10px] px-3 py-2.5 text-left transition-all touch-manipulation hover:border-[#7ae6db]/75 sm:px-3.5"
             >
               <div className="flex min-w-0 items-center gap-3">
                 {/* Miniature 3-Cabinet CRT Selector Pips */}
@@ -699,7 +730,7 @@ export function LandingScreen({
                   ].map((cab) => (
                     <span
                       key={cab.num}
-                      className="relative flex h-8 w-8 items-center justify-center overflow-hidden rounded-[5px] border border-[#24364a] bg-[#060b14] font-mono text-[9px] font-bold tracking-[0.06em]"
+                      className="relative flex h-9 w-8 items-center justify-center overflow-hidden rounded-[5px] border border-[#24364a] bg-[#060b14] font-mono text-[9px] font-bold tracking-[0.06em]"
                       style={{ color: cab.color }}
                     >
                       {cab.num}
@@ -712,10 +743,10 @@ export function LandingScreen({
                 </div>
 
                 <div className="min-w-0 space-y-0.5">
-                  <p className="font-mono text-[9px] font-semibold tracking-[0.16em] text-[#f4cf8b] uppercase">
+                  <p className="truncate font-mono text-[9px] font-semibold tracking-[0.14em] text-[#f4cf8b] uppercase">
                     ORBIT ARCADE · 1986
                   </p>
-                  <p className="arcade-marquee-title font-display text-base font-bold leading-tight tracking-[0.06em] text-[#e6fbf8] group-hover:text-[#fff2d4] sm:text-lg">
+                  <p className="arcade-marquee-title truncate font-display text-base font-bold leading-tight tracking-[0.06em] text-[#e6fbf8] group-hover:text-[#fff2d4] sm:text-lg">
                     {t.arcade.breakTitle}
                   </p>
                   <p className="line-clamp-1 text-[11px] leading-snug text-[#9fb2c7]">
@@ -724,55 +755,29 @@ export function LandingScreen({
                 </div>
               </div>
 
-              <span className="arcade-dome-btn-teal inline-flex min-h-[42px] shrink-0 items-center justify-center gap-1.5 rounded-[8px] px-3.5 py-2 font-mono text-[10px] font-bold tracking-[0.14em] uppercase">
+              <span className="arcade-dome-btn-teal inline-flex min-h-[42px] shrink-0 items-center justify-center gap-1 rounded-[8px] px-3 py-1.5 font-mono text-[10px] font-bold tracking-[0.12em] uppercase">
                 {t.landing.playThreeBtn}
                 <ArrowRight className="h-3.5 w-3.5" />
               </span>
             </button>
           )}
-
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[#939fae] sm:gap-x-4">
-            <button type="button" onClick={onOpenChapters} className="inline-flex min-h-[40px] items-center underline-offset-4 hover:text-[#eab867] hover:underline sm:min-h-0">
-              {t.landing.chapterSelect}
-            </button>
-            <span aria-hidden="true">·</span>
-            <button type="button" onClick={onOpenGallery} className="inline-flex min-h-[40px] items-center underline-offset-4 hover:text-[#eab867] hover:underline sm:min-h-0">
-              {t.landing.endingGallery}
-            </button>
-            <span aria-hidden="true">·</span>
-            <button type="button" onClick={() => setCreditsOpen(true)} className="inline-flex min-h-[40px] items-center underline-offset-4 hover:text-[#eab867] hover:underline sm:min-h-0">
-              {t.landing.credits}
-            </button>
-            <span className="hidden text-[#4e5968] sm:inline" aria-hidden="true">|</span>
-            <span className="font-mono text-[10px] text-[#7c8a9b]">
-              {hasSave
-                ? `Saved · ${state.lastSavedAt ?? 'Active'}`
-                : topRelayNode
-                ? `Latest relay: ${topRelayNode.city}${
-                    topRelayNode.region && topRelayNode.region.toLowerCase() !== topRelayNode.city.toLowerCase()
-                      ? `, ${topRelayNode.region}`
-                      : ''
-                  }, ${topRelayNode.countryCode}${topRelayEp ? ` · ${topRelayEp.code}` : ''}`
-                : t.landing.offlineAutosave}
-            </span>
-          </div>
         </div>
-      </div>
+      )}
 
       {/* Compact 3-Season Progression Strip + Inline Meta */}
-      <div className="shrink-0 space-y-1.5 sm:space-y-2">
+      <div className="shrink-0 space-y-1.5">
         <section className="grid gap-px border border-[#1f2733] bg-[#1f2733] sm:grid-cols-3" aria-label="Season progression">
-          <div className="flex items-center justify-between gap-2 bg-[#0c1118] px-3 py-2 sm:px-4 sm:py-2.5">
+          <div className="flex items-center justify-between gap-2 bg-[#0c1118] px-3 py-1.5 sm:px-4 sm:py-2">
             <div className="min-w-0">
               <span className="block truncate font-mono text-[10px] tracking-widest text-[#d99b43]">S1 · 1986</span>
-              <strong className="block truncate font-display text-base leading-tight text-[#f0f4f8] sm:text-lg">THE SIGNAL</strong>
+              <strong className="block truncate font-display text-sm leading-tight text-[#f0f4f8] sm:text-base">THE SIGNAL</strong>
             </div>
             <span className="shrink-0 font-mono text-[10px] text-[#eab867]">AVAILABLE</span>
           </div>
-          <div className="flex items-center justify-between gap-2 bg-[#0a0e14] px-3 py-2 sm:px-4 sm:py-2.5">
+          <div className="flex items-center justify-between gap-2 bg-[#0a0e14] px-3 py-1.5 sm:px-4 sm:py-2">
             <div className="min-w-0">
               <span className="block truncate font-mono text-[10px] tracking-widest text-[#667282]">S2 · 1953 / 1986 / 2019</span>
-              <strong className={`block truncate font-display text-base leading-tight sm:text-lg ${s2Unlocked ? 'text-[#f0f4f8]' : 'text-[#667282]'}`}>
+              <strong className={`block truncate font-display text-sm leading-tight sm:text-base ${s2Unlocked ? 'text-[#f0f4f8]' : 'text-[#667282]'}`}>
                 THE LOOP
               </strong>
             </div>
@@ -780,10 +785,10 @@ export function LandingScreen({
               {s2Unlocked ? 'UNLOCKED' : 'LOCKED'}
             </span>
           </div>
-          <div className="flex items-center justify-between gap-2 bg-[#0a0e14] px-3 py-2 sm:px-4 sm:py-2.5">
+          <div className="flex items-center justify-between gap-2 bg-[#0a0e14] px-3 py-1.5 sm:px-4 sm:py-2">
             <div className="min-w-0">
               <span className="block truncate font-mono text-[10px] tracking-widest text-[#667282]">S3 · 1920 — 2019</span>
-              <strong className={`block truncate font-display text-base leading-tight sm:text-lg ${s3Unlocked ? 'text-[#f0f4f8]' : 'text-[#667282]'}`}>
+              <strong className={`block truncate font-display text-sm leading-tight sm:text-base ${s3Unlocked ? 'text-[#f0f4f8]' : 'text-[#667282]'}`}>
                 {s3Unlocked ? 'THE ORIGIN' : '[REDACTED]'}
               </strong>
             </div>

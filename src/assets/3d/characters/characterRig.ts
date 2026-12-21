@@ -66,6 +66,7 @@ export interface CharacterRig3D {
   scarfSeg2: THREE.Group;
   flashlightProp: THREE.Group;
   flashlightBeamOrigin: THREE.Object3D;
+  flashlightLensMat: THREE.MeshStandardMaterial;
   radioProp: THREE.Group;
   evidenceProp: THREE.Group;
   cameraProp: THREE.Group;
@@ -1329,25 +1330,47 @@ export function buildCharacterRig3D(
 
   const flashlightProp = new THREE.Group();
   flashlightProp.name = 'prop_flashlight';
-  flashlightProp.position.set(0, 0.004, 0.008);
-  flashlightProp.rotation.x = Math.PI / 2;
+  flashlightProp.position.set(0, 0.002, 0.012);
+  // Default resting orientation aligns torch barrel straight outward along the hand axis
+  flashlightProp.rotation.x = Math.PI;
   rightArm.handSocket.add(flashlightProp);
 
-  const torchBody = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.022, 0.02, 0.148, 8)), mats.brass);
-  torchBody.position.y = 0.03;
+  const torchTail = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.019, 0.022, 0.024, 8)), mats.brass);
+  torchTail.position.y = -0.056;
+  flashlightProp.add(torchTail);
+  const torchSwitch = new THREE.Mesh(
+    trackGeo(createBeveledBoxGeometry(0.014, 0.024, 0.012, 0.003, 1)),
+    mats.rustedMetal
+  );
+  torchSwitch.position.set(0, 0.044, -0.024);
+  flashlightProp.add(torchSwitch);
+  const torchBody = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.022, 0.021, 0.132, 10)), mats.brass);
+  torchBody.position.y = 0.022;
   flashlightProp.add(torchBody);
-  const torchGrip = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.025, 0.025, 0.064, 8)), leatherMat);
-  torchGrip.position.y = 0.008;
+  const torchGrip = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.025, 0.025, 0.068, 10)), leatherMat);
+  torchGrip.position.y = 0.004;
   flashlightProp.add(torchGrip);
-  const torchHead = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.04, 0.024, 0.054, 8)), mats.brass);
-  torchHead.position.y = 0.112;
+  const torchHead = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.042, 0.024, 0.056, 10)), mats.brass);
+  torchHead.position.y = 0.108;
   flashlightProp.add(torchHead);
-  const torchLens = new THREE.Mesh(trackGeo(new THREE.CircleGeometry(0.034, 8)), mats.headlightGlow);
+  const torchBezel = new THREE.Mesh(trackGeo(new THREE.TorusGeometry(0.039, 0.0055, 6, 12)), mats.brass);
+  torchBezel.rotation.x = Math.PI / 2;
+  torchBezel.position.y = 0.136;
+  flashlightProp.add(torchBezel);
+  const flashlightLensMat = new THREE.MeshStandardMaterial({
+    color: 0x2f2a20,
+    emissive: 0xffe09c,
+    emissiveIntensity: 0.0,
+    roughness: 0.16,
+    metalness: 0.12,
+  });
+  materialsToDispose.push(flashlightLensMat);
+  const torchLens = new THREE.Mesh(trackGeo(new THREE.CircleGeometry(0.035, 10)), flashlightLensMat);
   torchLens.rotation.x = -Math.PI / 2;
-  torchLens.position.y = 0.14;
+  torchLens.position.y = 0.136;
   flashlightProp.add(torchLens);
   const flashlightBeamOrigin = new THREE.Object3D();
-  flashlightBeamOrigin.position.set(0, 0.152, 0);
+  flashlightBeamOrigin.position.set(0, 0.148, 0);
   flashlightProp.add(flashlightBeamOrigin);
 
   const radioProp = new THREE.Group();
@@ -1547,6 +1570,7 @@ export function buildCharacterRig3D(
     scarfSeg2,
     flashlightProp,
     flashlightBeamOrigin,
+    flashlightLensMat,
     radioProp,
     evidenceProp,
     cameraProp,

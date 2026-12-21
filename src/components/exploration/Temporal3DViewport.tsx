@@ -161,9 +161,33 @@ const _ndc = new THREE.Vector2();
 const _groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
 const _intersectPt = new THREE.Vector3();
 const _torchPos = new THREE.Vector3();
+const _torchTargetPos = new THREE.Vector3();
+const _torchDir = new THREE.Vector3();
 const _tmpAnchorPos = new THREE.Vector3();
 const _fogSrcCol = new THREE.Color();
 const _fogDstCol = new THREE.Color();
+
+function createSoftRadialGlowTexture(): THREE.CanvasTexture | null {
+  if (typeof document === 'undefined') return null;
+  const size = 96;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+  const half = size / 2;
+  const grad = ctx.createRadialGradient(half, half, 0, half, half, half);
+  grad.addColorStop(0.0, 'rgba(255, 244, 210, 0.95)');
+  grad.addColorStop(0.24, 'rgba(255, 224, 152, 0.52)');
+  grad.addColorStop(0.58, 'rgba(255, 198, 108, 0.16)');
+  grad.addColorStop(1.0, 'rgba(255, 180, 90, 0.0)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, size, size);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
 
 function projectToViewportPct(
   objPos: THREE.Vector3,
@@ -487,10 +511,86 @@ export const Temporal3DViewport = forwardRef<Temporal3DViewportHandle, Temporal3
     rimLight.castShadow = false;
     scene.add(rimLight);
 
-    const torchLight = new THREE.SpotLight(0xfff0c7, 22, 16, 0.44, 0.58, 1.45);
+    const torchLight = new THREE.SpotLight(0xfff0c7, 24, 16, 0.44, 0.62, 1.4);
     torchLight.castShadow = false;
     scene.add(torchLight);
     scene.add(torchLight.target);
+
+    // Subtle volumetric incandescent flashlight cone (narrow apex at origin z=0, wide mouth at z=1)
+    const torchConeGeo = new THREE.CylinderGeometry(0.92, 0.036, 1.0, 20, 1, true);
+    torchConeGeo.translate(0, 0.5, 0);
+    torchConeGeo.rotateX(Math.PI / 2);
+    const torchConeMat = new THREE.ShaderMaterial({
+      uniforms: {
+        uColor: { value: new THREE.Color(0xffe1a4) },
+        uOpacity: { value: 0.135 },
+      },
+      vertexShader: `
+        varying vec2 vUv;
+        varying vec3 vNormalView;
+        varying vec3 vViewDir;
+        void main() {
+          vUv = uv;
+          vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+          vNormalView = normalize(normalMatrix * normal);
+          vViewDir = normalize(-mvPos.xyz);
+          gl_Position = projectionMatrix * mvPos;
+        }
+      `,
+      fragmentShader: `
+        uniform vec3 uColor;
+        uniform float uOpacity;
+        varying vec2 vUv;
+        varying vec3 vNormalView;
+        varying vec3 vViewDir;
+        void main() {
+          float startFade = smoothstep(0.0, 0.05, vUv.y);
+          float axialFade = pow(max(0.0, 1.0 - vUv.y), 1.85);
+          float edgeSoft = pow(abs(dot(normalize(vNormalView), normalize(vViewDir))), 1.35);
+          float alpha = startFade * axialFade * edgeSoft * uOpacity;
+          gl_FragColor = vec4(uColor, alpha);
+        }
+      `,
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+    });
+    const torchConeMesh = new THREE.Mesh(torchConeGeo, torchConeMat);
+    torchConeMesh.name = 'flashlight_volumetric_cone';
+    torchConeMesh.visible = false;
+    torchConeMesh.renderOrder = 14;
+    scene.add(torchConeMesh);
+
+    const torchGlowTex = createSoftRadialGlowTexture();
+    const torchCoronaMat = new THREE.SpriteMaterial({
+      map: torchGlowTex ?? undefined,
+      color: 0xffe8b5,
+      transparent: true,
+      opacity: 0.65,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+    const torchCorona = new THREE.Sprite(torchCoronaMat);
+    torchCorona.scale.set(0.32, 0.32, 1);
+    torchCorona.visible = false;
+    torchCorona.renderOrder = 15;
+    scene.add(torchCorona);
+
+    const torchGroundGeo = new THREE.CircleGeometry(1.0, 20);
+    torchGroundGeo.rotateX(-Math.PI / 2);
+    const torchGroundMat = new THREE.MeshBasicMaterial({
+      map: torchGlowTex ?? undefined,
+      color: 0xffdea0,
+      transparent: true,
+      opacity: 0.28,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+    const torchGroundPool = new THREE.Mesh(torchGroundGeo, torchGroundMat);
+    torchGroundPool.visible = false;
+    torchGroundPool.renderOrder = 4;
+    scene.add(torchGroundPool);
 
     // Dedicated Character Renaissance lighting rig (soft face-fill + subtle edge rim; zero shadows, zero plastic glare)
     const charLightSpec = lightingProfile.characterLight ?? resolveCharacterLightSpec(lightingProfile);
@@ -764,7 +864,10 @@ export const Temporal3DViewport = forwardRef<Temporal3DViewportHandle, Temporal3
         Math.max(0.1, Math.min(0.9, (p.aimWorld.y - 68) / 20 + 0.5)),
         p.roomId
       );
-      const aimPitchRad = Math.atan2(aim3.y + 0.5 - (p3.y + 1.05), Math.max(0.8, Math.abs(aim3.x - p3.x)));
+      const dirSign = p.kinematics.facing === 'right' ? 1 : -1;
+      // Map screen aim Y relative to investigator shoulder height (~54%) so sweeping mouse up/down raises/lowers torch naturally
+      const rawRelY = (54 - p.aimWorld.y) / 48;
+      const aimPitchRad = THREE.MathUtils.clamp(rawRelY * 0.68, -0.58, 0.52);
 
       // Derive real 3D character displacement speed before stepping the locomotion state machine
       const frameDisp = Math.hypot(
@@ -834,6 +937,8 @@ export const Temporal3DViewport = forwardRef<Temporal3DViewportHandle, Temporal3
           !showToolNow &&
           activePose !== 'pickup' &&
           activePose !== 'reflective_pause',
+        flashlightOn: p.flashlightOn,
+        aimPitchRad,
         showRadio: showRadioNow,
         showEvidenceProp: showEvidenceNow,
         showCamera: showCameraNow,
@@ -863,16 +968,76 @@ export const Temporal3DViewport = forwardRef<Temporal3DViewportHandle, Temporal3
         playerGltf.update(playerLocoState.currentState, dt, speedScale);
       }
 
-      torchLight.intensity = p.flashlightOn ? 24 : 0;
-      if (p.flashlightOn) {
+      const torchVisibleInHand = playerRig.flashlightProp.visible && p.flashlightOn;
+      if (torchVisibleInHand) {
+        // Ensure bone world transforms reflect latest damped angles before reading lens origin
+        playerRig.root.updateMatrixWorld(true);
         playerRig.flashlightBeamOrigin.getWorldPosition(_torchPos);
         torchLight.position.copy(_torchPos);
-        const dirSign = p.kinematics.facing === 'right' ? 1 : -1;
-        torchLight.target.position.set(
-          Math.abs(aim3.x - p3.x) > 0.5 ? aim3.x : p3.x + dirSign * 4.5,
-          Math.max(0.05, 1.35 - (p.aimWorld.y / 100) * 1.4),
-          aim3.z * 0.6
+
+        // Enforce forward-hemisphere aim clamping so hovering behind the character never shines light through the torso
+        const signedDx = (aim3.x - p3.x) * dirSign;
+        const clampedForward = Math.max(2.0, Math.min(8.5, signedDx > 0.6 ? signedDx : 4.8));
+        const swayY = p.reducedMotion
+          ? 0
+          : (p.kinematics.isMoving ? Math.sin(p.kinematics.stridePhase * 2) * 0.055 : Math.sin(elapsed * 1.15) * 0.02);
+        const targetX = _torchPos.x + dirSign * clampedForward;
+        const targetY = Math.max(0.06, _torchPos.y + Math.tan(aimPitchRad) * clampedForward + swayY);
+        const targetZ = THREE.MathUtils.clamp(
+          THREE.MathUtils.lerp(_torchPos.z, aim3.z, 0.55),
+          _torchPos.z - 2.6,
+          _torchPos.z + 2.6
         );
+        _torchTargetPos.set(targetX, targetY, targetZ);
+        torchLight.target.position.copy(_torchTargetPos);
+        torchLight.target.updateMatrixWorld();
+
+        // Restrained 86.6 MHz interference flicker (respects reducedMotion & flashSensitivity)
+        const anomalyFlicker =
+          !p.reducedMotion && !p.flashSensitivity && p.anomalyIntensity > 0.35
+            ? 1 - Math.max(0, Math.sin(elapsed * 17.3) * Math.cos(elapsed * 7.1)) * 0.16 * p.anomalyIntensity
+            : 1;
+        torchLight.intensity = 24 * anomalyFlicker;
+
+        _torchDir.subVectors(_torchTargetPos, _torchPos);
+        const rawDist = _torchDir.length();
+        const beamLen = THREE.MathUtils.clamp(rawDist, 2.2, 6.8);
+        if (rawDist > 0.001) _torchDir.multiplyScalar(1 / rawDist);
+
+        torchConeMesh.visible = true;
+        torchConeMesh.position.copy(_torchPos);
+        _tmpAnchorPos.copy(_torchPos).addScaledVector(_torchDir, beamLen);
+        torchConeMesh.lookAt(_tmpAnchorPos);
+        torchConeMesh.scale.set(1.0 + beamLen * 0.14, 1.0 + beamLen * 0.14, beamLen);
+        torchConeMat.uniforms.uOpacity.value = (isSoftwareGl ? 0.085 : 0.135) * anomalyFlicker;
+
+        torchCorona.visible = Boolean(torchGlowTex);
+        torchCorona.position.copy(_torchPos);
+        torchCoronaMat.opacity = 0.62 * anomalyFlicker;
+
+        // Wet asphalt specular hotspot when the flashlight tilts downward toward the ground plane
+        if (torchGlowTex && _torchDir.y < -0.05) {
+          const groundY = groundHeightAt(_torchPos.x, _torchPos.z, p.roomId);
+          const tHit = (groundY - _torchPos.y) / _torchDir.y;
+          if (tHit > 0.5 && tHit < 9.5) {
+            const hx = _torchPos.x + _torchDir.x * tHit;
+            const hz = _torchPos.z + _torchDir.z * tHit;
+            torchGroundPool.visible = true;
+            torchGroundPool.position.set(hx, groundHeightAt(hx, hz, p.roomId) + 0.028, hz);
+            const poolScale = 0.55 + tHit * 0.22;
+            torchGroundPool.scale.set(poolScale, 1, poolScale * 0.72);
+            torchGroundMat.opacity = THREE.MathUtils.clamp(0.32 - tHit * 0.022, 0.08, 0.3) * anomalyFlicker;
+          } else {
+            torchGroundPool.visible = false;
+          }
+        } else {
+          torchGroundPool.visible = false;
+        }
+      } else {
+        torchLight.intensity = 0;
+        torchConeMesh.visible = false;
+        torchCorona.visible = false;
+        torchGroundPool.visible = false;
       }
 
       // 2. Primary NPC Rig (hot-swap archetype without rebuilding WebGL context / scene!)
@@ -1229,6 +1394,12 @@ export const Temporal3DViewport = forwardRef<Temporal3DViewportHandle, Temporal3
       goalMat.dispose();
       walkGeo.dispose();
       walkMat.dispose();
+      torchConeGeo.dispose();
+      torchConeMat.dispose();
+      torchCoronaMat.dispose();
+      torchGroundGeo.dispose();
+      torchGroundMat.dispose();
+      if (torchGlowTex) torchGlowTex.dispose();
       scene3D.dispose();
       mats.dispose();
       if (gradingPass) gradingPass.dispose();

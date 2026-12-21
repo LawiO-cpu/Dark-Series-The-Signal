@@ -406,6 +406,8 @@ export function Dream3DViewport({
       dreamScene.playerRig.root.position.set(s.playerX, 0, s.playerZ);
       applyMotionTargetsToRig(dreamScene.playerRig, playerTargets, dt, s.facing, {
         showFlashlight: !radioOpenRef.current,
+        flashlightOn: true,
+        aimPitchRad: -0.06,
         showRadio: radioOpenRef.current,
       });
 
