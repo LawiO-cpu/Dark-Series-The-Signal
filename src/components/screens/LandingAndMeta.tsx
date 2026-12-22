@@ -199,6 +199,8 @@ export function LandingScreen({
   onOpenChapters,
   onOpenGallery,
   onOpenSettings,
+  onChangeGraphicsPreset,
+  onToggleAudio,
   onOpenGlobalMap,
   onOpenSignalRunTeaser,
   onOpenBreakMode,
@@ -220,6 +222,8 @@ export function LandingScreen({
   onOpenChapters: () => void;
   onOpenGallery: () => void;
   onOpenSettings: () => void;
+  onChangeGraphicsPreset?: (preset: GraphicsPreset) => void;
+  onToggleAudio?: () => void;
   onOpenGlobalMap?: () => void;
   onOpenSignalRunTeaser?: () => void;
   onOpenBreakMode?: () => void;
@@ -236,14 +240,15 @@ export function LandingScreen({
   const [themePref, setThemePref] = useState<MenuThemePreference>(() => {
     if (typeof window === 'undefined') return 'auto';
     try {
-      return window.localStorage.getItem('s86_menu_theme_pref_v1') === 'classic' ? 'classic' : 'auto';
+      const saved = window.localStorage.getItem('s86_menu_theme_pref_v1');
+      if (saved === 'classic' || saved === 'original') return saved;
+      return 'auto';
     } catch {
       return 'auto';
     }
   });
 
-  const toggleThemePref = () => {
-    const next: MenuThemePreference = themePref === 'auto' ? 'classic' : 'auto';
+  const selectThemePref = (next: MenuThemePreference) => {
     setThemePref(next);
     try {
       window.localStorage.setItem('s86_menu_theme_pref_v1', next);
@@ -257,8 +262,9 @@ export function LandingScreen({
     [state.highestEpisodeIndex, state.cycleCount, themePref]
   );
   const menuThemeSpec = MENU_THEME_SPECS[menuTheme];
-  const hasProgressTheme = state.highestEpisodeIndex >= 5 || (state.cycleCount ?? 1) >= 2;
 
+  const [utilsOpen, setUtilsOpen] = useState(false);
+  const utilsRef = useRef<HTMLDivElement | null>(null);
   const [radioOpen, setRadioOpen] = useState(false);
   const [radioAudioActive, setRadioAudioActive] = useState(false);
   const [frequencyMhz, setFrequencyMhz] = useState(86.6);
@@ -304,6 +310,24 @@ export function LandingScreen({
       soundEngine.setRadioMonitor(false);
     };
   }, []);
+
+  useEffect(() => {
+    if (!utilsOpen) return;
+    const onOutside = (e: MouseEvent) => {
+      if (utilsRef.current && !utilsRef.current.contains(e.target as Node)) {
+        setUtilsOpen(false);
+      }
+    };
+    const onEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setUtilsOpen(false);
+    };
+    window.addEventListener('mousedown', onOutside);
+    window.addEventListener('keydown', onEsc);
+    return () => {
+      window.removeEventListener('mousedown', onOutside);
+      window.removeEventListener('keydown', onEsc);
+    };
+  }, [utilsOpen]);
 
   const toggleRadioAudio = () => {
     const next = !radioAudioActive;
@@ -483,9 +507,10 @@ export function LandingScreen({
       className="relative flex min-h-[calc(100dvh-56px)] w-full flex-col justify-between overflow-x-clip bg-[#050911]"
       onKeyDown={handleMenuKeyDown}
     >
-      {/* Full-bleed Living 3D Blackwood Environment + Static Fallback */}
+      {/* Full-bleed Cinematic Hybrid Blackwood Environment (instant WebP + lazy optimized 3D in Cinematic mode) */}
       <BlackwoodMenuScene
         theme={menuTheme}
+        themePreference={themePref}
         graphicsPreset={settingsGraphicsPreset}
         reducedMotion={settingsReducedMotion}
         flashSensitivity={settingsFlashSensitivity}
@@ -495,55 +520,154 @@ export function LandingScreen({
       {/* Hidden class anchor for title-living-drift animation check */}
       <span className="sr-only title-living-drift" aria-hidden="true" />
 
-      {/* Main menu safe container — tight vertical rhythm so 1353x558 & 1366x768 fit without clipping */}
+      {/* Main menu safe container — tight vertical rhythm so 1353x558, 1366x768 & mobile portrait stay balanced */}
       <div className="relative z-10 mx-auto flex w-full max-w-[1440px] flex-1 flex-col justify-between gap-2.5 px-4 pt-2.5 pb-2.5 sm:gap-3 sm:px-7 sm:pt-3 sm:pb-3 lg:px-10 lg:pt-3.5 lg:pb-3">
-        {/* Quiet top utility bar */}
-        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-1.5 sm:pb-2">
-          <div className="flex min-w-0 items-center gap-2.5 font-mono text-[10px] tracking-[0.18em] text-[#cad6e4] uppercase">
-            <span className="truncate">
-              <strong className="font-semibold text-[#f3d18d]">86.6 FM</strong>
-              <span className="mx-1.5 text-white/25">·</span>
-              <span>{menuThemeSpec.label}</span>
-            </span>
+        {/* Quiet top bar: restrained location cue on left, only 86.6 FM + Display utilities on right */}
+        <div className="flex shrink-0 items-center justify-between gap-3 border-b border-white/10 pb-1.5 sm:pb-2">
+          <div className="flex min-w-0 items-center gap-2 font-mono text-[10px] tracking-[0.16em] text-[#cbd7e6]/90">
+            <span className="truncate">{menuThemeSpec.label}</span>
             {cycleTier.isSecondCycle && (
-              <span className="hidden border border-[#d99b43]/50 bg-[#17120a]/80 px-1.5 py-0.5 text-[9px] tabular-nums tracking-[0.14em] text-[#f3d18d] md:inline">
-                CYCLE {cycleTier.roman} · {state.unlockedEndings.length}/{ENDINGS.length}
+              <span className="hidden shrink-0 tabular-nums text-[#f3d18d] md:inline">
+                · Cycle {cycleTier.roman} · {state.unlockedEndings.length}/{ENDINGS.length}
               </span>
             )}
           </div>
 
           <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
-            {hasProgressTheme && (
-              <button
-                type="button"
-                onClick={toggleThemePref}
-                title="Switch between progress-driven environment and Classic Blackwood"
-                className="inline-flex min-h-[34px] items-center border border-white/15 bg-[#060c15]/80 px-2.5 font-mono text-[10px] tracking-[0.1em] text-[#c7d4e4] uppercase transition-colors hover:border-[#f2cb7e] hover:text-white sm:min-h-[30px]"
-              >
-                {themePref === 'classic' ? 'Classic' : 'Auto Scene'}
-              </button>
-            )}
-            <PWAInstallButton compact />
-            <LanguageSwitcher variant="compact" />
             <button
               type="button"
               onClick={() => setRadioOpen((o) => !o)}
               aria-expanded={radioOpen}
-              className={`inline-flex min-h-[34px] items-center gap-1.5 border px-2.5 font-mono text-[10px] tracking-[0.12em] uppercase transition-colors touch-manipulation sm:min-h-[30px] ${
+              className={`inline-flex min-h-[36px] shrink-0 items-center gap-1.5 whitespace-nowrap border px-2.5 font-mono text-[10px] tracking-[0.12em] uppercase transition-colors touch-manipulation sm:min-h-[32px] ${
                 radioOpen || radioAudioActive
-                  ? 'border-[#d99b43] bg-[#1a1308]/92 text-[#f7dfad]'
-                  : 'border-white/15 bg-[#060c15]/80 text-[#d4dfec] hover:border-[#70c7c4] hover:text-white'
+                  ? 'border-[#d99b43] bg-[#1a1308]/95 text-[#f7dfad]'
+                  : 'border-white/15 bg-[#060d17]/82 text-[#d4dfec] hover:border-[#70c7c4] hover:text-white'
               }`}
             >
               <Radio className={`h-3.5 w-3.5 ${radioAudioActive ? 'text-[#eab867]' : 'text-[#70c7c4]'}`} />
               <span>{radioAudioActive ? '86.6 On' : '86.6 FM'}</span>
             </button>
+
+            {/* Consolidated Utility Popover (Scene Art, Profile, Sound, Language, Install Offline) */}
+            <div ref={utilsRef} className="relative shrink-0">
+              <button
+                type="button"
+                onClick={() => setUtilsOpen((o) => !o)}
+                aria-expanded={utilsOpen}
+                aria-haspopup="dialog"
+                aria-label="Menu display, audio, language and offline options"
+                className={`inline-flex min-h-[36px] shrink-0 items-center gap-1.5 whitespace-nowrap border px-2.5 font-mono text-[10px] tracking-[0.12em] uppercase transition-colors touch-manipulation sm:min-h-[32px] ${
+                  utilsOpen
+                    ? 'border-[#f2cb7e] bg-[#111924] text-[#fff2d4]'
+                    : 'border-white/15 bg-[#060d17]/82 text-[#d4dfec] hover:border-white/35 hover:text-white'
+                }`}
+              >
+                <SlidersHorizontal className="h-3.5 w-3.5 text-[#a9bdd2]" />
+                <span className="hidden sm:inline">Display</span>
+              </button>
+
+              {utilsOpen && (
+                <div
+                  role="dialog"
+                  aria-label="Title screen display and utilities"
+                  className="absolute right-0 top-[calc(100%+6px)] z-40 w-[264px] space-y-3 border border-[#2a3b4f] bg-[#070d16] p-3 shadow-[0_20px_50px_rgba(0,0,0,0.88)]"
+                >
+                  {/* Visual Profile */}
+                  <div className="space-y-1.5">
+                    <p className="font-mono text-[9px] tracking-[0.16em] text-[#9eb2c7] uppercase">
+                      Visual Profile
+                    </p>
+                    <div className="grid grid-cols-3 gap-1">
+                      {(['performance', 'balanced', 'cinematic'] as const).map((preset) => {
+                        const active = settingsGraphicsPreset === preset;
+                        return (
+                          <button
+                            key={preset}
+                            type="button"
+                            onClick={() => onChangeGraphicsPreset?.(preset)}
+                            aria-pressed={active}
+                            className={`min-h-[32px] border px-1.5 font-mono text-[9px] capitalize transition-colors ${
+                              active
+                                ? 'border-[#d99b43] bg-[#1d1509] text-[#f7dfad]'
+                                : 'border-white/12 bg-[#0b131f] text-[#b4c4d6] hover:border-white/30'
+                            }`}
+                          >
+                            {preset === 'performance' ? 'Perf' : preset}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Scene Artwork Selector */}
+                  <div className="space-y-1.5 border-t border-white/10 pt-2.5">
+                    <p className="font-mono text-[9px] tracking-[0.16em] text-[#9eb2c7] uppercase">
+                      Title Backdrop
+                    </p>
+                    <div className="grid grid-cols-3 gap-1">
+                      {(
+                        [
+                          { id: 'auto' as const, label: 'Auto Scene' },
+                          { id: 'classic' as const, label: 'Classic' },
+                          { id: 'original' as const, label: 'Original' },
+                        ] as const
+                      ).map((opt) => {
+                        const active = themePref === opt.id;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() => selectThemePref(opt.id)}
+                            aria-pressed={active}
+                            className={`min-h-[32px] whitespace-nowrap border px-1 font-mono text-[9px] transition-colors ${
+                              active
+                                ? 'border-[#70c7c4] bg-[#0d1f24] text-[#d6fbf7]'
+                                : 'border-white/12 bg-[#0b131f] text-[#b4c4d6] hover:border-white/30'
+                            }`}
+                          >
+                            {opt.id === 'auto' ? 'Auto' : opt.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <span className="sr-only">Auto Scene · Classic · Original Key Art</span>
+                  </div>
+
+                  {/* Audio, Language & Offline */}
+                  <div className="space-y-2 border-t border-white/10 pt-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      {onToggleAudio ? (
+                        <button
+                          type="button"
+                          onClick={onToggleAudio}
+                          aria-pressed={settingsAudioEnabled}
+                          className="inline-flex min-h-[34px] flex-1 items-center justify-center gap-1.5 border border-white/15 bg-[#0b131f] px-2.5 font-mono text-[10px] text-[#dce6f2] transition-colors hover:border-[#d99b43]"
+                        >
+                          {settingsAudioEnabled ? (
+                            <Volume2 className="h-3.5 w-3.5 text-[#eab867]" />
+                          ) : (
+                            <VolumeX className="h-3.5 w-3.5 text-[#8fa1b6]" />
+                          )}
+                          <span>{settingsAudioEnabled ? 'Sound On' : 'Muted'}</span>
+                        </button>
+                      ) : (
+                        <span className="font-mono text-[10px] text-[#9eb2c7]">Language</span>
+                      )}
+                      <LanguageSwitcher variant="compact" />
+                    </div>
+                    <div className="flex justify-stretch [&>button]:w-full [&>button]:justify-center">
+                      <PWAInstallButton compact />
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
           </div>
         </div>
 
-        {/* Center Open Composition: Left-aligned menu leaving RIGHT side completely open for Investigator & valley */}
-        <div className="relative flex flex-1 items-center py-0.5 lg:max-h-[415px]">
-          <div className="flex w-full max-w-[400px] min-w-0 flex-col justify-center space-y-2.5 sm:space-y-3">
+        {/* Center Open Composition: Left-aligned menu leaving RIGHT side completely open for Investigator & tower */}
+        <div className="relative flex flex-1 items-end py-0.5 sm:items-center lg:max-h-[415px]">
+          <div className="flex w-full max-w-[392px] min-w-0 flex-col justify-center space-y-2.5 sm:space-y-3">
             {sharedEp && (
               <div className="flex items-start justify-between gap-2 border border-[#2f4255] bg-[#071019]/92 px-3 py-1.5">
                 <div className="min-w-0 flex-1 space-y-0.5">

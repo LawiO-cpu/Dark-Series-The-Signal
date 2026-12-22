@@ -5216,21 +5216,25 @@ test('v1.53.0 The Blackwood Main Menu — living 3D menu, non-autoplay tuner, de
   const arcadeSrc = fs.readFileSync(path.join(root, 'src/components/arcade/ArcadeScreen.tsx'), 'utf8');
   const runnerSrc = fs.readFileSync(path.join(root, 'src/components/arcade/SignalRunTeaserModal.tsx'), 'utf8');
 
-  // 1. Living 3D Blackwood menu scene & spoiler-safe dynamic themes + static fallback
+  // 1. Cinematic Hybrid Blackwood menu scene & lazy-loaded optimized 3D engine + static fallback
+  const realtimeSrc = fs.readFileSync(path.join(root, 'src/components/visuals/BlackwoodRealtime3D.tsx'), 'utf8');
   assert.ok(sceneSrc.includes('resolveMenuEnvironmentTheme'), 'Menu scene resolves progress theme');
   assert.ok(sceneSrc.includes("cycle2") && sceneSrc.includes("s3") && sceneSrc.includes("s2") && sceneSrc.includes("s1"));
-  assert.ok(sceneSrc.includes('buildCharacterRig3D'), 'Menu scene reuses upgraded Investigator rig');
-  assert.ok(sceneSrc.includes('buildFacetedPineTree') && sceneSrc.includes('buildLatticeRadioTower') && sceneSrc.includes('buildDanielBicycle3D'), 'Menu scene builds full Blackwood valley environment');
-  assert.ok(sceneSrc.includes('SpotLight') && sceneSrc.includes('createVolumetricShaftMaterial') && sceneSrc.includes('buildPuddleRipple3D'), 'Menu scene uses localized flashlight SpotLight, Fresnel volumetric beam & puddle ripples');
-  assert.ok(sceneSrc.includes('keyArtLandscape') && sceneSrc.includes('keyArtPortrait'), 'Menu scene provides original key art static fallback for low-perf/no-WebGL');
-  assert.ok(sceneSrc.includes('renderer.compile(scene, camera)'), 'Menu scene precompiles shaders on hardware WebGL');
+  assert.ok(sceneSrc.includes('menuHeroS1Desktop') && sceneSrc.includes('menuHeroS1Portrait'), 'Menu scene uses dedicated desktop & mobile portrait pre-rendered WebP artwork');
+  assert.ok(sceneSrc.includes('keyArtLandscape') && sceneSrc.includes('keyArtPortrait'), 'Menu scene preserves original key art option & fallback');
+  assert.ok(sceneSrc.includes('visibilitychange') && sceneSrc.includes('data-paused'), 'Menu scene pauses animations when hidden or idle');
+  assert.ok(sceneSrc.includes("import('./BlackwoodRealtime3D')"), 'Real-time 3D scene is lazy-loaded only in Cinematic mode');
+  assert.ok(realtimeSrc.includes('buildCharacterRig3D') && realtimeSrc.includes('InstancedMesh') && realtimeSrc.includes('mergeGeometries'), 'Lazy 3D engine reuses Investigator rig with InstancedMesh forest and merged tower/guardrail');
+  assert.ok(realtimeSrc.includes('SpotLight') && realtimeSrc.includes('createVolumetricShaftMaterial') && realtimeSrc.includes('buildPuddleRipple3D'), 'Lazy 3D engine uses localized flashlight SpotLight, Fresnel volumetric beam & puddle ripples');
+  assert.ok(realtimeSrc.includes('renderer.compile(scene, camera)'), 'Lazy 3D engine precompiles shaders on hardware WebGL');
 
-  // 2. Main menu navigation, integrated resume strip, non-autoplay tuner & dev tool isolation
+  // 2. Main menu navigation, integrated resume strip, consolidated Display utilities, non-autoplay tuner & dev tool isolation
   assert.ok(landingSrc.includes('Continue Investigation'));
   assert.ok(landingSrc.includes('New Investigation'));
   assert.ok(landingSrc.includes('Orbit Arcade'));
   assert.ok(landingSrc.includes('Global Signal Network'));
-  assert.ok(landingSrc.includes('Classic') && landingSrc.includes('Auto Scene'), 'Menu offers Classic Blackwood vs Auto Scene toggle');
+  assert.ok(landingSrc.includes('Classic') && landingSrc.includes('Auto Scene') && landingSrc.includes('Original'), 'Menu offers Auto Scene / Classic / Original artwork options');
+  assert.ok(landingSrc.includes('Visual Profile') && landingSrc.includes('onChangeGraphicsPreset'), 'Display popover wires live Visual Profile selector');
   assert.ok(!landingSrc.includes('>Resume Now<') && landingSrc.includes('Integrated Investigator Resume Strip'), 'Redundant Resume Now panel replaced by integrated resume strip');
   assert.ok(landingSrc.includes('Save Recovery Notice'));
   assert.ok(landingSrc.includes('Every signal has already happened.'));

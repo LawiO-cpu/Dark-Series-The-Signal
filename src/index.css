@@ -384,6 +384,78 @@ html[data-reduced-motion="true"] *::after {
   will-change: transform;
 }
 
+@keyframes menuFogDriftA {
+  0%, 100% {
+    transform: translate3d(0%, 0%, 0);
+    opacity: 0.72;
+  }
+  50% {
+    transform: translate3d(4.5%, -2.5%, 0);
+    opacity: 0.96;
+  }
+}
+
+@keyframes menuFogDriftB {
+  0%, 100% {
+    transform: translate3d(0%, 0%, 0);
+    opacity: 0.52;
+  }
+  50% {
+    transform: translate3d(-5%, 2%, 0);
+    opacity: 0.8;
+  }
+}
+
+@keyframes menuBeaconPulse {
+  0%, 100% {
+    transform: scale(0.86);
+    opacity: 0.45;
+  }
+  50% {
+    transform: scale(1.16);
+    opacity: 0.95;
+  }
+}
+
+@keyframes menuSignalRing {
+  0% {
+    transform: scale(0.45);
+    opacity: 0.68;
+  }
+  100% {
+    transform: scale(2.8);
+    opacity: 0;
+  }
+}
+
+.menu-fog-drift-a {
+  animation: menuFogDriftA 22s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.menu-fog-drift-b {
+  animation: menuFogDriftB 30s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.menu-beacon-pulse {
+  animation: menuBeaconPulse 3.6s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.menu-signal-ring {
+  animation: menuSignalRing 2.6s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+  will-change: transform, opacity;
+}
+
+[data-paused="true"] .title-living-drift,
+[data-paused="true"] .menu-fog-drift-a,
+[data-paused="true"] .menu-fog-drift-b,
+[data-paused="true"] .menu-beacon-pulse,
+[data-paused="true"] .menu-signal-ring {
+  animation-play-state: paused !important;
+}
+
 @keyframes toastSettleIn {
   from {
     opacity: 0;
@@ -437,6 +509,10 @@ html[data-reduced-motion="true"] *::after {
   .arcade-marquee-glow,
   .arcade-crt-poweron,
   .title-living-drift,
+  .menu-fog-drift-a,
+  .menu-fog-drift-b,
+  .menu-beacon-pulse,
+  .menu-signal-ring,
   .toast-settle-in {
     animation: none !important;
   }

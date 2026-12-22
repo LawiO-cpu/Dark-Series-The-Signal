@@ -3505,6 +3505,8 @@ export default function App() {
             }}
             onOpenGallery={() => setScreen('gallery')}
             onOpenSettings={() => setLandingSettingsOpen(true)}
+            onChangeGraphicsPreset={(preset) => updateSettings({ graphicsPreset: preset })}
+            onToggleAudio={() => updateSettings({ audioEnabled: !settings.audioEnabled })}
             onOpenGlobalMap={() => setGlobalMapOpen(true)}
             onOpenSignalRunTeaser={() => setSignalRunTeaserOpen(true)}
             onOpenBreakMode={() => setBreakModeOpen(true)}
