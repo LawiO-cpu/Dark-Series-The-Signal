@@ -187,7 +187,25 @@ export const OrbitBreakModeModal: React.FC<OrbitBreakModeModalProps> = ({
     mouseX: null,
     mouseY: null,
   });
-  const swipeStartRef = useRef<{ x: number; y: number; time: number } | null>(null);
+  const swipeStartRef = useRef<{
+    x: number;
+    y: number;
+    lastX: number;
+    lastY: number;
+    anchorX: number;
+    anchorY: number;
+    virtualX: number;
+    virtualY: number;
+    active: boolean;
+    pointerId: number | null;
+    isTouch: boolean;
+    time: number;
+  } | null>(null);
+  const dpadRailRef = useRef<HTMLDivElement | null>(null);
+  const dpadRailPointerRef = useRef<{ id: number | null; dir: 'left' | 'right' | 'up' | 'down' | null }>({
+    id: null,
+    dir: null,
+  });
   const hudSyncTsRef = useRef(0);
 
   const activeTrio = trioPool[trioIdx % trioPool.length];
@@ -595,10 +613,36 @@ export const OrbitBreakModeModal: React.FC<OrbitBreakModeModalProps> = ({
     if (phase !== 'playing') return;
     const pt = mapPointer(e.clientX, e.clientY);
     if (!pt) return;
-    inputRef.current.mouseX = pt.x;
-    inputRef.current.mouseY = pt.y;
-    swipeStartRef.current = { x: pt.x, y: pt.y, time: performance.now() };
-    engineRef.current?.onCanvasClick(pt.x, pt.y);
+    const isTouch = e.pointerType === 'touch';
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // Ignore capture errors
+    }
+    const startVirtualX = inputRef.current.mouseX ?? W / 2;
+    const startVirtualY = inputRef.current.mouseY ?? H / 2;
+    swipeStartRef.current = {
+      x: pt.x,
+      y: pt.y,
+      lastX: pt.x,
+      lastY: pt.y,
+      anchorX: pt.x,
+      anchorY: pt.y,
+      virtualX: isTouch && DRAG_CABINETS.has(currentGameId) ? startVirtualX : pt.x,
+      virtualY: isTouch && DRAG_CABINETS.has(currentGameId) ? startVirtualY : pt.y,
+      active: true,
+      pointerId: e.pointerId,
+      isTouch,
+      time: performance.now(),
+    };
+    if (!isTouch || !DRAG_CABINETS.has(currentGameId)) {
+      inputRef.current.mouseX = pt.x;
+      inputRef.current.mouseY = pt.y;
+    }
+    engineRef.current?.onCanvasClick(
+      isTouch && DRAG_CABINETS.has(currentGameId) ? startVirtualX : pt.x,
+      isTouch && DRAG_CABINETS.has(currentGameId) ? startVirtualY : pt.y
+    );
     if (currentGameId === 'breakout' || currentGameId === 'defender' || currentGameId === 'drive') {
       inputRef.current.action = true;
     }
@@ -608,23 +652,66 @@ export const OrbitBreakModeModal: React.FC<OrbitBreakModeModalProps> = ({
     if (phase !== 'playing') return;
     const pt = mapPointer(e.clientX, e.clientY);
     if (!pt) return;
+    const drag = swipeStartRef.current;
+
     if (DRAG_CABINETS.has(currentGameId)) {
-      inputRef.current.mouseX = pt.x;
-      inputRef.current.mouseY = pt.y;
+      if (drag && drag.active && drag.isTouch) {
+        // Relative thumb-drag (1.28x sensitivity) so player's finger never covers paddle/turret/car
+        const dx = (pt.x - drag.lastX) * 1.28;
+        const dy = (pt.y - drag.lastY) * 1.28;
+        drag.virtualX = Math.max(0, Math.min(W, drag.virtualX + dx));
+        drag.virtualY = Math.max(0, Math.min(H, drag.virtualY + dy));
+        drag.lastX = pt.x;
+        drag.lastY = pt.y;
+        inputRef.current.mouseX = drag.virtualX;
+        inputRef.current.mouseY = drag.virtualY;
+      } else {
+        inputRef.current.mouseX = pt.x;
+        inputRef.current.mouseY = pt.y;
+      }
+      return;
+    }
+
+    if (SWIPE_CABINETS.has(currentGameId) && drag && drag.active && drag.pointerId === e.pointerId) {
+      // Continuous chained swipes — re-anchor every 28 internal units without lifting thumb
+      const sdx = pt.x - drag.anchorX;
+      const sdy = pt.y - drag.anchorY;
+      const threshold = 28;
+      if (Math.abs(sdx) >= threshold || Math.abs(sdy) >= threshold) {
+        const dir: 'left' | 'right' | 'up' | 'down' =
+          Math.abs(sdx) > Math.abs(sdy) ? (sdx > 0 ? 'right' : 'left') : sdy > 0 ? 'down' : 'up';
+        engineRef.current?.onKeyPress(dir);
+        setStickPose(dir);
+        drag.anchorX = pt.x;
+        drag.anchorY = pt.y;
+        if (currentGameId === 'runner') {
+          inputRef.current.down = dir === 'down';
+        }
+      }
     }
   };
 
   const handleCanvasPointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    try {
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
+    } catch {
+      // Ignore release errors
+    }
     inputRef.current.action = false;
-    if (phase !== 'playing' || !SWIPE_CABINETS.has(currentGameId)) return;
+    inputRef.current.down = false;
     const start = swipeStartRef.current;
     swipeStartRef.current = null;
-    if (!start) return;
+    if (phase !== 'playing' || !SWIPE_CABINETS.has(currentGameId) || !start) return;
     const pt = mapPointer(e.clientX, e.clientY);
     if (!pt) return;
-    const dx = pt.x - start.x;
-    const dy = pt.y - start.y;
-    if (Math.hypot(dx, dy) < 28) return;
+    const dx = pt.x - start.anchorX;
+    const dy = pt.y - start.anchorY;
+    if (Math.hypot(dx, dy) < 28) {
+      setStickPose('center');
+      return;
+    }
     const dir = Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 'right' : 'left') : dy > 0 ? 'down' : 'up';
     engineRef.current?.onKeyPress(dir);
     setStickPose(dir);
@@ -1161,7 +1248,56 @@ export const OrbitBreakModeModal: React.FC<OrbitBreakModeModalProps> = ({
                 />
               </div>
 
-              <div className="flex items-center gap-1">
+              <div
+                ref={dpadRailRef}
+                role="group"
+                aria-label="Slide-across directional pad"
+                onPointerDown={(e) => {
+                  if (phase !== 'playing') return;
+                  e.stopPropagation();
+                  const rect = e.currentTarget.getBoundingClientRect();
+                  const dirs = ['left', 'up', 'down', 'right'] as const;
+                  const idx = Math.max(0, Math.min(3, Math.floor(((e.clientX - rect.left) / Math.max(1, rect.width)) * 4)));
+                  const dir = dirs[idx];
+                  try {
+                    e.currentTarget.setPointerCapture(e.pointerId);
+                  } catch {
+                    // Ignore capture errors
+                  }
+                  dpadRailPointerRef.current = { id: e.pointerId, dir };
+                  setPadHold(dir, true);
+                }}
+                onPointerMove={(e) => {
+                  if (phase !== 'playing' || dpadRailPointerRef.current.id !== e.pointerId) return;
+                  const rect = e.currentTarget.getBoundingClientRect();
+                  const dirs = ['left', 'up', 'down', 'right'] as const;
+                  const idx = Math.max(0, Math.min(3, Math.floor(((e.clientX - rect.left) / Math.max(1, rect.width)) * 4)));
+                  const nextDir = dirs[idx];
+                  const prevDir = dpadRailPointerRef.current.dir;
+                  if (prevDir !== nextDir) {
+                    if (prevDir) setPadHold(prevDir, false);
+                    dpadRailPointerRef.current.dir = nextDir;
+                    setPadHold(nextDir, true);
+                  }
+                }}
+                onPointerUp={(e) => {
+                  if (dpadRailPointerRef.current.id !== e.pointerId) return;
+                  try {
+                    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+                      e.currentTarget.releasePointerCapture(e.pointerId);
+                    }
+                  } catch {
+                    // Ignore
+                  }
+                  if (dpadRailPointerRef.current.dir) setPadHold(dpadRailPointerRef.current.dir, false);
+                  dpadRailPointerRef.current = { id: null, dir: null };
+                }}
+                onPointerCancel={() => {
+                  if (dpadRailPointerRef.current.dir) setPadHold(dpadRailPointerRef.current.dir, false);
+                  dpadRailPointerRef.current = { id: null, dir: null };
+                }}
+                className="flex touch-none select-none items-center gap-1"
+              >
                 {(
                   [
                     { dir: 'left', Icon: ArrowLeft, label: 'Left' },
@@ -1170,19 +1306,21 @@ export const OrbitBreakModeModal: React.FC<OrbitBreakModeModalProps> = ({
                     { dir: 'right', Icon: ArrowRight, label: 'Right' },
                   ] as const
                 ).map(({ dir, Icon, label }) => (
-                  <button
+                  <div
                     key={dir}
-                    type="button"
+                    role="button"
                     aria-label={label}
-                    disabled={phase !== 'playing'}
-                    onPointerDown={() => setPadHold(dir, true)}
-                    onPointerUp={() => setPadHold(dir, false)}
-                    onPointerLeave={() => setPadHold(dir, false)}
-                    onPointerCancel={() => setPadHold(dir, false)}
-                    className="inline-flex h-9 w-9 touch-none items-center justify-center rounded-[7px] border border-[#304258] bg-[#0d1623] text-[#dbe5f0] transition active:translate-y-[1px] active:border-[#7ae6db] active:text-[#9ee0d8] disabled:opacity-40 sm:h-10 sm:w-10"
+                    aria-disabled={phase !== 'playing'}
+                    className={`inline-flex h-11 w-11 items-center justify-center rounded-[7px] border transition ${
+                      phase !== 'playing'
+                        ? 'border-[#253244] bg-[#0a1019] text-[#526277] opacity-45'
+                        : stickPose === dir
+                        ? 'translate-y-[1px] border-[#7ae6db] bg-[#123036] text-[#9ee0d8]'
+                        : 'border-[#304258] bg-[#0d1623] text-[#dbe5f0]'
+                    }`}
                   >
                     <Icon className="h-4 w-4" />
-                  </button>
+                  </div>
                 ))}
               </div>
             </div>

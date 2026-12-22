@@ -1123,6 +1123,11 @@ export function ArcadeScreen({
   const meta = activeGame ? ARCADE_CABINET_META[activeGame] : null;
   const rivalCfg = activeGame ? CABINET_RIVALS[activeGame] : null;
 
+  const dpadRailStateRef = useRef<{ id: number | null; dir: 'left' | 'right' | 'up' | 'down' | null }>({
+    id: null,
+    dir: null,
+  });
+
   const bindPad = (k: 'left' | 'right' | 'up' | 'down' | 'action') => ({
     onMouseDown: () => {
       inputRef.current[k] = true;
@@ -1753,7 +1758,73 @@ export function ArcadeScreen({
                       <div className="h-4 w-4 rounded-full bg-gradient-to-br from-[#ffaea0] via-[#d86655] to-[#7d2e24] shadow-[0_2px_6px_rgba(0,0,0,0.85)]" />
                     </div>
                   </div>
-                  <div className="grid flex-1 grid-cols-4 gap-1.5">
+                  <div
+                    role="group"
+                    aria-label="Slide-across directional controls"
+                    onPointerDown={(e) => {
+                      e.preventDefault();
+                      const rect = e.currentTarget.getBoundingClientRect();
+                      const dirs = ['left', 'up', 'down', 'right'] as const;
+                      const idx = Math.max(
+                        0,
+                        Math.min(3, Math.floor(((e.clientX - rect.left) / Math.max(1, rect.width)) * 4))
+                      );
+                      const dir = dirs[idx];
+                      try {
+                        e.currentTarget.setPointerCapture(e.pointerId);
+                      } catch {
+                        // Ignore
+                      }
+                      dpadRailStateRef.current = { id: e.pointerId, dir };
+                      inputRef.current[dir] = true;
+                      setStickPose(dir);
+                      soundEngine.playArcadeClick();
+                      if (running && !paused && resumeCountdown === null) engineRef.current?.onKeyPress(dir);
+                    }}
+                    onPointerMove={(e) => {
+                      if (dpadRailStateRef.current.id !== e.pointerId) return;
+                      const rect = e.currentTarget.getBoundingClientRect();
+                      const dirs = ['left', 'up', 'down', 'right'] as const;
+                      const idx = Math.max(
+                        0,
+                        Math.min(3, Math.floor(((e.clientX - rect.left) / Math.max(1, rect.width)) * 4))
+                      );
+                      const nextDir = dirs[idx];
+                      const prevDir = dpadRailStateRef.current.dir;
+                      if (prevDir !== nextDir) {
+                        if (prevDir) inputRef.current[prevDir] = false;
+                        dpadRailStateRef.current.dir = nextDir;
+                        inputRef.current[nextDir] = true;
+                        setStickPose(nextDir);
+                        if (running && !paused && resumeCountdown === null) {
+                          engineRef.current?.onKeyPress(nextDir);
+                        }
+                      }
+                    }}
+                    onPointerUp={(e) => {
+                      if (dpadRailStateRef.current.id !== e.pointerId) return;
+                      try {
+                        if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+                          e.currentTarget.releasePointerCapture(e.pointerId);
+                        }
+                      } catch {
+                        // Ignore
+                      }
+                      if (dpadRailStateRef.current.dir) {
+                        inputRef.current[dpadRailStateRef.current.dir] = false;
+                      }
+                      dpadRailStateRef.current = { id: null, dir: null };
+                      setStickPose('neutral');
+                    }}
+                    onPointerCancel={() => {
+                      if (dpadRailStateRef.current.dir) {
+                        inputRef.current[dpadRailStateRef.current.dir] = false;
+                      }
+                      dpadRailStateRef.current = { id: null, dir: null };
+                      setStickPose('neutral');
+                    }}
+                    className="grid flex-1 touch-none select-none grid-cols-4 gap-1.5"
+                  >
                     {(
                       [
                         { k: 'left', label: '←', aria: 'Move left' },
@@ -1762,15 +1833,16 @@ export function ArcadeScreen({
                         { k: 'right', label: '→', aria: 'Move right' },
                       ] as const
                     ).map((btn) => (
-                      <button
+                      <div
                         key={btn.k}
-                        type="button"
+                        role="button"
                         aria-label={btn.aria}
-                        {...bindPad(btn.k)}
-                        className="arcade-dome-btn-teal min-h-[46px] touch-manipulation select-none rounded-[8px] font-mono text-base font-bold"
+                        className={`arcade-dome-btn-teal flex min-h-[48px] items-center justify-center rounded-[8px] font-mono text-base font-bold transition-transform ${
+                          stickPose === btn.k ? 'translate-y-[1px] brightness-125' : ''
+                        }`}
                       >
                         {btn.label}
-                      </button>
+                      </div>
                     ))}
                   </div>
                   <button

@@ -1400,14 +1400,45 @@ export const SignalRunTeaserModal: React.FC<SignalRunTeaserModalProps> = ({
     if (phase !== 'playing') return;
     const rect = e.currentTarget.getBoundingClientRect();
     const yPct = (e.clientY - rect.top) / Math.max(1, rect.height);
-    if (yPct > 0.62) {
+    e.currentTarget.dataset.swipeY = String(e.clientY);
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // Ignore
+    }
+    if (yPct > 0.64) {
       setDuckState(true);
     } else {
       queueJump();
     }
   };
 
-  const handleCanvasPointerUp = () => {
+  const handleCanvasPointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (phase !== 'playing' || !e.buttons) return;
+    const startRaw = e.currentTarget.dataset.swipeY;
+    if (!startRaw) return;
+    const dy = e.clientY - Number(startRaw);
+    if (dy > 26) {
+      setDuckState(true);
+      e.currentTarget.dataset.swipeY = String(e.clientY);
+    } else if (dy < -26) {
+      setDuckState(false);
+      queueJump();
+      e.currentTarget.dataset.swipeY = String(e.clientY);
+    }
+  };
+
+  const handleCanvasPointerUp = (e?: React.PointerEvent<HTMLCanvasElement>) => {
+    if (e) {
+      delete e.currentTarget.dataset.swipeY;
+      try {
+        if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+          e.currentTarget.releasePointerCapture(e.pointerId);
+        }
+      } catch {
+        // Ignore
+      }
+    }
     setDuckState(false);
   };
 
@@ -1723,6 +1754,7 @@ export const SignalRunTeaserModal: React.FC<SignalRunTeaserModalProps> = ({
                   <canvas
                     ref={canvasRef}
                     onPointerDown={handleCanvasPointerDown}
+                    onPointerMove={handleCanvasPointerMove}
                     onPointerUp={handleCanvasPointerUp}
                     onPointerCancel={handleCanvasPointerUp}
                     onPointerLeave={handleCanvasPointerUp}

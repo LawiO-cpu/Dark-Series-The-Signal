@@ -3476,6 +3476,8 @@ export default function App() {
             hasSave={state.started}
             settingsReducedMotion={settings.reducedMotion}
             settingsAudioEnabled={settings.audioEnabled}
+            settingsGraphicsPreset={settings.graphicsPreset}
+            settingsFlashSensitivity={!settings.glitchEffects}
             incomingShareContext={incomingShareContext}
             onDismissIncomingShare={() => setIncomingShareContext(null)}
             onJumpToSharedEpisode={(idx) => {
@@ -3483,6 +3485,10 @@ export default function App() {
               setScreen('game');
             }}
             onContinue={() => setRecapOpen(true)}
+            onInstantContinue={() => {
+              enterEpisode(state.currentEpisodeIndex);
+              setScreen('game');
+            }}
             onInstantPlay={handleInstantPlay}
             onNewGame={() => {
               trackFunnelStep(
@@ -4869,7 +4875,7 @@ export default function App() {
         />
       )}
 
-      {import.meta.env.DEV && !mediaStudioOpen && (
+      {import.meta.env.DEV && screen !== 'landing' && !mediaStudioOpen && (
         <button
           type="button"
           onClick={() => setMediaStudioOpen(true)}

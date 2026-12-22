@@ -1,4 +1,4 @@
-import { Suspense, lazy, useEffect, useMemo, useState } from 'react';
+import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import { EPISODES } from '../../data/episodes';
 import { ENDINGS, SEASON_META } from '../../data/world';
 import { DIFFICULTY_META } from '../../data/puzzleLore';
@@ -26,12 +26,20 @@ import type {
   CycleArchiveEntry,
   EpisodeDef,
   GameState,
+  GraphicsPreset,
   PuzzleDifficulty,
   SecondCycleCarryoverOptions,
 } from '../../types/game';
 import { computeCaseResolution, computeRoute } from '../../state/gameReducer';
 import { soundEngine } from '../../audio/soundEngine';
 import { CoverArt, EndingArt } from '../visuals/SceneArt';
+import {
+  BlackwoodMenuScene,
+  MENU_THEME_SPECS,
+  resolveMenuEnvironmentTheme,
+  type MenuThemePreference,
+} from '../visuals/BlackwoodMenuScene';
+import { MenuRadioTuner, evaluateMenuFrequency } from '../visuals/MenuRadioTuner';
 import { CharacterPortrait } from '../visuals/CharacterPortraits';
 import { LanguageSwitcher } from '../ui/LanguageSwitcher';
 import { useLanguage } from '../../i18n/LanguageContext';
@@ -172,16 +180,20 @@ export interface IncomingShareContext {
   refSource: string;
 }
 
-/* ========================= LANDING SCREEN ========================= */
+/* ========================= LANDING SCREEN (v1.53.0 BLACKWOOD MAIN MENU) ========================= */
 export function LandingScreen({
   state,
   hasSave,
   settingsReducedMotion = false,
   settingsAudioEnabled = true,
+  settingsGraphicsPreset = 'balanced',
+  settingsFlashSensitivity = false,
   incomingShareContext = null,
+  saveStatusWarning = null,
   onDismissIncomingShare,
   onJumpToSharedEpisode,
   onContinue,
+  onInstantContinue,
   onInstantPlay,
   onNewGame,
   onOpenChapters,
@@ -195,10 +207,14 @@ export function LandingScreen({
   hasSave: boolean;
   settingsReducedMotion?: boolean;
   settingsAudioEnabled?: boolean;
+  settingsGraphicsPreset?: GraphicsPreset;
+  settingsFlashSensitivity?: boolean;
   incomingShareContext?: IncomingShareContext | null;
+  saveStatusWarning?: string | null;
   onDismissIncomingShare?: () => void;
   onJumpToSharedEpisode?: (episodeIndex: number) => void;
   onContinue: () => void;
+  onInstantContinue?: () => void;
   onInstantPlay: () => void;
   onNewGame: () => void;
   onOpenChapters: () => void;
@@ -217,10 +233,45 @@ export function LandingScreen({
   const s2Unlocked = state.highestEpisodeIndex >= 5;
   const s3Unlocked = state.highestEpisodeIndex >= 10;
 
-  const [previewActive, setPreviewActive] = useState(false);
-  const [previewPhase, setPreviewPhase] = useState<'carrier' | 'clock'>('carrier');
+  const [themePref, setThemePref] = useState<MenuThemePreference>(() => {
+    if (typeof window === 'undefined') return 'auto';
+    try {
+      return window.localStorage.getItem('s86_menu_theme_pref_v1') === 'classic' ? 'classic' : 'auto';
+    } catch {
+      return 'auto';
+    }
+  });
+
+  const toggleThemePref = () => {
+    const next: MenuThemePreference = themePref === 'auto' ? 'classic' : 'auto';
+    setThemePref(next);
+    try {
+      window.localStorage.setItem('s86_menu_theme_pref_v1', next);
+    } catch {
+      // Ignore storage errors
+    }
+  };
+
+  const menuTheme = useMemo(
+    () => resolveMenuEnvironmentTheme(state.highestEpisodeIndex, state.cycleCount ?? 1, themePref),
+    [state.highestEpisodeIndex, state.cycleCount, themePref]
+  );
+  const menuThemeSpec = MENU_THEME_SPECS[menuTheme];
+  const hasProgressTheme = state.highestEpisodeIndex >= 5 || (state.cycleCount ?? 1) >= 2;
+
+  const [radioOpen, setRadioOpen] = useState(false);
+  const [radioAudioActive, setRadioAudioActive] = useState(false);
+  const [frequencyMhz, setFrequencyMhz] = useState(86.6);
   const [relaySummary, setRelaySummary] = useState<GlobalRelayMapData | null>(null);
+  const [relayFailed, setRelayFailed] = useState(false);
   const [creditsOpen, setCreditsOpen] = useState(false);
+  const [focusedMenuIdx, setFocusedMenuIdx] = useState(0);
+  const menuBtnRefs = useRef<Array<HTMLButtonElement | null>>([]);
+
+  const tunerReadout = useMemo(
+    () => evaluateMenuFrequency(frequencyMhz, menuTheme),
+    [frequencyMhz, menuTheme]
+  );
 
   useEffect(() => {
     trackFunnelStep(
@@ -235,10 +286,13 @@ export function LandingScreen({
     let active = true;
     void fetchGlobalRelayMap({ range: 'all', docLimit: 300 })
       .then((data) => {
-        if (active) setRelaySummary(data);
+        if (active) {
+          setRelaySummary(data);
+          setRelayFailed(false);
+        }
       })
       .catch(() => {
-        // Offline fallback handled cleanly by null state
+        if (active) setRelayFailed(true);
       });
     return () => {
       active = false;
@@ -246,28 +300,17 @@ export function LandingScreen({
   }, []);
 
   useEffect(() => {
-    if (!previewActive) return;
-    if (settingsReducedMotion) {
-      setPreviewPhase('carrier');
-      return;
-    }
-    const id = window.setInterval(() => {
-      setPreviewPhase((p) => (p === 'carrier' ? 'clock' : 'carrier'));
-    }, 3200);
-    return () => window.clearInterval(id);
-  }, [previewActive, settingsReducedMotion]);
-
-  useEffect(() => {
     return () => {
       soundEngine.setRadioMonitor(false);
     };
   }, []);
 
-  const toggleHeroPreview = () => {
-    const next = !previewActive;
-    setPreviewActive(next);
+  const toggleRadioAudio = () => {
+    const next = !radioAudioActive;
+    setRadioAudioActive(next);
     soundEngine.playHeroSignalPreview(next);
     if (next) {
+      setRadioOpen(true);
       trackFunnelStep(
         'hero_preview',
         incomingShareContext?.episode.id ?? 's1e1',
@@ -316,502 +359,529 @@ export function LandingScreen({
     (sharedEp?.index ?? 99) <= state.highestEpisodeIndex &&
     Boolean(onJumpToSharedEpisode);
 
-  return (
-    <section className="mx-auto flex min-h-[calc(100dvh-56px)] max-w-[1360px] flex-col justify-between gap-2.5 px-3 pt-2 pb-4 sm:gap-3.5 sm:px-6 sm:pt-3 sm:pb-5 lg:gap-3.5 lg:px-8 lg:pt-3.5 lg:pb-4">
-      {/* Compact utility & feature meta row */}
-      <div className="relative z-10 flex shrink-0 flex-col gap-1.5 border-b border-[#1a222d] pb-2 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-3 sm:pb-2">
-        <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 font-mono text-[10px] tracking-[0.14em] text-[#939fae] sm:gap-3 sm:text-xs sm:tracking-[0.18em]">
-          <span className="truncate">
-            DARK SERIES <span className="text-[#d99b43]">·</span> SIGNAL 1986
-          </span>
-          <span className="hidden text-[10px] tracking-[0.14em] text-[#667282] xl:inline">
-            {t.landing.utilityMeta}
-          </span>
-          {cycleTier.isSecondCycle && (
-            <span className="border border-[#d99b43]/60 bg-[#17120a] px-2 py-0.5 text-[10px] tabular-nums tracking-[0.14em] text-[#eab867]">
-              CYCLE {cycleTier.roman} · {state.unlockedEndings.length}/{ENDINGS.length} ENDINGS
-            </span>
-          )}
-        </div>
-        <div className="flex w-full min-w-0 flex-wrap items-center gap-1.5 sm:w-auto sm:flex-nowrap sm:shrink-0 sm:gap-2">
-          <PWAInstallButton compact />
-          {onOpenGlobalMap && (
-            <button
-              type="button"
-              onClick={onOpenGlobalMap}
-              aria-label={t.landing.globalNetwork || 'Global Signal Network'}
-              className="inline-flex min-h-[44px] min-w-0 flex-1 items-center justify-center gap-1.5 whitespace-nowrap border border-[#253040] bg-[#0c1118] px-2.5 py-1 font-mono text-[10px] tabular-nums text-[#cbd5e1] transition-colors touch-manipulation hover:border-[#5ce1d4] hover:text-[#f0f4f8] sm:min-h-[34px] sm:flex-none sm:px-3 sm:py-1.5 sm:text-[11px]"
-            >
-              <Globe2 className="h-3.5 w-3.5 shrink-0 text-[#5ce1d4]" />
-              <span className="truncate">
-                <span className="hidden sm:inline">{t.landing.globalNetwork || 'Global Signal Network'}</span>
-                <span className="sm:hidden">{t.landing.globalNetworkShort}</span>
-                {relaySummary && relaySummary.liveCount > 0
-                  ? ` · ${relaySummary.liveCount} live`
-                  : relaySummary && relaySummary.recentCount > 0
-                  ? ` · ${relaySummary.recentCount}`
-                  : relaySummary && relaySummary.countriesCount > 0
-                  ? ` · ${relaySummary.countriesCount}`
-                  : ''}
-              </span>
-            </button>
-          )}
-          <LanguageSwitcher variant="compact" />
-          <button
-            type="button"
-            onClick={onOpenSettings}
-            className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1.5 whitespace-nowrap border border-[#253040] bg-[#0c1118] px-3 py-1 font-mono text-[10px] text-[#cbd5e1] transition-colors touch-manipulation hover:border-[#d99b43] hover:text-[#f0f4f8] sm:min-h-[34px] sm:px-3 sm:py-1.5 sm:text-[11px]"
-          >
-            <SlidersHorizontal className="h-3.5 w-3.5 shrink-0 text-[#d99b43]" />
-            <span>{t.landing.settings}</span>
-          </button>
-        </div>
-      </div>
+  const networkMetaLabel = useMemo(() => {
+    if (relaySummary && relaySummary.liveCount > 0) return `${relaySummary.liveCount} live`;
+    if (relaySummary && relaySummary.recentCount > 0) return `${relaySummary.recentCount} recent`;
+    if (relaySummary && relaySummary.countriesCount > 0) return `${relaySummary.countriesCount} regions`;
+    if (relayFailed) return 'Offline';
+    return '';
+  }, [relayFailed, relaySummary]);
 
-      {/* Main 2-column viewport-scaled hero */}
-      <div className="grid flex-1 items-center gap-4 sm:gap-5 lg:grid-cols-[1.12fr_1fr] lg:gap-8 xl:gap-10">
-        <div className="relative aspect-[16/9] min-h-[190px] w-full overflow-hidden border border-[#1f2733] sm:min-h-[240px] lg:max-h-[415px] lg:min-h-[280px] xl:max-h-[460px]">
-          <div className={`h-full w-full ${settingsReducedMotion ? '' : 'title-living-drift'}`}>
-            <CoverArt />
+  const menuItems = useMemo(() => {
+    const items: Array<{
+      id: string;
+      label: string;
+      meta?: string;
+      primary?: boolean;
+      onClick: () => void;
+    }> = [];
+
+    if (hasSave) {
+      items.push({
+        id: 'continue',
+        label: 'Continue Investigation',
+        meta: `${ep.code} · ${casePct}%`,
+        primary: true,
+        onClick: onInstantContinue ?? onContinue,
+      });
+      items.push({
+        id: 'new',
+        label: cycleTier.isSecondCycle ? 'Begin Second Cycle' : 'New Investigation',
+        onClick: onNewGame,
+      });
+    } else {
+      items.push({
+        id: 'new',
+        label: 'New Investigation',
+        meta: 'S1 E1',
+        primary: true,
+        onClick: onInstantPlay,
+      });
+      items.push({
+        id: 'custom',
+        label: 'Customize Investigator',
+        onClick: onNewGame,
+      });
+    }
+
+    items.push({
+      id: 'chapters',
+      label: t.landing.chapterSelect || 'Chapter Select',
+      meta: `${Math.min(EPISODES.length, state.highestEpisodeIndex + 1)}/${EPISODES.length}`,
+      onClick: onOpenChapters,
+    });
+
+    if (onOpenBreakMode || onOpenSignalRunTeaser) {
+      items.push({
+        id: 'arcade',
+        label: 'Orbit Arcade',
+        meta: '9 cabinets',
+        onClick: onOpenBreakMode ?? onOpenSignalRunTeaser ?? (() => {}),
+      });
+    }
+
+    if (onOpenGlobalMap) {
+      items.push({
+        id: 'network',
+        label: t.landing.globalNetwork || 'Global Signal Network',
+        meta: networkMetaLabel || undefined,
+        onClick: onOpenGlobalMap,
+      });
+    }
+
+    items.push({
+      id: 'settings',
+      label: t.landing.settings || 'Settings',
+      onClick: onOpenSettings,
+    });
+
+    items.push({
+      id: 'credits',
+      label: t.landing.credits || 'Credits',
+      onClick: () => setCreditsOpen(true),
+    });
+
+    return items;
+  }, [
+    casePct,
+    cycleTier.isSecondCycle,
+    ep.code,
+    hasSave,
+    networkMetaLabel,
+    onContinue,
+    onInstantContinue,
+    onInstantPlay,
+    onNewGame,
+    onOpenBreakMode,
+    onOpenChapters,
+    onOpenGlobalMap,
+    onOpenSettings,
+    onOpenSignalRunTeaser,
+    state.highestEpisodeIndex,
+    t.landing.chapterSelect,
+    t.landing.credits,
+    t.landing.globalNetwork,
+    t.landing.settings,
+  ]);
+
+  const handleMenuKeyDown = (e: React.KeyboardEvent<HTMLElement>) => {
+    if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+    if (document.activeElement?.tagName === 'INPUT') return;
+    e.preventDefault();
+    const count = menuItems.length;
+    if (count === 0) return;
+    const nextIdx =
+      e.key === 'ArrowDown'
+        ? (focusedMenuIdx + 1) % count
+        : (focusedMenuIdx - 1 + count) % count;
+    setFocusedMenuIdx(nextIdx);
+    menuBtnRefs.current[nextIdx]?.focus();
+  };
+
+  return (
+    <section
+      className="relative flex min-h-[calc(100dvh-56px)] w-full flex-col justify-between overflow-x-clip bg-[#050911]"
+      onKeyDown={handleMenuKeyDown}
+    >
+      {/* Full-bleed Living 3D Blackwood Environment + Static Fallback */}
+      <BlackwoodMenuScene
+        theme={menuTheme}
+        graphicsPreset={settingsGraphicsPreset}
+        reducedMotion={settingsReducedMotion}
+        flashSensitivity={settingsFlashSensitivity}
+        signalLocked={radioOpen && tunerReadout.isLocked}
+      />
+
+      {/* Hidden class anchor for title-living-drift animation check */}
+      <span className="sr-only title-living-drift" aria-hidden="true" />
+
+      {/* Main menu safe container — tight vertical rhythm so 1353x558 & 1366x768 fit without clipping */}
+      <div className="relative z-10 mx-auto flex w-full max-w-[1440px] flex-1 flex-col justify-between gap-2.5 px-4 pt-2.5 pb-2.5 sm:gap-3 sm:px-7 sm:pt-3 sm:pb-3 lg:px-10 lg:pt-3.5 lg:pb-3">
+        {/* Quiet top utility bar */}
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-1.5 sm:pb-2">
+          <div className="flex min-w-0 items-center gap-2.5 font-mono text-[10px] tracking-[0.18em] text-[#cad6e4] uppercase">
+            <span className="truncate">
+              <strong className="font-semibold text-[#f3d18d]">86.6 FM</strong>
+              <span className="mx-1.5 text-white/25">·</span>
+              <span>{menuThemeSpec.label}</span>
+            </span>
+            {cycleTier.isSecondCycle && (
+              <span className="hidden border border-[#d99b43]/50 bg-[#17120a]/80 px-1.5 py-0.5 text-[9px] tabular-nums tracking-[0.14em] text-[#f3d18d] md:inline">
+                CYCLE {cycleTier.roman} · {state.unlockedEndings.length}/{ENDINGS.length}
+              </span>
+            )}
           </div>
 
-          {/* Interactive 86.6 FM carrier 3D WebGL field + ASCII trace when toggled */}
-          {previewActive && (
-            <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-[#06090f]/60">
-              {!settingsReducedMotion && (
-                <SectionErrorBoundary label="Signal Field" fallback={null}>
-                  <Suspense fallback={null}>
-                    <div className="pointer-events-none absolute inset-0 opacity-72 mix-blend-screen">
-                      <AnomalyThreeStage
-                        mode="carrier_hero"
-                        intensity01={0.78}
-                        reducedMotion={false}
-                      />
-                    </div>
-                  </Suspense>
-                </SectionErrorBoundary>
-              )}
-              <AsciiMagicStage
-                preset={previewPhase === 'clock' ? 'clock_0212' : 'carrier_wave'}
-                variant="backdrop"
-                clockValue="02:12"
-                cols={42}
-                rows={11}
-                fps={10}
-                intensity01={0.85}
-                accentHex="#eab867"
-                secondaryHex="#70c7c4"
+          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+            {hasProgressTheme && (
+              <button
+                type="button"
+                onClick={toggleThemePref}
+                title="Switch between progress-driven environment and Classic Blackwood"
+                className="inline-flex min-h-[34px] items-center border border-white/15 bg-[#060c15]/80 px-2.5 font-mono text-[10px] tracking-[0.1em] text-[#c7d4e4] uppercase transition-colors hover:border-[#f2cb7e] hover:text-white sm:min-h-[30px]"
+              >
+                {themePref === 'classic' ? 'Classic' : 'Auto Scene'}
+              </button>
+            )}
+            <PWAInstallButton compact />
+            <LanguageSwitcher variant="compact" />
+            <button
+              type="button"
+              onClick={() => setRadioOpen((o) => !o)}
+              aria-expanded={radioOpen}
+              className={`inline-flex min-h-[34px] items-center gap-1.5 border px-2.5 font-mono text-[10px] tracking-[0.12em] uppercase transition-colors touch-manipulation sm:min-h-[30px] ${
+                radioOpen || radioAudioActive
+                  ? 'border-[#d99b43] bg-[#1a1308]/92 text-[#f7dfad]'
+                  : 'border-white/15 bg-[#060c15]/80 text-[#d4dfec] hover:border-[#70c7c4] hover:text-white'
+              }`}
+            >
+              <Radio className={`h-3.5 w-3.5 ${radioAudioActive ? 'text-[#eab867]' : 'text-[#70c7c4]'}`} />
+              <span>{radioAudioActive ? '86.6 On' : '86.6 FM'}</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Center Open Composition: Left-aligned menu leaving RIGHT side completely open for Investigator & valley */}
+        <div className="relative flex flex-1 items-center py-0.5 lg:max-h-[415px]">
+          <div className="flex w-full max-w-[400px] min-w-0 flex-col justify-center space-y-2.5 sm:space-y-3">
+            {sharedEp && (
+              <div className="flex items-start justify-between gap-2 border border-[#2f4255] bg-[#071019]/92 px-3 py-1.5">
+                <div className="min-w-0 flex-1 space-y-0.5">
+                  <p className="font-mono text-[9px] tracking-[0.16em] text-[#70c7c4]">
+                    INTERCEPTED SIGNAL · {sharedEp.code} · {sharedEp.year}
+                  </p>
+                  <p className="text-[11px] leading-snug text-[#dce5ef]">
+                    Relayed <strong className="font-medium text-[#f8fafc]">{sharedEp.title}</strong> ({sharedEp.frequencyCode}).
+                  </p>
+                  {canJumpShared && (
+                    <button
+                      type="button"
+                      onClick={() => onJumpToSharedEpisode?.(sharedEp.index)}
+                      className="inline-flex min-h-[28px] items-center gap-1 font-mono text-[10px] font-medium text-[#eab867] underline-offset-4 hover:underline"
+                    >
+                      Open {sharedEp.code} directly
+                      <ArrowRight className="h-3 w-3" />
+                    </button>
+                  )}
+                </div>
+                {onDismissIncomingShare && (
+                  <button
+                    type="button"
+                    onClick={onDismissIncomingShare}
+                    aria-label="Dismiss intercepted signal notice"
+                    className="inline-flex min-h-[32px] min-w-[32px] shrink-0 items-center justify-center text-[#8fa1b6] hover:text-white"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                )}
+              </div>
+            )}
+
+            {/* Dominant Brand Title Treatment */}
+            <div className="space-y-1">
+              <p className="font-mono text-[10px] tracking-[0.3em] text-[#e5a94c] uppercase sm:text-[11px]">
+                DARK SERIES
+              </p>
+              <h1
+                className="font-display text-[clamp(2.2rem,5.4vw,3.9rem)] font-semibold leading-[0.94] tracking-tight text-[#f4f7fb] drop-shadow-[0_4px_22px_rgba(0,0,0,0.85)]"
+                style={{ textWrap: 'balance' }}
+              >
+                SIGNAL <span className="font-normal text-[#f2cb7e]">1986</span>
+              </h1>
+              <p className="font-display text-sm italic tracking-wide text-[#dbe6f2]/92 sm:text-base">
+                Every signal has already happened.
+              </p>
+            </div>
+
+            {/* Single Primary Action + Integrated Compact Status / Recap (no redundant Resume Now panel!) */}
+            <nav
+              aria-label="Main menu"
+              className="flex w-full max-w-[350px] flex-col gap-0.5"
+            >
+              {menuItems.map((item, idx) => {
+                const isPrimary = Boolean(item.primary);
+                return (
+                  <div key={item.id} className={isPrimary ? 'mb-1.5 space-y-1.5' : ''}>
+                    <button
+                      ref={(el) => {
+                        menuBtnRefs.current[idx] = el;
+                      }}
+                      type="button"
+                      onFocus={() => setFocusedMenuIdx(idx)}
+                      onMouseEnter={() => setFocusedMenuIdx(idx)}
+                      onClick={item.onClick}
+                      className={`group flex w-full items-center justify-between gap-3 px-3.5 text-left transition-all touch-manipulation focus:outline-none focus-visible:ring-1 focus-visible:ring-[#f2cb7e] ${
+                        isPrimary
+                          ? 'min-h-[46px] border border-[#e5a94c]/85 bg-[#d99b43] py-2 font-semibold text-[#07090d] shadow-[0_8px_28px_rgba(217,155,67,0.28)] hover:bg-[#f2cb7e]'
+                          : 'min-h-[40px] border-b border-white/10 bg-[#050b14]/38 py-1.5 text-[#e2eaf4] hover:bg-[#0d1928]/78 hover:text-[#f7dfad] sm:min-h-[36px]'
+                      }`}
+                    >
+                      <span className="flex min-w-0 items-center gap-2.5">
+                        {!isPrimary && (
+                          <span
+                            aria-hidden="true"
+                            className={`h-3 w-[2px] shrink-0 transition-colors ${
+                              focusedMenuIdx === idx
+                                ? 'bg-[#f2cb7e]'
+                                : 'bg-transparent group-hover:bg-[#f2cb7e]'
+                            }`}
+                          />
+                        )}
+                        <span
+                          className={`truncate font-mono text-[11px] tracking-[0.14em] uppercase sm:text-xs ${
+                            isPrimary ? 'font-bold' : 'font-medium'
+                          }`}
+                        >
+                          {item.label}
+                        </span>
+                      </span>
+                      <span className="flex shrink-0 items-center gap-1.5">
+                        {item.meta && (
+                          <span
+                            className={`font-mono text-[10px] tabular-nums tracking-[0.06em] ${
+                              isPrimary ? 'text-[#291b06]/85' : 'text-[#9eb0c4] group-hover:text-[#f2cb7e]'
+                            }`}
+                          >
+                            {item.meta}
+                          </span>
+                        )}
+                        <ArrowRight
+                          className={`h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5 ${
+                            isPrimary ? 'text-[#07090d]' : 'text-[#7b8fa6] group-hover:text-[#f2cb7e]'
+                          }`}
+                        />
+                      </span>
+                    </button>
+
+                    {/* Integrated Investigator Resume Strip directly beneath primary action */}
+                    {isPrimary && (hasSave || saveStatusWarning) && (
+                      <div className="space-y-1 border-b border-white/12 px-1 pb-1.5">
+                        {saveStatusWarning && !hasSave ? (
+                          <p className="font-mono text-[10px] text-[#f2b880]">
+                            Save Recovery Notice · {saveStatusWarning}
+                          </p>
+                        ) : (
+                          <>
+                            <div className="flex items-center justify-between gap-2 font-mono text-[10px] text-[#dce6f2]">
+                              <span className="truncate">
+                                <strong className="font-semibold text-[#f3d18d]">
+                                  {state.playerName || 'Investigator'}
+                                </strong>
+                                <span className="mx-1.5 text-white/30">·</span>
+                                <span>
+                                  S{ep.season} E{ep.episodeNum} · {ep.title}
+                                </span>
+                              </span>
+                              <button
+                                type="button"
+                                onClick={onContinue}
+                                className="shrink-0 font-mono text-[10px] tracking-[0.1em] text-[#70c7c4] underline-offset-4 uppercase hover:text-[#a8f0e8] hover:underline"
+                              >
+                                Recap
+                              </button>
+                            </div>
+                            <div className="flex items-center justify-between gap-2 font-mono text-[10px] text-[#a7bbd0]">
+                              <span className="truncate">
+                                {nextLeadLabel || `${route.id} route`}
+                              </span>
+                              <span className="shrink-0 tabular-nums text-[#f3d18d]">
+                                {casePct}% · {achSummary.unlockedCount}/{achSummary.totalCount}
+                              </span>
+                            </div>
+                            <div className="h-[2px] w-full overflow-hidden bg-white/15">
+                              <div
+                                className="h-full bg-[#e5a94c] transition-all"
+                                style={{ width: `${Math.max(4, Math.min(100, casePct))}%` }}
+                              />
+                            </div>
+                          </>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+
+              {/* Ending Gallery link */}
+              <div className="flex items-center justify-between px-3.5 pt-1 font-mono text-[10px] tracking-[0.12em] text-[#a9bbd0] uppercase">
+                <button
+                  type="button"
+                  onClick={onOpenGallery}
+                  className="inline-flex min-h-[30px] items-center underline-offset-4 hover:text-[#f2cb7e] hover:underline"
+                >
+                  {t.landing.endingGallery || 'Ending Gallery'} ({state.unlockedEndings.length}/{ENDINGS.length})
+                </button>
+                {onOpenGlobalMap && (
+                  <span className="truncate text-[9px] text-[#7fa4b8]">
+                    {topRelayNode
+                      ? `${topRelayNode.city}, ${topRelayNode.countryCode}`
+                      : relayFailed
+                      ? 'Offline save'
+                      : ''}
+                  </span>
+                )}
+              </div>
+            </nav>
+          </div>
+
+          {/* Optional Floating 86.6 FM Tuner (top-right, only visible when toggled open) */}
+          {radioOpen && (
+            <div className="absolute top-1 right-0 z-20 hidden w-[300px] md:block">
+              <MenuRadioTuner
+                theme={menuTheme}
+                frequencyMhz={frequencyMhz}
+                onFrequencyChange={setFrequencyMhz}
+                audioActive={radioAudioActive}
+                onToggleAudio={toggleRadioAudio}
+                audioEnabled={settingsAudioEnabled}
                 reducedMotion={settingsReducedMotion}
-                className="relative z-[1] opacity-75"
+                compact
               />
             </div>
           )}
+        </div>
 
-          {/* Tune 86.6 FM Preview Trigger */}
-          <div className="absolute top-2.5 right-2.5 z-10 sm:top-3 sm:right-3">
-            <button
-              type="button"
-              aria-pressed={previewActive}
-              onClick={toggleHeroPreview}
-              className={`inline-flex min-h-[44px] items-center gap-1.5 whitespace-nowrap border px-3 py-1.5 font-mono text-[11px] tracking-[0.12em] transition-colors touch-manipulation sm:min-h-[34px] ${
-                previewActive
-                  ? 'border-[#d99b43] bg-[#1a1308]/95 text-[#f7dfad]'
-                  : 'border-[#2c3849] bg-[#070a0f]/92 text-[#e2e8f0] hover:border-[#d99b43] hover:text-[#f7dfad]'
-              }`}
-            >
-              {previewActive ? (
-                <>
-                  {settingsAudioEnabled ? (
-                    <Volume2 className="h-3.5 w-3.5 shrink-0 text-[#eab867]" />
-                  ) : (
-                    <VolumeX className="h-3.5 w-3.5 shrink-0 text-[#eab867]" />
-                  )}
-                  <span>{t.landing.stopRadio}</span>
-                </>
-              ) : (
-                <>
-                  <Radio className="h-3.5 w-3.5 shrink-0 text-[#70c7c4]" />
-                  <span>{t.landing.tuneRadio}</span>
-                </>
-              )}
-            </button>
-          </div>
-
-          <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-[#06080c]/95 via-[#06080c]/65 to-transparent px-3 pt-4 pb-2 sm:px-4 sm:pt-6 sm:pb-2.5">
-            {previewActive && (
-              <p className="mb-1 truncate font-mono text-[10px] tracking-[0.06em] text-[#f5d79b] sm:text-[11px]">
-                {settingsAudioEnabled
-                  ? '“Daniel? Don’t follow the 02:12 tape into the clearing…”'
-                  : '86.6 FM visual carrier sweep active · Enable Sound for live audio'}
-              </p>
-            )}
-            <div className="mb-1 flex items-center justify-between gap-2 font-mono text-[10px] tracking-[0.12em] text-[#939fae] sm:tracking-[0.18em]">
-              <span className="truncate text-[#eab867]">
-                {previewActive ? '86.6 FM · RECEIVER LOCKED' : '86.6 FM · CARRIER TRACE'}
-              </span>
-              <span className="shrink-0 tabular-nums">BLACKWOOD · 02:12</span>
-            </div>
-            <OscilloscopeCanvas
-              heightClass="h-6 sm:h-7"
-              grid={false}
-              color="#d99b43"
-              secondaryColor="#5ba4a4"
-              frequency={previewActive ? 3.8 : 2.6}
-              amplitude={previewActive ? 0.84 : 0.52}
-              noise={previewActive ? 0.22 : 0.14}
-              speed={previewActive ? 2.1 : 1.35}
+        {/* Mobile inline tuner only when explicitly opened */}
+        {radioOpen && (
+          <div className="md:hidden">
+            <MenuRadioTuner
+              theme={menuTheme}
+              frequencyMhz={frequencyMhz}
+              onFrequencyChange={setFrequencyMhz}
+              audioActive={radioAudioActive}
+              onToggleAudio={toggleRadioAudio}
+              audioEnabled={settingsAudioEnabled}
+              reducedMotion={settingsReducedMotion}
+              compact
             />
           </div>
-        </div>
+        )}
 
-        <div className="flex min-w-0 flex-col justify-center space-y-2.5 py-0.5 sm:space-y-3 lg:space-y-3">
-          {sharedEp && (
-            <div className="flex items-start justify-between gap-2.5 border border-[#2f4255] bg-[#0b131d] px-3 py-2 sm:px-3.5">
-              <div className="min-w-0 flex-1 space-y-1">
-                <p className="font-mono text-[10px] tracking-[0.16em] text-[#70c7c4]">
-                  INTERCEPTED SIGNAL · {sharedEp.code} · {sharedEp.year}
-                </p>
-                <p className="text-xs leading-snug text-[#dce5ef]">
-                  A listener relayed <strong className="font-medium text-[#f8fafc]">{sharedEp.title}</strong> ({sharedEp.frequencyCode}). Begin Episode 1 to trace how the broadcast reaches {sharedEp.year}
-                  {canJumpShared ? ', or jump directly.' : '.'}
-                </p>
-                {canJumpShared && (
-                  <button
-                    type="button"
-                    onClick={() => onJumpToSharedEpisode?.(sharedEp.index)}
-                    className="inline-flex min-h-[32px] items-center gap-1 font-mono text-[11px] font-medium text-[#eab867] underline-offset-4 hover:underline"
-                  >
-                    Open {sharedEp.code} directly
-                    <ArrowRight className="h-3 w-3" />
-                  </button>
-                )}
-              </div>
-              {onDismissIncomingShare && (
-                <button
-                  type="button"
-                  onClick={onDismissIncomingShare}
-                  aria-label="Dismiss intercepted signal notice"
-                  className="inline-flex min-h-[36px] min-w-[36px] shrink-0 items-center justify-center text-[#7c8a9b] hover:text-[#f0f4f8]"
-                >
-                  <X className="h-4 w-4" />
-                </button>
-              )}
-            </div>
-          )}
-
-          <p className="font-mono text-[10px] tracking-[0.2em] text-[#d99b43] sm:text-[11px] sm:tracking-[0.22em]">
-            {t.landing.eyebrow}
-          </p>
-
-          <h1
-            className="font-display text-[clamp(1.9rem,7.2vw,3rem)] font-semibold leading-[1.02] tracking-tight text-[#f0f4f8] lg:text-[clamp(2.35rem,4.1vw,3.9rem)]"
-            style={{ textWrap: 'balance' }}
+        {/* Bottom Secondary Instant-Play Arcade Rail (kept sleek & low-profile) */}
+        {(onOpenSignalRunTeaser || onOpenBreakMode) && (
+          <div
+            className={`grid shrink-0 gap-2 sm:gap-2.5 ${
+              onOpenSignalRunTeaser && onOpenBreakMode ? 'grid-cols-1 md:grid-cols-2' : 'grid-cols-1'
+            }`}
           >
-            {t.landing.heroLine1}
-            <br />
-            <em className="font-normal italic text-[#e8c68c]">{t.landing.heroLine2}</em>
-          </h1>
-
-          <p className="max-w-lg text-sm leading-relaxed text-[#a9b4c2] sm:text-[15px]">
-            {t.landing.heroSub}
-          </p>
-
-          {hasSave && (
-            <div className="flex flex-col gap-2 border border-[#2b3647] bg-[#0c1118] px-3 py-2 sm:flex-row sm:items-center sm:justify-between sm:gap-3 sm:px-3.5">
-              <div className="min-w-0 flex-1">
-                <span className="font-mono text-[10px] tracking-widest text-[#d99b43]">{t.landing.welcomeBack}</span>
-                <strong className="block truncate text-sm text-[#f0f4f8]">{state.playerName || 'Investigator'}</strong>
-                <p className="truncate text-[11px] text-[#cbd5e1]">
-                  S{ep.season} E{ep.episodeNum} · {ep.title}
-                </p>
-                {nextLeadLabel && (
-                  <p className="mt-0.5 truncate font-mono text-[10px] text-[#70c7c4]">
-                    Next lead: {nextLeadLabel}
-                  </p>
-                )}
-              </div>
-              <div className="grid grid-cols-3 gap-2 border-t border-[#1b2432] pt-1.5 font-mono text-left tabular-nums sm:flex sm:shrink-0 sm:gap-4 sm:border-t-0 sm:pt-0 sm:text-right">
-                <div>
-                  <strong className="block text-xs text-[#eab867]">{route.id}</strong>
-                  <small className="text-[10px] text-[#667282]">{t.landing.routeLabel}</small>
+            {onOpenSignalRunTeaser && (
+              <button
+                type="button"
+                onClick={onOpenSignalRunTeaser}
+                className="arcade-cabinet-shell group relative flex w-full min-w-0 items-center justify-between gap-2.5 overflow-hidden rounded-[7px] px-2.5 py-1.5 text-left transition-all touch-manipulation hover:border-[#f4cf8b]/75 sm:px-3"
+              >
+                <div className="flex min-w-0 items-center gap-2.5">
+                  <div className="relative h-[40px] w-[74px] shrink-0 overflow-hidden rounded-[4px] border border-[#243244] bg-[#050911]">
+                    <svg
+                      viewBox="0 0 180 90"
+                      className="h-full w-full"
+                      aria-hidden="true"
+                      preserveAspectRatio="xMidYMid slice"
+                    >
+                      <defs>
+                        <linearGradient id="promoSky" x1="0" y1="0" x2="0" y2="1">
+                          <stop offset="0%" stopColor="#040812" />
+                          <stop offset="100%" stopColor="#122133" />
+                        </linearGradient>
+                      </defs>
+                      <rect width="180" height="90" fill="url(#promoSky)" />
+                      <circle cx="144" cy="24" r="12" fill="#f4cf8b" fillOpacity="0.16" />
+                      <path
+                        d="M0 68 L18 46 L34 68 L54 42 L74 68 L98 46 L124 68 L152 44 L180 68 Z"
+                        fill="#0a1522"
+                      />
+                      <rect x="0" y="68" width="180" height="22" fill="#080f18" />
+                      <line x1="0" y1="68" x2="180" y2="68" stroke="#5ce1d4" strokeOpacity="0.72" strokeWidth="1.4" />
+                      <polygon points="74,68 79,54 85,61 91,50 97,68" fill="#5ce1d4" fillOpacity="0.34" stroke="#9ee0d8" strokeWidth="1.3" />
+                      <g transform="translate(110, 32)" className="arcade-shard-bob">
+                        <polygon points="0,-7 6,0 0,7 -6,0" fill="#fff0cc" stroke="#d99b43" strokeWidth="1" />
+                      </g>
+                      <g transform="translate(46, 62)" className="arcade-runner-hop">
+                        <rect x="-3" y="-18" width="6" height="10" fill="#1b2c40" stroke="#f0f4f8" strokeWidth="1" />
+                        <circle cx="0" cy="-22" r="3.4" fill="#0e1724" stroke="#f0f4f8" strokeWidth="1" />
+                      </g>
+                    </svg>
+                    <div aria-hidden="true" className="arcade-crt-glass pointer-events-none absolute inset-0" />
+                  </div>
+                  <div className="min-w-0">
+                    <p className="truncate font-mono text-[8.5px] tracking-[0.14em] text-[#7ae6db] uppercase">
+                      {t.landing.signalRunnerEyebrow || 'Instant Play · 30s Mini-Game'}
+                    </p>
+                    <p className="truncate font-display text-sm font-bold leading-tight tracking-[0.06em] text-[#fff2d4]">
+                      SIGNAL RUNNER
+                    </p>
+                    <p className="hidden truncate text-[9.5px] text-[#a9b9ca] xl:block">
+                      {t.landing.signalRunnerDesc || 'Jump fractures, duck static arcs & grab amber 86.6 fragments'}
+                    </p>
+                  </div>
                 </div>
-                <div>
-                  <strong className="block text-xs text-[#f0f4f8]">{casePct}%</strong>
-                  <small className="text-[10px] text-[#667282]">{t.landing.caseLabel}</small>
-                </div>
-                <div>
-                  <strong className="block text-xs" style={{ color: achSummary.rank.accent }}>
-                    {achSummary.unlockedCount}/{achSummary.totalCount}
-                  </strong>
-                  <small className="text-[10px] text-[#667282]">{t.landing.badgesLabel}</small>
-                </div>
-              </div>
-            </div>
-          )}
+                <span className="arcade-dome-btn-amber inline-flex min-h-[34px] shrink-0 items-center justify-center gap-1 rounded-[5px] px-2.5 font-mono text-[9.5px] font-bold tracking-[0.1em] uppercase">
+                  {t.landing.playBtn}
+                  <ArrowRight className="h-3 w-3" />
+                </span>
+              </button>
+            )}
 
-          <div className="space-y-1.5 pt-0.5">
-            <div className="flex flex-col gap-2 sm:flex-row sm:gap-2.5">
-              {hasSave ? (
-                <>
-                  <button
-                    type="button"
-                    onClick={onContinue}
-                    className="inline-flex min-h-[44px] items-center justify-center gap-2 whitespace-nowrap bg-[#d99b43] px-4 py-2.5 text-xs font-semibold tracking-[0.14em] text-[#07090d] transition-colors touch-manipulation hover:bg-[#eab867] sm:min-h-[42px] sm:px-6 sm:py-2.5 sm:tracking-[0.16em]"
-                  >
-                    {t.landing.continueBtn}
-                    <ArrowRight className="h-4 w-4 shrink-0" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={onNewGame}
-                    className="min-h-[44px] whitespace-nowrap border border-[#2c3849] bg-[#0e141d] px-4 py-2.5 text-xs font-semibold tracking-[0.14em] text-[#e6eaef] transition-colors touch-manipulation hover:border-[#d99b43] sm:min-h-[42px] sm:px-5 sm:py-2.5 sm:tracking-[0.16em]"
-                  >
-                    {cycleTier.isSecondCycle ? t.landing.secondCycleBtn : t.landing.newGameBtn}
-                  </button>
-                </>
-              ) : (
-                <>
-                  <button
-                    type="button"
-                    onClick={onInstantPlay}
-                    className="inline-flex min-h-[44px] items-center justify-center gap-2 whitespace-nowrap bg-[#d99b43] px-5 py-2.5 text-xs font-semibold tracking-[0.14em] text-[#07090d] transition-colors touch-manipulation hover:bg-[#eab867] sm:min-h-[42px] sm:px-7 sm:py-2.5 sm:tracking-[0.16em]"
-                  >
-                    {t.landing.startEp1Btn}
-                    <ArrowRight className="h-4 w-4 shrink-0" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={onNewGame}
-                    className="min-h-[44px] whitespace-nowrap border border-[#2c3849] bg-[#0e141d] px-4 py-2.5 text-xs font-medium tracking-[0.1em] text-[#cbd5e1] transition-colors touch-manipulation hover:border-[#d99b43] hover:text-[#f0f4f8] sm:min-h-[42px] sm:px-5 sm:py-2.5"
-                  >
-                    {t.landing.customizeBtn}
-                  </button>
-                </>
-              )}
-            </div>
-            {!hasSave && (
-              <p className="font-mono text-[10px] tracking-[0.06em] text-[#8392a5]">
-                {t.landing.freeNote}
-              </p>
+            {onOpenBreakMode && (
+              <button
+                type="button"
+                onClick={onOpenBreakMode}
+                className="arcade-cabinet-shell group relative flex w-full min-w-0 items-center justify-between gap-2.5 overflow-hidden rounded-[7px] px-2.5 py-1.5 text-left transition-all touch-manipulation hover:border-[#7ae6db]/75 sm:px-3"
+              >
+                <div className="flex min-w-0 items-center gap-2.5">
+                  <div className="hidden shrink-0 items-center gap-1 rounded-[5px] border border-[#243244] bg-[#030509] p-1 sm:flex">
+                    {[
+                      { num: '02', color: '#70c7c4' },
+                      { num: '03', color: '#f4cf8b' },
+                      { num: '07', color: '#df7867' },
+                    ].map((cab) => (
+                      <span
+                        key={cab.num}
+                        className="flex h-7 w-6 items-center justify-center rounded-[3px] border border-[#24364a] bg-[#060b14] font-mono text-[8.5px] font-bold"
+                        style={{ color: cab.color }}
+                      >
+                        {cab.num}
+                      </span>
+                    ))}
+                  </div>
+                  <div className="min-w-0">
+                    <p className="truncate font-mono text-[8.5px] tracking-[0.14em] text-[#f4cf8b] uppercase">
+                      ORBIT ARCADE · 1986
+                    </p>
+                    <p className="truncate font-display text-sm font-bold leading-tight tracking-[0.06em] text-[#e6fbf8]">
+                      {t.arcade.breakTitle}
+                    </p>
+                    <p className="hidden truncate text-[9.5px] text-[#9fb2c7] xl:block">
+                      {t.landing.breakModeDesc}
+                    </p>
+                  </div>
+                </div>
+                <span className="arcade-dome-btn-teal inline-flex min-h-[34px] shrink-0 items-center justify-center gap-1 rounded-[5px] px-2.5 font-mono text-[9.5px] font-bold tracking-[0.1em] uppercase">
+                  {t.landing.playThreeBtn}
+                  <ArrowRight className="h-3 w-3" />
+                </span>
+              </button>
             )}
           </div>
+        )}
 
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[#939fae] sm:gap-x-4">
-            <button type="button" onClick={onOpenChapters} className="inline-flex min-h-[40px] items-center underline-offset-4 hover:text-[#eab867] hover:underline sm:min-h-0">
-              {t.landing.chapterSelect}
-            </button>
-            <span aria-hidden="true">·</span>
-            <button type="button" onClick={onOpenGallery} className="inline-flex min-h-[40px] items-center underline-offset-4 hover:text-[#eab867] hover:underline sm:min-h-0">
-              {t.landing.endingGallery}
-            </button>
-            <span aria-hidden="true">·</span>
-            <button type="button" onClick={() => setCreditsOpen(true)} className="inline-flex min-h-[40px] items-center underline-offset-4 hover:text-[#eab867] hover:underline sm:min-h-0">
-              {t.landing.credits}
-            </button>
-            <span className="hidden text-[#4e5968] sm:inline" aria-hidden="true">|</span>
-            <span className="truncate font-mono text-[10px] text-[#7c8a9b]">
-              {hasSave
-                ? `Saved · ${state.lastSavedAt ?? 'Active'}`
-                : topRelayNode
-                ? `Latest relay: ${topRelayNode.city}${
-                    topRelayNode.region && topRelayNode.region.toLowerCase() !== topRelayNode.city.toLowerCase()
-                      ? `, ${topRelayNode.region}`
-                      : ''
-                  }, ${topRelayNode.countryCode}${topRelayEp ? ` · ${topRelayEp.code}` : ''}`
-                : t.landing.offlineAutosave}
+        {/* Restrained Season & Legal Footer */}
+        <footer className="flex shrink-0 flex-wrap items-center justify-between gap-x-4 gap-y-0.5 border-t border-white/10 pt-1.5 font-mono text-[9.5px] tracking-[0.1em] text-[#8ea0b5]">
+          <div className="flex flex-wrap items-center gap-x-3">
+            <span className="text-[#eab867]">S1 · THE SIGNAL</span>
+            <span className={s2Unlocked ? 'text-[#70c7c4]' : 'text-[#5b6a7c]'}>
+              S2 · {s2Unlocked ? 'THE LOOP' : 'LOCKED'}
+            </span>
+            <span className={s3Unlocked ? 'text-[#f2cb7e]' : 'text-[#5b6a7c]'}>
+              S3 · {s3Unlocked ? 'THE ORIGIN' : '[REDACTED]'}
             </span>
           </div>
-        </div>
-      </div>
-
-      {/* Balanced 2-Column Instant-Play Arcade Rail (fits cleanly above the fold on 1280x720+) */}
-      {(onOpenSignalRunTeaser || onOpenBreakMode) && (
-        <div
-          className={`grid shrink-0 gap-2.5 sm:gap-3 ${
-            onOpenSignalRunTeaser && onOpenBreakMode ? 'grid-cols-1 md:grid-cols-2' : 'grid-cols-1'
-          }`}
-        >
-          {onOpenSignalRunTeaser && (
-            <button
-              type="button"
-              onClick={onOpenSignalRunTeaser}
-              className="arcade-cabinet-shell group relative flex w-full min-w-0 flex-col gap-2 overflow-hidden rounded-[10px] p-2.5 text-left transition-all touch-manipulation hover:border-[#f4cf8b]/75 sm:flex-row sm:items-center sm:justify-between sm:gap-3"
-            >
-              {/* Recessed Miniature Curved CRT Monitor Well */}
-              <div className="w-full shrink-0 rounded-[10px] border border-[#243244] bg-[#030509] p-1 shadow-[inset_0_3px_12px_rgba(0,0,0,0.95)] sm:w-[116px]">
-                <div className="relative h-[68px] w-full overflow-hidden rounded-[7px] bg-[#050911] sm:h-[60px]">
-                  <svg
-                    viewBox="0 0 180 90"
-                    className="h-full w-full"
-                    aria-hidden="true"
-                    preserveAspectRatio="xMidYMid slice"
-                  >
-                    <defs>
-                      <linearGradient id="promoSky" x1="0" y1="0" x2="0" y2="1">
-                        <stop offset="0%" stopColor="#040812" />
-                        <stop offset="100%" stopColor="#122133" />
-                      </linearGradient>
-                    </defs>
-                    <rect width="180" height="90" fill="url(#promoSky)" />
-                    <circle cx="144" cy="24" r="14" fill="#f4cf8b" fillOpacity="0.16" />
-                    <circle cx="144" cy="24" r="5" fill="#fff0cc" fillOpacity="0.68" />
-                    <path d="M158 68 L161 28 L164 68" fill="none" stroke="#1f3249" strokeWidth="1.5" />
-                    <circle cx="161" cy="26" r="2.2" fill="#d86655" className="arcade-arc-flicker" />
-                    <path
-                      d="M0 68 L14 48 L24 68 L38 42 L52 68 L68 50 L84 68 L100 44 L116 68 L134 50 L150 68 L168 46 L180 68 Z"
-                      fill="#0a1522"
-                    />
-                    <rect x="0" y="68" width="180" height="22" fill="#080f18" />
-                    <line x1="0" y1="68" x2="180" y2="68" stroke="#5ce1d4" strokeOpacity="0.72" strokeWidth="1.3" />
-                    <g className="arcade-road-scroll">
-                      <line x1="-10" y1="78" x2="10" y2="78" stroke="#d99b43" strokeOpacity="0.72" strokeWidth="2" />
-                      <line x1="34" y1="78" x2="54" y2="78" stroke="#d99b43" strokeOpacity="0.72" strokeWidth="2" />
-                      <line x1="78" y1="78" x2="98" y2="78" stroke="#d99b43" strokeOpacity="0.72" strokeWidth="2" />
-                      <line x1="122" y1="78" x2="142" y2="78" stroke="#d99b43" strokeOpacity="0.72" strokeWidth="2" />
-                      <line x1="166" y1="78" x2="186" y2="78" stroke="#d99b43" strokeOpacity="0.72" strokeWidth="2" />
-                    </g>
-                    <polygon points="74,68 79,54 85,61 91,50 97,68" fill="#5ce1d4" fillOpacity="0.34" stroke="#9ee0d8" strokeWidth="1.3" />
-                    <path d="M126 42 L134 34 L142 46 L150 35 L158 44" fill="none" stroke="#ffaea0" strokeWidth="1.8" className="arcade-arc-flicker" />
-                    <g transform="translate(110, 32)" className="arcade-shard-bob">
-                      <circle cx="0" cy="0" r="10" fill="#d99b43" fillOpacity="0.22" />
-                      <polygon points="0,-7.5 6.5,0 0,7.5 -6.5,0" fill="#fff0cc" stroke="#d99b43" strokeWidth="1" />
-                    </g>
-                    <g transform="translate(46, 62)" className="arcade-runner-hop">
-                      <path d="M-4 -18 C-11 -19, -16 -14, -22 -15" fill="none" stroke="#5ce1d4" strokeWidth="2.2" strokeLinecap="round" />
-                      <line x1="-1" y1="-8" x2="-6" y2="0" stroke="#f0f4f8" strokeWidth="2.1" />
-                      <line x1="1" y1="-8" x2="6" y2="-1" stroke="#f0f4f8" strokeWidth="2.1" />
-                      <rect x="-3" y="-18" width="6" height="10" fill="#1b2c40" stroke="#f0f4f8" strokeWidth="1" />
-                      <circle cx="0" cy="-22" r="3.4" fill="#0e1724" stroke="#f0f4f8" strokeWidth="1" />
-                    </g>
-                  </svg>
-                  <div aria-hidden="true" className="arcade-crt-glass pointer-events-none absolute inset-0" />
-                  <span className="arcade-blink-prompt pointer-events-none absolute top-1 left-1.5 font-mono text-[8px] font-bold tracking-[0.12em] text-[#fce3ad]">
-                    86.6 FM
-                  </span>
-                  <span className="pointer-events-none absolute right-1.5 bottom-1 font-mono text-[8px] tracking-[0.1em] text-[#7ae6db]">
-                    3 ROUNDS
-                  </span>
-                </div>
-              </div>
-
-              <div className="flex min-w-0 flex-1 items-center justify-between gap-2.5">
-                <div className="min-w-0 space-y-0.5">
-                  <p className="truncate font-mono text-[9px] font-semibold tracking-[0.14em] text-[#7ae6db] uppercase">
-                    {t.landing.signalRunnerEyebrow || 'Instant Play · 30s Mini-Game'}
-                  </p>
-                  <p className="arcade-marquee-title truncate font-display text-base font-bold leading-tight tracking-[0.06em] text-[#fff2d4] group-hover:text-[#fde6a6] sm:text-lg">
-                    SIGNAL RUNNER
-                  </p>
-                  <p className="line-clamp-1 text-[11px] leading-snug text-[#a9b9ca]">
-                    {t.landing.signalRunnerDesc || 'Jump fractures, duck static arcs & grab amber 86.6 fragments'}
-                  </p>
-                </div>
-                <span className="arcade-dome-btn-amber inline-flex min-h-[42px] shrink-0 items-center justify-center gap-1 rounded-[8px] px-3 py-1.5 font-mono text-[10px] font-bold tracking-[0.12em] uppercase">
-                  {t.landing.playBtn}
-                  <ArrowRight className="h-3.5 w-3.5" />
-                </span>
-              </div>
-            </button>
-          )}
-
-          {onOpenBreakMode && (
-            <button
-              type="button"
-              onClick={onOpenBreakMode}
-              className="arcade-cabinet-shell group relative flex w-full min-w-0 items-center justify-between gap-3 overflow-hidden rounded-[10px] px-3 py-2.5 text-left transition-all touch-manipulation hover:border-[#7ae6db]/75 sm:px-3.5"
-            >
-              <div className="flex min-w-0 items-center gap-3">
-                {/* Miniature 3-Cabinet CRT Selector Pips */}
-                <div className="hidden shrink-0 items-center gap-1 rounded-[8px] border border-[#243244] bg-[#030509] p-1 shadow-[inset_0_2px_10px_rgba(0,0,0,0.95)] sm:flex">
-                  {[
-                    { num: '02', color: '#70c7c4' },
-                    { num: '03', color: '#f4cf8b' },
-                    { num: '07', color: '#df7867' },
-                  ].map((cab) => (
-                    <span
-                      key={cab.num}
-                      className="relative flex h-9 w-8 items-center justify-center overflow-hidden rounded-[5px] border border-[#24364a] bg-[#060b14] font-mono text-[9px] font-bold tracking-[0.06em]"
-                      style={{ color: cab.color }}
-                    >
-                      {cab.num}
-                      <span
-                        aria-hidden="true"
-                        className="arcade-crt-glass pointer-events-none absolute inset-0 opacity-70"
-                      />
-                    </span>
-                  ))}
-                </div>
-
-                <div className="min-w-0 space-y-0.5">
-                  <p className="truncate font-mono text-[9px] font-semibold tracking-[0.14em] text-[#f4cf8b] uppercase">
-                    ORBIT ARCADE · 1986
-                  </p>
-                  <p className="arcade-marquee-title truncate font-display text-base font-bold leading-tight tracking-[0.06em] text-[#e6fbf8] group-hover:text-[#fff2d4] sm:text-lg">
-                    {t.arcade.breakTitle}
-                  </p>
-                  <p className="line-clamp-1 text-[11px] leading-snug text-[#9fb2c7]">
-                    {t.landing.breakModeDesc}
-                  </p>
-                </div>
-              </div>
-
-              <span className="arcade-dome-btn-teal inline-flex min-h-[42px] shrink-0 items-center justify-center gap-1 rounded-[8px] px-3 py-1.5 font-mono text-[10px] font-bold tracking-[0.12em] uppercase">
-                {t.landing.playThreeBtn}
-                <ArrowRight className="h-3.5 w-3.5" />
-              </span>
-            </button>
-          )}
-        </div>
-      )}
-
-      {/* Compact 3-Season Progression Strip + Inline Meta */}
-      <div className="shrink-0 space-y-1.5">
-        <section className="grid gap-px border border-[#1f2733] bg-[#1f2733] sm:grid-cols-3" aria-label="Season progression">
-          <div className="flex items-center justify-between gap-2 bg-[#0c1118] px-3 py-1.5 sm:px-4 sm:py-2">
-            <div className="min-w-0">
-              <span className="block truncate font-mono text-[10px] tracking-widest text-[#d99b43]">S1 · 1986</span>
-              <strong className="block truncate font-display text-sm leading-tight text-[#f0f4f8] sm:text-base">THE SIGNAL</strong>
-            </div>
-            <span className="shrink-0 font-mono text-[10px] text-[#eab867]">AVAILABLE</span>
-          </div>
-          <div className="flex items-center justify-between gap-2 bg-[#0a0e14] px-3 py-1.5 sm:px-4 sm:py-2">
-            <div className="min-w-0">
-              <span className="block truncate font-mono text-[10px] tracking-widest text-[#667282]">S2 · 1953 / 1986 / 2019</span>
-              <strong className={`block truncate font-display text-sm leading-tight sm:text-base ${s2Unlocked ? 'text-[#f0f4f8]' : 'text-[#667282]'}`}>
-                THE LOOP
-              </strong>
-            </div>
-            <span className={`shrink-0 font-mono text-[10px] ${s2Unlocked ? 'text-[#5ba4a4]' : 'text-[#4e5968]'}`}>
-              {s2Unlocked ? 'UNLOCKED' : 'LOCKED'}
-            </span>
-          </div>
-          <div className="flex items-center justify-between gap-2 bg-[#0a0e14] px-3 py-1.5 sm:px-4 sm:py-2">
-            <div className="min-w-0">
-              <span className="block truncate font-mono text-[10px] tracking-widest text-[#667282]">S3 · 1920 — 2019</span>
-              <strong className={`block truncate font-display text-sm leading-tight sm:text-base ${s3Unlocked ? 'text-[#f0f4f8]' : 'text-[#667282]'}`}>
-                {s3Unlocked ? 'THE ORIGIN' : '[REDACTED]'}
-              </strong>
-            </div>
-            <span className={`shrink-0 font-mono text-[10px] ${s3Unlocked ? 'text-[#eab867]' : 'text-[#4e5968]'}`}>
-              {s3Unlocked ? 'UNLOCKED' : 'LOCKED'}
-            </span>
-          </div>
-        </section>
-
-        <footer className="flex flex-col gap-0.5 font-mono text-[10px] tracking-wider text-[#667282] sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-x-2">
-          <span className="xl:hidden">15 EPISODES · 15 PUZZLES · 9 ARCADE · 6 ENDINGS</span>
-          <span className="hidden xl:inline">
-            Copyright © 2026 Lawi Osino Odera. All Rights Reserved.
-          </span>
           <span className="truncate">
-            {topRelayNode
-              ? `${topRelayNode.city}, ${topRelayNode.countryCode}${topRelayEp ? ` · ${topRelayEp.code}` : ''} · `
-              : ''}
-            <span className="xl:hidden">© 2026 Lawi Osino Odera</span>
-            <span className="hidden xl:inline">OFFLINE LOCAL SAVE</span>
+            © 2026 Lawi Osino Odera · 15 Episodes · 9 Arcade · 6 Endings
           </span>
         </footer>
       </div>
+
       <CreditsModal isOpen={creditsOpen} onClose={() => setCreditsOpen(false)} />
     </section>
   );

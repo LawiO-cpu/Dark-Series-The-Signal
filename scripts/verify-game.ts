@@ -5205,4 +5205,52 @@ test('Suite 62: Flashlight grip, barrel direction, equipment orientation & respo
   assert.ok(landingSrc.includes('md:grid-cols-2') && landingSrc.includes('lg:max-h-[415px]'), 'Landing homepage places arcade rail in 2 columns with balanced hero clamp');
 });
 
+test('v1.53.0 The Blackwood Main Menu — living 3D menu, non-autoplay tuner, dev isolation, mobile floating stick & arcade ergonomics', () => {
+  const root = process.cwd();
+  const appSrc = fs.readFileSync(path.join(root, 'src/App.tsx'), 'utf8');
+  const landingSrc = fs.readFileSync(path.join(root, 'src/components/screens/LandingAndMeta.tsx'), 'utf8');
+  const sceneSrc = fs.readFileSync(path.join(root, 'src/components/visuals/BlackwoodMenuScene.tsx'), 'utf8');
+  const tunerSrc = fs.readFileSync(path.join(root, 'src/components/visuals/MenuRadioTuner.tsx'), 'utf8');
+  const touchSrc = fs.readFileSync(path.join(root, 'src/components/exploration/TouchControls.tsx'), 'utf8');
+  const breakSrc = fs.readFileSync(path.join(root, 'src/components/arcade/OrbitBreakModeModal.tsx'), 'utf8');
+  const arcadeSrc = fs.readFileSync(path.join(root, 'src/components/arcade/ArcadeScreen.tsx'), 'utf8');
+  const runnerSrc = fs.readFileSync(path.join(root, 'src/components/arcade/SignalRunTeaserModal.tsx'), 'utf8');
+
+  // 1. Living 3D Blackwood menu scene & spoiler-safe dynamic themes + static fallback
+  assert.ok(sceneSrc.includes('resolveMenuEnvironmentTheme'), 'Menu scene resolves progress theme');
+  assert.ok(sceneSrc.includes("cycle2") && sceneSrc.includes("s3") && sceneSrc.includes("s2") && sceneSrc.includes("s1"));
+  assert.ok(sceneSrc.includes('buildCharacterRig3D'), 'Menu scene reuses upgraded Investigator rig');
+  assert.ok(sceneSrc.includes('buildFacetedPineTree') && sceneSrc.includes('buildLatticeRadioTower') && sceneSrc.includes('buildDanielBicycle3D'), 'Menu scene builds full Blackwood valley environment');
+  assert.ok(sceneSrc.includes('SpotLight') && sceneSrc.includes('createVolumetricShaftMaterial') && sceneSrc.includes('buildPuddleRipple3D'), 'Menu scene uses localized flashlight SpotLight, Fresnel volumetric beam & puddle ripples');
+  assert.ok(sceneSrc.includes('keyArtLandscape') && sceneSrc.includes('keyArtPortrait'), 'Menu scene provides original key art static fallback for low-perf/no-WebGL');
+  assert.ok(sceneSrc.includes('renderer.compile(scene, camera)'), 'Menu scene precompiles shaders on hardware WebGL');
+
+  // 2. Main menu navigation, integrated resume strip, non-autoplay tuner & dev tool isolation
+  assert.ok(landingSrc.includes('Continue Investigation'));
+  assert.ok(landingSrc.includes('New Investigation'));
+  assert.ok(landingSrc.includes('Orbit Arcade'));
+  assert.ok(landingSrc.includes('Global Signal Network'));
+  assert.ok(landingSrc.includes('Classic') && landingSrc.includes('Auto Scene'), 'Menu offers Classic Blackwood vs Auto Scene toggle');
+  assert.ok(!landingSrc.includes('>Resume Now<') && landingSrc.includes('Integrated Investigator Resume Strip'), 'Redundant Resume Now panel replaced by integrated resume strip');
+  assert.ok(landingSrc.includes('Save Recovery Notice'));
+  assert.ok(landingSrc.includes('Every signal has already happened.'));
+  assert.ok(landingSrc.includes('MenuRadioTuner'));
+  assert.ok(appSrc.includes("import.meta.env.DEV && screen !== 'landing' && !mediaStudioOpen"), 'Media Studio button hidden from public main menu');
+  assert.ok(tunerSrc.includes('evaluateMenuFrequency') && tunerSrc.includes('if (!audioActive) return;'), 'Tuner never autoplays audio');
+
+  // 3. Mobile movement controls benchmark upgrades
+  assert.ok(touchSrc.includes('TOUCH_PAD_RADIUS = 40'), 'Larger 40px ergonomic thumbstick radius');
+  assert.ok(touchSrc.includes('TOUCH_AUTO_BRISK_THRESHOLD = 0.86'), 'Outer amber auto-brisk threshold for one-thumb play');
+  assert.ok(touchSrc.includes('computeStickVector') && touchSrc.includes('resolveDpadSlideDirs'));
+  assert.ok(touchSrc.includes('floatMode') && touchSrc.includes('haptics'), 'Floating stick & haptic preferences persisted');
+  assert.ok(touchSrc.includes('Open touch control layout options'), 'Anti-accidental controls tuner drawer');
+
+  // 4. Arcade controls ergonomics across all 3 arcade surfaces
+  assert.ok(breakSrc.includes('Relative thumb-drag'), 'OrbitBreakModeModal supports relative thumb-drag steering');
+  assert.ok(breakSrc.includes('Continuous chained swipes'), 'OrbitBreakModeModal chains swipes without lifting');
+  assert.ok(breakSrc.includes('Slide-across directional pad'), 'OrbitBreakModeModal supports slide-across D-pad rail');
+  assert.ok(arcadeSrc.includes('Slide-across directional controls'), 'ArcadeScreen supports slide-across directional rail');
+  assert.ok(runnerSrc.includes('handleCanvasPointerMove'), 'SignalRunTeaserModal supports swipe up/down gestures');
+});
+
 console.log(`\nAll ${passed} integrity & logic suites passed.`);
