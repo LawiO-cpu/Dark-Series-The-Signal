@@ -1,6 +1,6 @@
-import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { EPISODES } from '../../data/episodes';
-import { ENDINGS, SEASON_META } from '../../data/world';
+import { ARCADE_CABINET_META, ENDINGS, SEASON_META } from '../../data/world';
 import { DIFFICULTY_META } from '../../data/puzzleLore';
 import {
   buildCaseDossierReport,
@@ -23,6 +23,7 @@ import {
   type GlobalRelayMapData,
 } from '../../telemetry/telemetryClient';
 import type {
+  ArcadeGameId,
   CycleArchiveEntry,
   EpisodeDef,
   GameState,
@@ -36,9 +37,13 @@ import { CoverArt, EndingArt } from '../visuals/SceneArt';
 import {
   BlackwoodMenuScene,
   MENU_THEME_SPECS,
-  resolveMenuEnvironmentTheme,
   type MenuThemePreference,
 } from '../visuals/BlackwoodMenuScene';
+import { evaluateMenuProgression } from '../../data/menuEnvironmentCatalog';
+import { OrbitArcadeGateway } from '../arcade/OrbitArcadeGateway';
+import { FloatingArcadeCabinet } from '../menu/FloatingArcadeCabinet';
+import orbitArcadeCabinet from '../../assets/images/orbit_arcade_cabinet.webp';
+import { useGamepad } from '../../hooks/useGamepad';
 import { MenuRadioTuner, evaluateMenuFrequency } from '../visuals/MenuRadioTuner';
 import { CharacterPortrait } from '../visuals/CharacterPortraits';
 import { LanguageSwitcher } from '../ui/LanguageSwitcher';
@@ -204,6 +209,7 @@ export function LandingScreen({
   onOpenGlobalMap,
   onOpenSignalRunTeaser,
   onOpenBreakMode,
+  onOpenFullArcade,
 }: {
   state: GameState;
   hasSave: boolean;
@@ -227,6 +233,7 @@ export function LandingScreen({
   onOpenGlobalMap?: () => void;
   onOpenSignalRunTeaser?: () => void;
   onOpenBreakMode?: () => void;
+  onOpenFullArcade?: () => void;
 }) {
   const { t } = useLanguage();
   const ep = EPISODES[state.currentEpisodeIndex] ?? EPISODES[0];
@@ -241,7 +248,15 @@ export function LandingScreen({
     if (typeof window === 'undefined') return 'auto';
     try {
       const saved = window.localStorage.getItem('s86_menu_theme_pref_v1');
-      if (saved === 'classic' || saved === 'original') return saved;
+      if (
+        saved === 'classic' ||
+        saved === 'original' ||
+        saved === 's2' ||
+        saved === 's3' ||
+        saved === 'cycle2'
+      ) {
+        return saved;
+      }
       return 'auto';
     } catch {
       return 'auto';
@@ -257,11 +272,67 @@ export function LandingScreen({
     }
   };
 
-  const menuTheme = useMemo(
-    () => resolveMenuEnvironmentTheme(state.highestEpisodeIndex, state.cycleCount ?? 1, themePref),
-    [state.highestEpisodeIndex, state.cycleCount, themePref]
+  const menuProg = useMemo(
+    () => evaluateMenuProgression(state, hasSave, themePref),
+    [state, hasSave, themePref]
   );
+  const menuTheme = menuProg.activeTheme;
   const menuThemeSpec = MENU_THEME_SPECS[menuTheme];
+  const availableCabinetsCount = state.arcade?.cabinet09Unlocked ? 9 : 8;
+  const { arcadeTotalScore, arcadeBestScore, lastArcadeTitle } = useMemo(() => {
+    const scores = state.arcade?.scores;
+    const vals = scores ? Object.values(scores).map((v) => (Number.isFinite(v) ? v : 0)) : [];
+    const total = vals.reduce((sum, v) => sum + v, 0);
+    const best = vals.length > 0 ? Math.max(...vals) : 0;
+    const lastId = state.arcade?.lastGame;
+    const lastTitle = lastId ? ARCADE_CABINET_META[lastId]?.title ?? null : null;
+    return {
+      arcadeTotalScore: total,
+      arcadeBestScore: best,
+      lastArcadeTitle: lastTitle,
+    };
+  }, [state.arcade?.scores, state.arcade?.lastGame]);
+
+  const [arcadeGatewayOpen, setArcadeGatewayOpen] = useState(false);
+  const [shortViewport, setShortViewport] = useState(
+    () => typeof window !== 'undefined' && window.innerHeight < 520
+  );
+  const [isDesktopCabinetViewport, setIsDesktopCabinetViewport] = useState(
+    () =>
+      typeof window !== 'undefined' &&
+      window.innerWidth >= 768 &&
+      window.innerHeight >= 520
+  );
+
+  useEffect(() => {
+    const checkViewport = () => {
+      const h = window.innerHeight;
+      const w = window.innerWidth;
+      setShortViewport(h < 520);
+      setIsDesktopCabinetViewport(w >= 768 && h >= 520);
+    };
+    window.addEventListener('resize', checkViewport);
+    return () => window.removeEventListener('resize', checkViewport);
+  }, []);
+
+  const handleOpenArcadeGateway = useCallback(() => {
+    try {
+      window.sessionStorage.setItem('s86_restore_focus_arcade_v1', '1');
+    } catch {
+      // Ignore storage errors
+    }
+    if (onOpenFullArcade || onOpenBreakMode) {
+      setArcadeGatewayOpen(true);
+    } else if (onOpenSignalRunTeaser) {
+      onOpenSignalRunTeaser();
+    }
+  }, [onOpenFullArcade, onOpenBreakMode, onOpenSignalRunTeaser]);
+
+  const handleFinishArcadeGateway = useCallback(() => {
+    setArcadeGatewayOpen(false);
+    if (onOpenBreakMode) onOpenBreakMode();
+    else onOpenFullArcade?.();
+  }, [onOpenBreakMode, onOpenFullArcade]);
 
   const [utilsOpen, setUtilsOpen] = useState(false);
   const utilsRef = useRef<HTMLDivElement | null>(null);
@@ -396,6 +467,8 @@ export function LandingScreen({
       id: string;
       label: string;
       meta?: string;
+      shortcut?: string;
+      hint?: string;
       primary?: boolean;
       onClick: () => void;
     }> = [];
@@ -405,12 +478,16 @@ export function LandingScreen({
         id: 'continue',
         label: 'Continue Investigation',
         meta: `${ep.code} · ${casePct}%`,
+        hint: `${ep.locationLabel} (${ep.year}) · ${ep.title}`,
         primary: true,
         onClick: onInstantContinue ?? onContinue,
       });
       items.push({
         id: 'new',
         label: cycleTier.isSecondCycle ? 'Begin Second Cycle' : 'New Investigation',
+        hint: cycleTier.isSecondCycle
+          ? 'Carry over unlocked echoes into a new timeline pass'
+          : 'Start a fresh investigation from November 1986',
         onClick: onNewGame,
       });
     } else {
@@ -418,12 +495,14 @@ export function LandingScreen({
         id: 'new',
         label: 'New Investigation',
         meta: 'S1 E1',
+        hint: 'River Road, November 1986 · First transmission',
         primary: true,
         onClick: onInstantPlay,
       });
       items.push({
         id: 'custom',
         label: 'Customize Investigator',
+        hint: 'Choose callsign and puzzle difficulty before starting',
         onClick: onNewGame,
       });
     }
@@ -432,15 +511,18 @@ export function LandingScreen({
       id: 'chapters',
       label: t.landing.chapterSelect || 'Chapter Select',
       meta: `${Math.min(EPISODES.length, state.highestEpisodeIndex + 1)}/${EPISODES.length}`,
+      shortcut: 'C',
+      hint: 'Browse unlocked episodes across all seasons',
       onClick: onOpenChapters,
     });
 
-    if (onOpenBreakMode || onOpenSignalRunTeaser) {
+    if (onOpenBreakMode || onOpenFullArcade || onOpenSignalRunTeaser) {
       items.push({
         id: 'arcade',
         label: 'Orbit Arcade',
-        meta: '9 cabinets',
-        onClick: onOpenBreakMode ?? onOpenSignalRunTeaser ?? (() => {}),
+        meta: `${availableCabinetsCount} cabinets`,
+        hint: '3-game shuffle challenge leading into Blackwood · Full arcade inside',
+        onClick: handleOpenArcadeGateway,
       });
     }
 
@@ -449,6 +531,10 @@ export function LandingScreen({
         id: 'network',
         label: t.landing.globalNetwork || 'Global Signal Network',
         meta: networkMetaLabel || undefined,
+        shortcut: 'G',
+        hint: topRelayNode
+          ? `Latest relay: ${topRelayNode.city}, ${topRelayNode.countryCode}`
+          : 'Live global transmissions & regional activity',
         onClick: onOpenGlobalMap,
       });
     }
@@ -456,12 +542,15 @@ export function LandingScreen({
     items.push({
       id: 'settings',
       label: t.landing.settings || 'Settings',
+      shortcut: 'S',
+      hint: 'Visual profile, audio, controls & accessibility',
       onClick: onOpenSettings,
     });
 
     items.push({
       id: 'credits',
       label: t.landing.credits || 'Credits',
+      hint: 'Created by Lawi Osino Odera · 86.6 FM',
       onClick: () => setCreditsOpen(true),
     });
 
@@ -477,6 +566,9 @@ export function LandingScreen({
     onInstantPlay,
     onNewGame,
     onOpenBreakMode,
+    onOpenFullArcade,
+    availableCabinetsCount,
+    handleOpenArcadeGateway,
     onOpenChapters,
     onOpenGlobalMap,
     onOpenSettings,
@@ -486,6 +578,10 @@ export function LandingScreen({
     t.landing.credits,
     t.landing.globalNetwork,
     t.landing.settings,
+    ep.locationLabel,
+    ep.title,
+    ep.year,
+    topRelayNode,
   ]);
 
   const handleMenuKeyDown = (e: React.KeyboardEvent<HTMLElement>) => {
@@ -498,9 +594,81 @@ export function LandingScreen({
       e.key === 'ArrowDown'
         ? (focusedMenuIdx + 1) % count
         : (focusedMenuIdx - 1 + count) % count;
+    if (settingsAudioEnabled && soundEngine.isEnabled()) {
+      soundEngine.playClick();
+    }
     setFocusedMenuIdx(nextIdx);
     menuBtnRefs.current[nextIdx]?.focus();
   };
+
+  // Restore focus to the Orbit Arcade tile when returning from Orbit Arcade
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    try {
+      if (window.sessionStorage.getItem('s86_restore_focus_arcade_v1') === '1') {
+        window.sessionStorage.removeItem('s86_restore_focus_arcade_v1');
+        const arcIdx = menuItems.findIndex((item) => item.id === 'arcade');
+        if (arcIdx >= 0) {
+          setFocusedMenuIdx(arcIdx);
+          window.requestAnimationFrame(() => menuBtnRefs.current[arcIdx]?.focus());
+        }
+      }
+    } catch {
+      // Ignore storage errors
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    if (creditsOpen || arcadeGatewayOpen) return;
+    const onGlobalKey = (e: KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      const key = e.key.toLowerCase();
+      if (key === 'c') {
+        e.preventDefault();
+        onOpenChapters();
+      } else if (key === 'g' && onOpenGlobalMap) {
+        e.preventDefault();
+        onOpenGlobalMap();
+      } else if (key === 's') {
+        e.preventDefault();
+        onOpenSettings();
+      } else if (key === 'r') {
+        e.preventDefault();
+        setRadioOpen((o) => !o);
+      }
+    };
+    window.addEventListener('keydown', onGlobalKey);
+    return () => window.removeEventListener('keydown', onGlobalKey);
+  }, [creditsOpen, arcadeGatewayOpen, onOpenChapters, onOpenGlobalMap, onOpenSettings]);
+
+  // Gamepad D-pad vertical navigation + Confirm + Radio toggle on main menu
+  useGamepad({
+    enabled: !creditsOpen && !arcadeGatewayOpen && !utilsOpen,
+    onAction: (action) => {
+      const count = menuItems.length;
+      if (count === 0) return;
+      if (action === 'down') {
+        const nextIdx = (focusedMenuIdx + 1) % count;
+        if (settingsAudioEnabled && soundEngine.isEnabled()) soundEngine.playClick();
+        setFocusedMenuIdx(nextIdx);
+        menuBtnRefs.current[nextIdx]?.focus();
+      } else if (action === 'up') {
+        const nextIdx = (focusedMenuIdx - 1 + count) % count;
+        if (settingsAudioEnabled && soundEngine.isEnabled()) soundEngine.playClick();
+        setFocusedMenuIdx(nextIdx);
+        menuBtnRefs.current[nextIdx]?.focus();
+      } else if (action === 'confirm') {
+        menuItems[focusedMenuIdx]?.onClick();
+      } else if (action === 'radio') {
+        setRadioOpen((o) => !o);
+      }
+    },
+  });
+
+  const activeMenuHint = menuItems[focusedMenuIdx]?.hint ?? menuProg.atmosphereCue;
 
   return (
     <section
@@ -515,6 +683,8 @@ export function LandingScreen({
         reducedMotion={settingsReducedMotion}
         flashSensitivity={settingsFlashSensitivity}
         signalLocked={radioOpen && tunerReadout.isLocked}
+        weather={menuProg.weather}
+        towerActivity={menuProg.towerActivity}
       />
 
       {/* Hidden class anchor for title-living-drift animation check */}
@@ -522,10 +692,18 @@ export function LandingScreen({
 
       {/* Main menu safe container — tight vertical rhythm so 1353x558, 1366x768 & mobile portrait stay balanced */}
       <div className="relative z-10 mx-auto flex w-full max-w-[1440px] flex-1 flex-col justify-between gap-2.5 px-4 pt-2.5 pb-2.5 sm:gap-3 sm:px-7 sm:pt-3 sm:pb-3 lg:px-10 lg:pt-3.5 lg:pb-3">
-        {/* Quiet top bar: restrained location cue on left, only 86.6 FM + Display utilities on right */}
+        {/* Quiet top bar: restrained location & atmosphere cue on left, only 86.6 FM + Display utilities on right */}
         <div className="flex shrink-0 items-center justify-between gap-3 border-b border-white/10 pb-1.5 sm:pb-2">
           <div className="flex min-w-0 items-center gap-2 font-mono text-[10px] tracking-[0.16em] text-[#cbd7e6]/90">
             <span className="truncate">{menuThemeSpec.label}</span>
+            <span className="hidden shrink-0 text-[#9db4ca]/80 lg:inline">
+              · {menuProg.atmosphereCue}
+            </span>
+            {menuProg.discoveredEras.length > 1 && (
+              <span className="hidden shrink-0 tabular-nums text-[#70c7c4]/90 xl:inline">
+                · {menuProg.discoveredEras.join(' / ')}
+              </span>
+            )}
             {cycleTier.isSecondCycle && (
               <span className="hidden shrink-0 tabular-nums text-[#f3d18d] md:inline">
                 · Cycle {cycleTier.roman} · {state.unlockedEndings.length}/{ENDINGS.length}
@@ -599,33 +777,43 @@ export function LandingScreen({
                     </div>
                   </div>
 
-                  {/* Scene Artwork Selector */}
+                  {/* Scene Artwork Selector (spoiler-safe progression unlocks) */}
                   <div className="space-y-1.5 border-t border-white/10 pt-2.5">
-                    <p className="font-mono text-[9px] tracking-[0.16em] text-[#9eb2c7] uppercase">
-                      Title Backdrop
-                    </p>
+                    <div className="flex items-center justify-between">
+                      <p className="font-mono text-[9px] tracking-[0.16em] text-[#9eb2c7] uppercase">
+                        Title Backdrop
+                      </p>
+                      <span className="font-mono text-[8.5px] tabular-nums text-[#70c7c4]">
+                        {menuProg.unlockedThemes.length}/4 scenes
+                      </span>
+                    </div>
                     <div className="grid grid-cols-3 gap-1">
-                      {(
-                        [
-                          { id: 'auto' as const, label: 'Auto Scene' },
-                          { id: 'classic' as const, label: 'Classic' },
-                          { id: 'original' as const, label: 'Original' },
-                        ] as const
-                      ).map((opt) => {
+                      {menuProg.backdropOptions.map((opt) => {
                         const active = themePref === opt.id;
+                        const labelText =
+                          opt.id === 'auto'
+                            ? 'Auto'
+                            : opt.id === 'original'
+                            ? 'Original'
+                            : opt.label;
                         return (
                           <button
                             key={opt.id}
                             type="button"
-                            onClick={() => selectThemePref(opt.id)}
+                            disabled={!opt.unlocked}
+                            onClick={() => opt.unlocked && selectThemePref(opt.id)}
                             aria-pressed={active}
-                            className={`min-h-[32px] whitespace-nowrap border px-1 font-mono text-[9px] transition-colors ${
-                              active
+                            title={opt.unlocked ? opt.subtitle : opt.unlockHint}
+                            className={`inline-flex min-h-[32px] items-center justify-center gap-1 whitespace-nowrap border px-1 font-mono text-[9px] transition-colors ${
+                              !opt.unlocked
+                                ? 'cursor-not-allowed border-white/8 bg-[#070d15] text-[#56677a]'
+                                : active
                                 ? 'border-[#70c7c4] bg-[#0d1f24] text-[#d6fbf7]'
                                 : 'border-white/12 bg-[#0b131f] text-[#b4c4d6] hover:border-white/30'
                             }`}
                           >
-                            {opt.id === 'auto' ? 'Auto' : opt.label}
+                            {!opt.unlocked && <Lock className="h-2.5 w-2.5 shrink-0" aria-hidden="true" />}
+                            <span className="truncate">{labelText}</span>
                           </button>
                         );
                       })}
@@ -667,7 +855,7 @@ export function LandingScreen({
 
         {/* Center Open Composition: Left-aligned menu leaving RIGHT side completely open for Investigator & tower */}
         <div className="relative flex flex-1 items-end py-0.5 sm:items-center lg:max-h-[415px]">
-          <div className="flex w-full max-w-[392px] min-w-0 flex-col justify-center space-y-2.5 sm:space-y-3">
+          <div className="flex w-full max-w-[404px] min-w-0 flex-col justify-center space-y-2.5 sm:space-y-3">
             {sharedEp && (
               <div className="flex items-start justify-between gap-2 border border-[#2f4255] bg-[#071019]/92 px-3 py-1.5">
                 <div className="min-w-0 flex-1 space-y-0.5">
@@ -724,6 +912,73 @@ export function LandingScreen({
             >
               {menuItems.map((item, idx) => {
                 const isPrimary = Boolean(item.primary);
+                const isArcadeTile = item.id === 'arcade';
+
+                if (isArcadeTile) {
+                  // On desktop/tablet (>=768px & tall enough), the floating right-hand upright cabinet
+                  // is the single interactive Arcade entrance (zero duplicate nav row or bottom card).
+                  if (isDesktopCabinetViewport) return null;
+
+                  return (
+                    <div key={item.id} className="my-1">
+                      <button
+                        ref={(el) => {
+                          menuBtnRefs.current[idx] = el;
+                        }}
+                        type="button"
+                        data-menu-item="arcade"
+                        onFocus={() => setFocusedMenuIdx(idx)}
+                        onMouseEnter={() => setFocusedMenuIdx(idx)}
+                        onClick={item.onClick}
+                        aria-label={`Enter Orbit Arcade — ${availableCabinetsCount} cabinets available. Starts with the 3-game shuffle challenge leading into Blackwood, with full arcade access inside.`}
+                        className={`group relative flex w-full items-center justify-between gap-2.5 overflow-hidden border border-[#70c7c4]/45 bg-[#061019]/88 text-left touch-manipulation focus:outline-none focus-visible:ring-2 focus-visible:ring-[#7ae6db] hover:border-[#7ae6db]/85 hover:bg-[#0a1c28]/92 ${
+                          settingsReducedMotion ? '' : 'transition-colors duration-200'
+                        } ${shortViewport ? 'min-h-[44px] px-3 py-1.5' : 'min-h-[56px] px-2.5 py-1.5'}`}
+                      >
+                        <span className="flex min-w-0 flex-1 items-center gap-2.5">
+                          {!shortViewport && (
+                            <span
+                              aria-hidden="true"
+                              className="relative flex h-[44px] w-[30px] shrink-0 items-center justify-center"
+                            >
+                              <img
+                                src={orbitArcadeCabinet}
+                                alt=""
+                                decoding="async"
+                                referrerPolicy="no-referrer"
+                                className="h-full w-full object-contain drop-shadow-[0_3px_8px_rgba(0,0,0,0.85)]"
+                              />
+                            </span>
+                          )}
+                          <span className="min-w-0 flex-1">
+                            <span className="flex items-center gap-1.5 font-mono text-[8.5px] tracking-[0.14em] text-[#7ae6db] uppercase">
+                              <span>ORBIT ARCADE · 1986</span>
+                              <span className="text-white/30">·</span>
+                              <span className="tabular-nums text-[#d8e6f2]">
+                                {availableCabinetsCount} cabinets
+                              </span>
+                            </span>
+                            <span className="block truncate font-display text-[13.5px] font-semibold leading-tight tracking-[0.03em] text-[#f2f8fc] group-hover:text-[#d6fbf7]">
+                              {shortViewport ? 'Orbit Arcade' : '3-Game Shuffle & Full Arcade'}
+                            </span>
+                            {!shortViewport && (
+                              <span className="block truncate font-mono text-[8.5px] tracking-[0.06em] text-[#9cb6ca]">
+                                {arcadeBestScore > 0
+                                  ? `Best ${arcadeBestScore.toLocaleString()} · Quick Play & shuffle trio`
+                                  : 'Play a shuffled trio into Blackwood'}
+                              </span>
+                            )}
+                          </span>
+                        </span>
+                        <span className="inline-flex shrink-0 items-center gap-1 font-mono text-[9.5px] font-bold tracking-[0.1em] text-[#7ae6db] uppercase group-hover:text-[#b8faf3]">
+                          <span>Enter</span>
+                          <ArrowRight className="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5" />
+                        </span>
+                      </button>
+                    </div>
+                  );
+                }
+
                 return (
                   <div key={item.id} className={isPrimary ? 'mb-1.5 space-y-1.5' : ''}>
                     <button
@@ -734,10 +989,10 @@ export function LandingScreen({
                       onFocus={() => setFocusedMenuIdx(idx)}
                       onMouseEnter={() => setFocusedMenuIdx(idx)}
                       onClick={item.onClick}
-                      className={`group flex w-full items-center justify-between gap-3 px-3.5 text-left transition-all touch-manipulation focus:outline-none focus-visible:ring-1 focus-visible:ring-[#f2cb7e] ${
+                      className={`group flex w-full items-center justify-between gap-3 px-3.5 text-left transition-all touch-manipulation focus:outline-none focus-visible:ring-2 focus-visible:ring-[#f2cb7e] ${
                         isPrimary
-                          ? 'min-h-[46px] border border-[#e5a94c]/85 bg-[#d99b43] py-2 font-semibold text-[#07090d] shadow-[0_8px_28px_rgba(217,155,67,0.28)] hover:bg-[#f2cb7e]'
-                          : 'min-h-[40px] border-b border-white/10 bg-[#050b14]/38 py-1.5 text-[#e2eaf4] hover:bg-[#0d1928]/78 hover:text-[#f7dfad] sm:min-h-[36px]'
+                          ? 'min-h-[48px] border border-[#e5a94c]/85 bg-[#d99b43] py-2 font-semibold text-[#07090d] shadow-[0_8px_28px_rgba(217,155,67,0.28)] hover:bg-[#f2cb7e]'
+                          : 'min-h-[44px] border-b border-white/10 bg-[#050b14]/38 py-1.5 text-[#e2eaf4] hover:bg-[#0d1928]/78 hover:text-[#f7dfad] sm:min-h-[38px]'
                       }`}
                     >
                       <span className="flex min-w-0 items-center gap-2.5">
@@ -768,6 +1023,14 @@ export function LandingScreen({
                           >
                             {item.meta}
                           </span>
+                        )}
+                        {item.shortcut && !isPrimary && (
+                          <kbd
+                            aria-hidden="true"
+                            className="hidden border border-white/15 bg-black/35 px-1 py-0.5 font-mono text-[8.5px] leading-none text-[#8fa5be] group-hover:border-[#f2cb7e]/45 group-hover:text-[#f2cb7e] lg:inline-block"
+                          >
+                            {item.shortcut}
+                          </kbd>
                         )}
                         <ArrowRight
                           className={`h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5 ${
@@ -848,6 +1111,36 @@ export function LandingScreen({
             </nav>
           </div>
 
+          {/* Floating Authentic 1986 Upright Arcade Cabinet (Desktop & Tablet only, safe right-hand zone per theme) */}
+          {isDesktopCabinetViewport &&
+            (onOpenBreakMode || onOpenFullArcade || onOpenSignalRunTeaser) && (() => {
+              const arcadeIdx = menuItems.findIndex((m) => m.id === 'arcade');
+              return (
+                <FloatingArcadeCabinet
+                  ref={(el) => {
+                    if (arcadeIdx >= 0) menuBtnRefs.current[arcadeIdx] = el;
+                  }}
+                  theme={menuTheme}
+                  graphicsPreset={settingsGraphicsPreset}
+                  availableCabinetsCount={availableCabinetsCount}
+                  totalScore={arcadeTotalScore}
+                  bestScore={arcadeBestScore}
+                  lastGameTitle={lastArcadeTitle}
+                  isFocused={arcadeIdx >= 0 && focusedMenuIdx === arcadeIdx}
+                  hiddenByTuner={radioOpen}
+                  reducedMotion={settingsReducedMotion}
+                  flashSensitivity={settingsFlashSensitivity}
+                  onFocus={() => {
+                    if (arcadeIdx >= 0) setFocusedMenuIdx(arcadeIdx);
+                  }}
+                  onMouseEnter={() => {
+                    if (arcadeIdx >= 0) setFocusedMenuIdx(arcadeIdx);
+                  }}
+                  onClick={handleOpenArcadeGateway}
+                />
+              );
+            })()}
+
           {/* Optional Floating 86.6 FM Tuner (top-right, only visible when toggled open) */}
           {radioOpen && (
             <div className="absolute top-1 right-0 z-20 hidden w-[300px] md:block">
@@ -859,6 +1152,7 @@ export function LandingScreen({
                 onToggleAudio={toggleRadioAudio}
                 audioEnabled={settingsAudioEnabled}
                 reducedMotion={settingsReducedMotion}
+                unlockedTransmissions={menuProg.unlockedTransmissions}
                 compact
               />
             </div>
@@ -876,118 +1170,25 @@ export function LandingScreen({
               onToggleAudio={toggleRadioAudio}
               audioEnabled={settingsAudioEnabled}
               reducedMotion={settingsReducedMotion}
+              unlockedTransmissions={menuProg.unlockedTransmissions}
               compact
             />
           </div>
         )}
 
-        {/* Bottom Secondary Instant-Play Arcade Rail (kept sleek & low-profile) */}
-        {(onOpenSignalRunTeaser || onOpenBreakMode) && (
-          <div
-            className={`grid shrink-0 gap-2 sm:gap-2.5 ${
-              onOpenSignalRunTeaser && onOpenBreakMode ? 'grid-cols-1 md:grid-cols-2' : 'grid-cols-1'
-            }`}
-          >
-            {onOpenSignalRunTeaser && (
-              <button
-                type="button"
-                onClick={onOpenSignalRunTeaser}
-                className="arcade-cabinet-shell group relative flex w-full min-w-0 items-center justify-between gap-2.5 overflow-hidden rounded-[7px] px-2.5 py-1.5 text-left transition-all touch-manipulation hover:border-[#f4cf8b]/75 sm:px-3"
-              >
-                <div className="flex min-w-0 items-center gap-2.5">
-                  <div className="relative h-[40px] w-[74px] shrink-0 overflow-hidden rounded-[4px] border border-[#243244] bg-[#050911]">
-                    <svg
-                      viewBox="0 0 180 90"
-                      className="h-full w-full"
-                      aria-hidden="true"
-                      preserveAspectRatio="xMidYMid slice"
-                    >
-                      <defs>
-                        <linearGradient id="promoSky" x1="0" y1="0" x2="0" y2="1">
-                          <stop offset="0%" stopColor="#040812" />
-                          <stop offset="100%" stopColor="#122133" />
-                        </linearGradient>
-                      </defs>
-                      <rect width="180" height="90" fill="url(#promoSky)" />
-                      <circle cx="144" cy="24" r="12" fill="#f4cf8b" fillOpacity="0.16" />
-                      <path
-                        d="M0 68 L18 46 L34 68 L54 42 L74 68 L98 46 L124 68 L152 44 L180 68 Z"
-                        fill="#0a1522"
-                      />
-                      <rect x="0" y="68" width="180" height="22" fill="#080f18" />
-                      <line x1="0" y1="68" x2="180" y2="68" stroke="#5ce1d4" strokeOpacity="0.72" strokeWidth="1.4" />
-                      <polygon points="74,68 79,54 85,61 91,50 97,68" fill="#5ce1d4" fillOpacity="0.34" stroke="#9ee0d8" strokeWidth="1.3" />
-                      <g transform="translate(110, 32)" className="arcade-shard-bob">
-                        <polygon points="0,-7 6,0 0,7 -6,0" fill="#fff0cc" stroke="#d99b43" strokeWidth="1" />
-                      </g>
-                      <g transform="translate(46, 62)" className="arcade-runner-hop">
-                        <rect x="-3" y="-18" width="6" height="10" fill="#1b2c40" stroke="#f0f4f8" strokeWidth="1" />
-                        <circle cx="0" cy="-22" r="3.4" fill="#0e1724" stroke="#f0f4f8" strokeWidth="1" />
-                      </g>
-                    </svg>
-                    <div aria-hidden="true" className="arcade-crt-glass pointer-events-none absolute inset-0" />
-                  </div>
-                  <div className="min-w-0">
-                    <p className="truncate font-mono text-[8.5px] tracking-[0.14em] text-[#7ae6db] uppercase">
-                      {t.landing.signalRunnerEyebrow || 'Instant Play · 30s Mini-Game'}
-                    </p>
-                    <p className="truncate font-display text-sm font-bold leading-tight tracking-[0.06em] text-[#fff2d4]">
-                      SIGNAL RUNNER
-                    </p>
-                    <p className="hidden truncate text-[9.5px] text-[#a9b9ca] xl:block">
-                      {t.landing.signalRunnerDesc || 'Jump fractures, duck static arcs & grab amber 86.6 fragments'}
-                    </p>
-                  </div>
-                </div>
-                <span className="arcade-dome-btn-amber inline-flex min-h-[34px] shrink-0 items-center justify-center gap-1 rounded-[5px] px-2.5 font-mono text-[9.5px] font-bold tracking-[0.1em] uppercase">
-                  {t.landing.playBtn}
-                  <ArrowRight className="h-3 w-3" />
-                </span>
-              </button>
-            )}
-
-            {onOpenBreakMode && (
-              <button
-                type="button"
-                onClick={onOpenBreakMode}
-                className="arcade-cabinet-shell group relative flex w-full min-w-0 items-center justify-between gap-2.5 overflow-hidden rounded-[7px] px-2.5 py-1.5 text-left transition-all touch-manipulation hover:border-[#7ae6db]/75 sm:px-3"
-              >
-                <div className="flex min-w-0 items-center gap-2.5">
-                  <div className="hidden shrink-0 items-center gap-1 rounded-[5px] border border-[#243244] bg-[#030509] p-1 sm:flex">
-                    {[
-                      { num: '02', color: '#70c7c4' },
-                      { num: '03', color: '#f4cf8b' },
-                      { num: '07', color: '#df7867' },
-                    ].map((cab) => (
-                      <span
-                        key={cab.num}
-                        className="flex h-7 w-6 items-center justify-center rounded-[3px] border border-[#24364a] bg-[#060b14] font-mono text-[8.5px] font-bold"
-                        style={{ color: cab.color }}
-                      >
-                        {cab.num}
-                      </span>
-                    ))}
-                  </div>
-                  <div className="min-w-0">
-                    <p className="truncate font-mono text-[8.5px] tracking-[0.14em] text-[#f4cf8b] uppercase">
-                      ORBIT ARCADE · 1986
-                    </p>
-                    <p className="truncate font-display text-sm font-bold leading-tight tracking-[0.06em] text-[#e6fbf8]">
-                      {t.arcade.breakTitle}
-                    </p>
-                    <p className="hidden truncate text-[9.5px] text-[#9fb2c7] xl:block">
-                      {t.landing.breakModeDesc}
-                    </p>
-                  </div>
-                </div>
-                <span className="arcade-dome-btn-teal inline-flex min-h-[34px] shrink-0 items-center justify-center gap-1 rounded-[5px] px-2.5 font-mono text-[9.5px] font-bold tracking-[0.1em] uppercase">
-                  {t.landing.playThreeBtn}
-                  <ArrowRight className="h-3 w-3" />
-                </span>
-              </button>
-            )}
-          </div>
-        )}
+        {/* Quiet contextual focus hint tucked on the bottom-left on desktop (zero duplicate Arcade card or bottom dock) */}
+        <div className="hidden shrink-0 items-center justify-between lg:flex">
+          <p className="truncate font-mono text-[9.5px] tracking-[0.1em] text-[#b4c8dc]/80">
+            <span className="text-[#70c7c4] uppercase">
+              {menuItems[focusedMenuIdx]?.label ?? 'Signal 1986'}
+            </span>
+            <span className="mx-2 text-white/25">·</span>
+            <span>{activeMenuHint}</span>
+          </p>
+          <p className="font-mono text-[8.5px] tracking-[0.12em] text-[#7f95ad]">
+            ↑↓ Navigate · Enter Select · R Radio
+          </p>
+        </div>
 
         {/* Restrained Season & Legal Footer */}
         <footer className="flex shrink-0 flex-wrap items-center justify-between gap-x-4 gap-y-0.5 border-t border-white/10 pt-1.5 font-mono text-[9.5px] tracking-[0.1em] text-[#8ea0b5]">
@@ -1007,6 +1208,14 @@ export function LandingScreen({
       </div>
 
       <CreditsModal isOpen={creditsOpen} onClose={() => setCreditsOpen(false)} />
+      <OrbitArcadeGateway
+        isOpen={arcadeGatewayOpen}
+        reducedMotion={settingsReducedMotion}
+        flashSensitivity={settingsFlashSensitivity}
+        audioEnabled={settingsAudioEnabled}
+        onComplete={handleFinishArcadeGateway}
+        onSkip={handleFinishArcadeGateway}
+      />
     </section>
   );
 }

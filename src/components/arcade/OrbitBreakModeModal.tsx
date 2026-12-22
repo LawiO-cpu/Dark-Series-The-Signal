@@ -17,6 +17,7 @@ import {
   X,
 } from 'lucide-react';
 import { ARCADE_CABINET_META } from '../../data/world';
+import orbitArcadeLobby from '../../assets/images/orbit_arcade_lobby.webp';
 import type { ArcadeGameId } from '../../types/game';
 import { soundEngine } from '../../audio/soundEngine';
 import { trackArcadeEvent } from '../../telemetry/telemetryClient';
@@ -103,6 +104,18 @@ const CABINET_TARGET_HISCORES: Record<ArcadeGameId, number> = {
   defender: 1100,
   nullascii: 760,
   drive: 866,
+};
+
+const CABINET_ACCENTS: Record<ArcadeGameId, string> = {
+  maze: '#70c7c4',
+  runner: '#f4cf8b',
+  breakout: '#64d2ff',
+  pong: '#9ee0d8',
+  snake: '#7ae6b0',
+  fisher: '#6bc2be',
+  defender: '#f08a6c',
+  nullascii: '#b9c6d8',
+  drive: '#f7c96e',
 };
 
 const DRAG_CABINETS = new Set<ArcadeGameId>(['breakout', 'pong', 'defender', 'fisher', 'drive']);
@@ -405,10 +418,38 @@ export const OrbitBreakModeModal: React.FC<OrbitBreakModeModalProps> = ({
     mountRound(nextIdx, nextId);
   }, [activeTrio.games, mountRound, playSfx]);
 
+  const [introSelectedIdx, setIntroSelectedIdx] = useState(0);
+
   const shuffleLineup = useCallback(() => {
     playSfx(() => soundEngine.playArcadeClick());
     setTrioIdx((prev) => (prev + 1) % trioPool.length);
+    setIntroSelectedIdx(0);
   }, [playSfx, trioPool.length]);
+
+  useEffect(() => {
+    if (!isOpen || phase !== 'intro') return;
+    const onIntroKey = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+      if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        playSfx(() => soundEngine.playArcadeClick());
+        setIntroSelectedIdx((i) => (i + 1) % 3);
+      } else if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        playSfx(() => soundEngine.playArcadeClick());
+        setIntroSelectedIdx((i) => (i + 2) % 3);
+      } else if (e.key === 'Enter') {
+        e.preventDefault();
+        startBreakRun(trioIdx, introSelectedIdx);
+      } else if (e.key.toLowerCase() === 's') {
+        e.preventDefault();
+        shuffleLineup();
+      }
+    };
+    window.addEventListener('keydown', onIntroKey);
+    return () => window.removeEventListener('keydown', onIntroKey);
+  }, [isOpen, phase, playSfx, startBreakRun, trioIdx, introSelectedIdx, shuffleLineup]);
 
   // Keep intro attract canvas alive with Round 1's actual engine attract screen
   useEffect(() => {
@@ -836,6 +877,18 @@ export const OrbitBreakModeModal: React.FC<OrbitBreakModeModalProps> = ({
               })}
             </div>
 
+            {onOpenFullArcade && (
+              <button
+                type="button"
+                onClick={onOpenFullArcade}
+                aria-label="Open full 9-cabinet Orbit Arcade floor"
+                className="hidden h-9 items-center gap-1 rounded-[7px] border border-[#2a394c] bg-[#0b111a] px-2.5 font-mono text-[9px] font-bold tracking-[0.1em] text-[#f4cf8b] uppercase transition hover:border-[#f4cf8b]/75 hover:bg-[#191308] sm:inline-flex"
+              >
+                <Gamepad2 className="h-3.5 w-3.5" />
+                <span>All 9</span>
+              </button>
+            )}
+
             <button
               type="button"
               onClick={() => {
@@ -968,7 +1021,18 @@ export const OrbitBreakModeModal: React.FC<OrbitBreakModeModalProps> = ({
 
               {/* INTRO OVERLAY */}
               {phase === 'intro' && (
-                <div className="relative z-10 flex min-h-[300px] w-full flex-col items-center justify-center bg-[#04070e]/82 px-3.5 py-4 text-center sm:min-h-full sm:px-5 sm:py-4">
+                <div className="relative z-10 flex min-h-[300px] w-full flex-col items-center justify-center overflow-hidden bg-[#04070e]/78 px-3.5 py-4 text-center sm:min-h-full sm:px-5 sm:py-4">
+                  {/* Cohesive Orbit Arcade lobby room backdrop matching the doorway transition */}
+                  <img
+                    src={orbitArcadeLobby}
+                    alt=""
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-0 -z-10 h-full w-full object-cover object-center opacity-28"
+                  />
+                  <div
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-0 -z-10 bg-gradient-to-b from-[#040812]/80 via-[#04070e]/68 to-[#040812]/92"
+                  />
                   <p className="font-mono text-[9px] font-semibold tracking-[0.2em] text-[#7ae6db] uppercase sm:text-[10px]">
                     {t.arcade.breakEyebrow}
                   </p>
@@ -979,38 +1043,68 @@ export const OrbitBreakModeModal: React.FC<OrbitBreakModeModalProps> = ({
                     {t.arcade.breakSub}
                   </p>
 
-                  {/* Queued 3-Cabinet Full Lineup — full untruncated rows on mobile, 3 columns on sm+ */}
-                  <div className="mt-3 grid w-full max-w-[620px] grid-cols-1 gap-1.5 sm:grid-cols-3 sm:gap-2.5">
+                  {/* Queued 3-Cabinet CRT Marquee Lineup */}
+                  <div className="mt-3 grid w-full max-w-[660px] grid-cols-1 gap-2 sm:grid-cols-3 sm:gap-2.5">
                     {activeTrio.games.map((gid, i) => {
                       const meta = ARCADE_CABINET_META[gid];
                       const target = CABINET_TARGET_HISCORES[gid];
+                      const accent = CABINET_ACCENTS[gid];
+                      const selected = introSelectedIdx === i;
                       return (
                         <button
                           key={`${gid}-${i}`}
                           type="button"
+                          onMouseEnter={() => setIntroSelectedIdx(i)}
+                          onFocus={() => setIntroSelectedIdx(i)}
                           onClick={() => startBreakRun(trioIdx, i)}
-                          className="flex items-center justify-between gap-2 rounded-[7px] border border-[#2a3b4f] bg-[#09111c]/95 px-3 py-2 text-left transition hover:border-[#f4cf8b]/75 hover:bg-[#101a28] sm:block sm:px-3 sm:py-2.5"
+                          className={`group relative flex items-center justify-between gap-2 overflow-hidden rounded-[8px] border bg-[#070e18]/94 px-3 py-2 text-left transition-all sm:flex-col sm:items-stretch sm:px-3 sm:py-2.5 ${
+                            selected
+                              ? 'border-[#f4cf8b]/85 shadow-[0_0_22px_rgba(244,207,139,0.2)]'
+                              : 'border-[#2a3b4f] hover:border-[#f4cf8b]/70 hover:bg-[#0e1826]'
+                          }`}
                         >
-                          <div className="min-w-0">
-                            <span className="block font-mono text-[9px] font-bold tracking-[0.14em] text-[#7ae6db]">
-                              R{i + 1} · CAB {CAB_NUMS[gid]}
-                            </span>
-                            <span className="mt-0.5 block font-display text-sm font-bold leading-tight text-[#fff2d4] sm:truncate">
+                          {/* Glowing per-cabinet CRT marquee top bar */}
+                          <span
+                            aria-hidden="true"
+                            className="pointer-events-none absolute inset-x-0 top-0 h-[3px]"
+                            style={{ background: accent, opacity: selected ? 1 : 0.65 }}
+                          />
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center justify-between gap-2">
+                              <span
+                                className="font-mono text-[9px] font-bold tracking-[0.14em]"
+                                style={{ color: accent }}
+                              >
+                                R{i + 1} · CAB {CAB_NUMS[gid]}
+                              </span>
+                              <span className="hidden font-mono text-[8px] tracking-[0.1em] text-[#8095ab] uppercase sm:inline">
+                                {meta.duration}
+                              </span>
+                            </div>
+                            <span className="mt-0.5 block font-display text-sm font-bold leading-tight text-[#fff2d4] sm:truncate sm:text-[15px]">
                               {meta.title}
                             </span>
+                            <span className="mt-1 hidden truncate font-mono text-[8.5px] text-[#9fb4ca] sm:block">
+                              {meta.controlHint}
+                            </span>
                           </div>
-                          <span className="shrink-0 rounded-[4px] border border-[#f4cf8b]/30 bg-[#1a1308] px-1.5 py-0.5 font-mono text-[9px] font-semibold text-[#f4cf8b] sm:mt-1 sm:inline-block sm:border-0 sm:bg-transparent sm:p-0 sm:text-[9px]">
-                            HI {target.toLocaleString()}
-                          </span>
+                          <div className="shrink-0 sm:mt-2 sm:flex sm:items-center sm:justify-between sm:border-t sm:border-white/10 sm:pt-1.5">
+                            <span className="inline-block rounded-[4px] border border-[#f4cf8b]/35 bg-[#1a1308] px-1.5 py-0.5 font-mono text-[9px] font-semibold text-[#f4cf8b] tabular-nums">
+                              HI {target.toLocaleString()}
+                            </span>
+                            <span className="hidden font-mono text-[8.5px] font-bold tracking-[0.1em] text-[#7ae6db] uppercase group-hover:text-[#fff2d4] sm:inline">
+                              Play →
+                            </span>
+                          </div>
                         </button>
                       );
                     })}
                   </div>
 
-                  <div className="mt-3.5 flex w-full max-w-[460px] flex-col items-stretch justify-center gap-2 sm:w-auto sm:max-w-none sm:flex-row sm:flex-wrap sm:items-center">
+                  <div className="mt-3.5 flex w-full max-w-[520px] flex-col items-stretch justify-center gap-2 sm:w-auto sm:max-w-none sm:flex-row sm:flex-wrap sm:items-center">
                     <button
                       type="button"
-                      onClick={() => startBreakRun()}
+                      onClick={() => startBreakRun(trioIdx, introSelectedIdx)}
                       className="arcade-dome-btn-amber inline-flex min-h-[44px] items-center justify-center gap-2 rounded-[8px] px-5 py-2.5 font-mono text-[11px] font-bold tracking-[0.15em] uppercase"
                     >
                       <Play className="h-3.5 w-3.5 fill-current" />
@@ -1024,7 +1118,20 @@ export const OrbitBreakModeModal: React.FC<OrbitBreakModeModalProps> = ({
                       <Shuffle className="h-3.5 w-3.5" />
                       {t.arcade.shuffleBtn} ({activeTrio.label})
                     </button>
+                    {onOpenFullArcade && (
+                      <button
+                        type="button"
+                        onClick={onOpenFullArcade}
+                        className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-[8px] border border-[#3a4f66] bg-[#0a131f]/90 px-4 py-2 font-mono text-[10px] font-bold tracking-[0.12em] text-[#dce8f5] uppercase transition hover:border-[#f4cf8b] hover:text-[#fff2d4]"
+                      >
+                        <Gamepad2 className="h-3.5 w-3.5 text-[#70c7c4]" />
+                        {t.arcade.fullArcadeBtn}
+                      </button>
+                    )}
                   </div>
+                  <p className="mt-2 hidden font-mono text-[8.5px] tracking-[0.12em] text-[#7f95ad] sm:block">
+                    ←→ Select Cabinet · Enter Play · S Shuffle Trio
+                  </p>
                 </div>
               )}
 

@@ -22,6 +22,7 @@ import {
   triggerDreamInteraction,
 } from '../src/logic/dreamEngine';
 import { normalizePsychologicalState } from '../src/logic/atmosphereDirector';
+import { evaluateMenuProgression } from '../src/data/menuEnvironmentCatalog';
 import { EPISODES } from '../src/data/episodes';
 import {
   ACHIEVEMENTS,
@@ -3528,7 +3529,7 @@ test('v1.46.3–v1.46.5 Operation Stability — Version sync, save integrity, co
   assert.ok(fs.existsSync(path.join(process.cwd(), 'CHANGELOG.md')));
   assert.ok(fs.existsSync(path.join(process.cwd(), 'docs/OPERATION_STABILITY.md')));
   const landingSrc = fs.readFileSync(path.join(process.cwd(), 'src/components/screens/LandingAndMeta.tsx'), 'utf8');
-  assert.ok(landingSrc.includes('Instant Play · 30s Mini-Game'));
+  assert.ok(landingSrc.includes('ORBIT ARCADE · 1986'));
 });
 
 test('v1.47.0 The Invisible Details — SIGNAL RUNNER teaser match, micro-interactions, character grounding, anti-overlap toasts, credits & 6 ending palettes', () => {
@@ -3572,7 +3573,7 @@ test('v1.47.0 The Invisible Details — SIGNAL RUNNER teaser match, micro-intera
   // 5. All 6 canonical endings have distinct cinematography entries & Credits modal exists
   const landingSrc = fs.readFileSync(path.join(root, 'src/components/screens/LandingAndMeta.tsx'), 'utf8');
   assert.ok(landingSrc.includes('title-living-drift'));
-  assert.ok(landingSrc.includes('Jump fractures, duck static arcs'));
+  assert.ok(landingSrc.includes('ORBIT ARCADE · 1986'));
   for (const end of ENDINGS) {
     assert.ok(
       landingSrc.includes(`${end.id}:`),
@@ -5202,7 +5203,7 @@ test('Suite 62: Flashlight grip, barrel direction, equipment orientation & respo
   assert.ok(vpSrc.includes('torchConeGeo.dispose()') && vpSrc.includes('torchGlowTex.dispose()'), 'Flashlight GPU assets disposed');
   assert.ok(stageSrc.includes('const safeDx = dirSign * Math.max(4, rawDx * dirSign)'), '2D fallback clamps flashlight to forward hemisphere');
   assert.ok(stageSrc.includes('min-h-[260px]'), 'ExplorationStage supports short landscape mobile viewports');
-  assert.ok(landingSrc.includes('md:grid-cols-2') && landingSrc.includes('lg:max-h-[415px]'), 'Landing homepage places arcade rail in 2 columns with balanced hero clamp');
+  assert.ok(landingSrc.includes('FloatingArcadeCabinet') && landingSrc.includes('lg:max-h-[415px]'), 'Landing homepage places floating 1986 Orbit Arcade cabinet with balanced hero clamp');
 });
 
 test('v1.53.0 The Blackwood Main Menu — living 3D menu, non-autoplay tuner, dev isolation, mobile floating stick & arcade ergonomics', () => {
@@ -5255,6 +5256,130 @@ test('v1.53.0 The Blackwood Main Menu — living 3D menu, non-autoplay tuner, de
   assert.ok(breakSrc.includes('Slide-across directional pad'), 'OrbitBreakModeModal supports slide-across D-pad rail');
   assert.ok(arcadeSrc.includes('Slide-across directional controls'), 'ArcadeScreen supports slide-across directional rail');
   assert.ok(runnerSrc.includes('handleCanvasPointerMove'), 'SignalRunTeaserModal supports swipe up/down gestures');
+});
+
+test('Suite 64: The Living Homepage progression catalog, spoiler safety, dynamic atmosphere & Orbit Arcade doorway gateway', () => {
+  const root = process.cwd();
+  const landingSrc = fs.readFileSync(path.join(root, 'src/components/screens/LandingAndMeta.tsx'), 'utf8');
+  const sceneSrc = fs.readFileSync(path.join(root, 'src/components/visuals/BlackwoodMenuScene.tsx'), 'utf8');
+  const tunerSrc = fs.readFileSync(path.join(root, 'src/components/visuals/MenuRadioTuner.tsx'), 'utf8');
+  const gatewaySrc = fs.readFileSync(path.join(root, 'src/components/arcade/OrbitArcadeGateway.tsx'), 'utf8');
+  const arcadeSrc = fs.readFileSync(path.join(root, 'src/components/arcade/ArcadeScreen.tsx'), 'utf8');
+  const cssSrc = fs.readFileSync(path.join(root, 'src/index.css'), 'utf8');
+
+  // 1. Missing / corrupt save fallback
+  const safeNull = evaluateMenuProgression(null, false, 'cycle2');
+  assert.equal(safeNull.usedSafeDefault, true);
+  assert.equal(safeNull.activeTheme, 's1');
+  assert.deepEqual(safeNull.unlockedThemes, ['s1']);
+  assert.deepEqual(safeNull.discoveredEras, [1986]);
+  assert.equal(safeNull.weather, 'mist');
+  assert.equal(safeNull.towerActivity, 'dormant');
+
+  // 2. Locked preference cannot spoof undiscovered seasons
+  const freshS3Pref = evaluateMenuProgression(
+    { highestEpisodeIndex: 1, completedEpisodes: ['s1e1'], unlockedEndings: [], cycleCount: 1 },
+    true,
+    's3'
+  );
+  assert.equal(freshS3Pref.activeTheme, 's1');
+  assert.equal(freshS3Pref.towerActivity, 'pulsing');
+  assert.equal(freshS3Pref.backdropOptions.find((o) => o.id === 's3')?.unlocked, false);
+
+  // 3. Verified Season 2 / Season 3 / Cycle II unlocks & radio echoes
+  const s2State = evaluateMenuProgression(
+    { highestEpisodeIndex: 6, completedEpisodes: ['s1e5'], unlockedEndings: [], cycleCount: 1 },
+    true,
+    'auto'
+  );
+  assert.equal(s2State.activeTheme, 's2');
+  assert.equal(s2State.weather, 'rain');
+  assert.ok(s2State.unlockedThemes.includes('s2') && !s2State.unlockedThemes.includes('s3'));
+  assert.ok(s2State.unlockedTransmissions.some((t) => t.id === 'tx_s2_hum'));
+  assert.ok(!s2State.unlockedTransmissions.some((t) => t.id === 'tx_s3_horizon'));
+
+  const s3Classic = evaluateMenuProgression(
+    { highestEpisodeIndex: 11, completedEpisodes: ['s1e5', 's2e5'], unlockedEndings: [], cycleCount: 1 },
+    true,
+    'classic'
+  );
+  assert.equal(s3Classic.activeTheme, 's1', 'Classic Blackwood override always restores S1');
+  assert.ok(s3Classic.unlockedThemes.includes('s3'));
+
+  const cycle2 = evaluateMenuProgression(
+    { highestEpisodeIndex: 14, completedEpisodes: ['s1e5', 's2e5'], unlockedEndings: ['end_quiet_band'], cycleCount: 2 },
+    true,
+    'auto'
+  );
+  assert.equal(cycle2.activeTheme, 'cycle2');
+  assert.equal(cycle2.weather, 'amber-haze');
+  assert.equal(cycle2.towerActivity, 'harmonic');
+  assert.ok(cycle2.unlockedTransmissions.some((t) => t.id === 'tx_cycle2_echo'));
+
+  // 4. Wiring across menu scene, radio tuner, landing & CSS
+  assert.ok(sceneSrc.includes('weather') && sceneSrc.includes('towerActivity') && sceneSrc.includes('menu-rain-sheen'));
+  assert.ok(tunerSrc.includes('unlockedTransmissions'));
+  assert.ok(landingSrc.includes('evaluateMenuProgression') && landingSrc.includes('OrbitArcadeGateway'));
+  assert.ok(landingSrc.includes('FloatingArcadeCabinet') && landingSrc.includes('orbitArcadeCabinet'));
+  assert.ok(cssSrc.includes('menu-rain-sheen') && cssSrc.includes('orbit-gateway-zoom'));
+
+  // 5. Orbit Arcade doorway gateway & lobby art continuity
+  assert.ok(gatewaySrc.includes('orbitArcadeLobby') && gatewaySrc.includes('Enter Now'));
+  assert.ok(gatewaySrc.includes('reducedMotion') && gatewaySrc.includes('onSkip'));
+  assert.ok(arcadeSrc.includes('orbitArcadeLobby'), 'ArcadeScreen lobby shares cohesive WebP artwork');
+  assert.ok(!arcadeSrc.includes('/src/assets/images/scene_orbit_arcade_'), 'No stale hardcoded string path in ArcadeScreen');
+});
+
+test('Suite 65: Floating 1986 upright arcade cabinet, CRT previews, safe zones, explicit labels & 3-shuffle modal flow', () => {
+  const root = process.cwd();
+  const appSrc = fs.readFileSync(path.join(root, 'src/App.tsx'), 'utf8');
+  const landingSrc = fs.readFileSync(path.join(root, 'src/components/screens/LandingAndMeta.tsx'), 'utf8');
+  const cabinetSrc = fs.readFileSync(path.join(root, 'src/components/menu/FloatingArcadeCabinet.tsx'), 'utf8');
+  const sceneSrc = fs.readFileSync(path.join(root, 'src/components/visuals/BlackwoodMenuScene.tsx'), 'utf8');
+  const arcadeSrc = fs.readFileSync(path.join(root, 'src/components/arcade/ArcadeScreen.tsx'), 'utf8');
+  const translationsSrc = fs.readFileSync(path.join(root, 'src/i18n/translations.ts'), 'utf8');
+
+  // 1. Floating authentic 1986 arcade cabinet assets exist and stay lean
+  for (const rel of [
+    'src/assets/images/orbit_arcade_cabinet.webp',
+    'src/assets/images/crt_preview_runner.webp',
+    'src/assets/images/crt_preview_breakout.webp',
+  ]) {
+    assert.ok(fs.existsSync(path.join(root, rel)), `Missing cabinet asset: ${rel}`);
+  }
+
+  // 2. Zero second WebGL renderer, safe per-theme placement, CRT scanlines & static fallback
+  assert.ok(!cabinetSrc.includes('THREE.') && !cabinetSrc.includes('getContext('), 'Cabinet must not create a second WebGL context');
+  assert.ok(cabinetSrc.includes('CABINET_PLACEMENT_BY_THEME') && cabinetSrc.includes('cycle2') && cabinetSrc.includes('s3'), 'Theme-specific safe placement zones defined');
+  assert.ok(cabinetSrc.includes('crtPreviewRunner') && cabinetSrc.includes('crtPreviewBreakout') && cabinetSrc.includes('orbitArcadeLobby'), 'Attract-mode CRT previews reuse optimized WebP frames');
+  assert.ok(cabinetSrc.includes("graphicsPreset !== 'performance'") && cabinetSrc.includes('reducedMotion') && cabinetSrc.includes('flashSensitivity'), 'Static fallback in Performance / reducedMotion / flashSensitivity');
+  assert.ok(cabinetSrc.includes('cabinet-crt-scanlines') && cabinetSrc.includes('ORBIT ARCADE') && cabinetSrc.includes('ENTER ARCADE'), 'Authentic marquee, scanlines & CRT prompt');
+  assert.ok(cabinetSrc.includes('visibilitychange'), 'Attract-mode rotation pauses when tab is hidden');
+
+  // 3. Single accessible entry per breakpoint, no duplicate dock/promo card, focus restoration
+  assert.ok(landingSrc.includes('isDesktopCabinetViewport'), 'Renders floating cabinet on desktop/tablet and compact launcher on mobile/short viewports');
+  assert.ok(landingSrc.includes('availableCabinetsCount'), 'Cabinet displays real cabinet count (8 or 9)');
+  assert.ok(landingSrc.includes('s86_restore_focus_arcade_v1'), 'Focus restoration key saved on Arcade exit');
+  assert.ok(landingSrc.includes('shortViewport'), 'Adapts cleanly on short viewports');
+  assert.ok(landingSrc.includes('useGamepad'), 'Landing supports gamepad navigation on the main menu');
+  assert.ok(!landingSrc.includes('GameModeSelectorDock'), 'Removed floating GameModeSelectorDock');
+  assert.ok(!landingSrc.includes('OrbitArcadeModeGateway'), 'Removed redundant OrbitArcadeModeGateway');
+  assert.ok(!landingSrc.includes('PLAY ×3'), 'Removed ambiguous PLAY ×3 badge');
+
+  // 4. Explicit mode labels & 3-shuffle modal flow into main game
+  assert.ok(translationsSrc.includes("playThreeBtn: '3-Game Challenge'"), 'Explicit 3-Game Challenge label');
+  assert.ok(translationsSrc.includes("startBreakBtn: 'Start 3-Game Challenge'"), 'Explicit Start 3-Game Challenge label');
+  assert.ok(translationsSrc.includes("shuffleBtn: 'Shuffle Trio'"), 'Explicit Shuffle Trio label');
+  assert.ok(arcadeSrc.includes('Quick Play'), 'Arcade lobby exposes Quick Play');
+  assert.ok(arcadeSrc.includes('3-Game Challenge'), 'Arcade lobby exposes 3-Game Challenge');
+  assert.ok(arcadeSrc.includes('Return to Story'), 'Arcade lobby exposes Return to Story');
+  assert.ok(appSrc.includes('onOpenShuffleChallenge'), 'App wires onOpenShuffleChallenge into ArcadeScreen');
+  assert.ok(landingSrc.includes('if (onOpenBreakMode) onOpenBreakMode();'), 'Main menu Orbit Arcade cabinet opens the 3-shuffle modal first');
+  assert.ok(landingSrc.includes('data-menu-item="arcade"'), 'Orbit Arcade launcher exposes focus-restoration anchor');
+  assert.ok(appSrc.includes('onEnterMainGame') && appSrc.includes("querySelector<HTMLButtonElement>('[data-menu-item=\"arcade\"]')"), 'Closing shuffle modal restores focus to Orbit Arcade');
+
+  // 5. BlackwoodMenuScene remains pure without floating mode-switch coupling
+  assert.ok(!sceneSrc.includes('activeMode'), 'BlackwoodMenuScene has no floating activeMode coupling');
 });
 
 console.log(`\nAll ${passed} integrity & logic suites passed.`);

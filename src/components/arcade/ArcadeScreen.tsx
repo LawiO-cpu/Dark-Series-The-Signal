@@ -6,6 +6,7 @@ import {
   CABINET_09_SYMBOL_THRESHOLD,
 } from '../../data/world';
 import { ARCADE_MYSTERY_SECRETS } from '../../data/benchmarkEnrichments';
+import orbitArcadeLobby from '../../assets/images/orbit_arcade_lobby.webp';
 import type { ArcadeGameId, ArcadeStats } from '../../types/game';
 import { formatScore } from '../../state/gameReducer';
 import {
@@ -26,6 +27,7 @@ import {
 import { Cabinet09Modal } from './Cabinet09Modal';
 import {
   ArrowLeft,
+  ArrowRight,
   Award,
   Copy,
   Gamepad2,
@@ -66,6 +68,7 @@ interface ArcadeScreenProps {
   onUnlockCabinet09?: () => void;
   onUnlockCab09Evidence?: () => void;
   onObserveArcadeAnomaly?: (anomalyId: 'an_arcade_cab06_hum' | 'an_arcade_cab09_glow' | 'an_arcade_score_2052') => void;
+  onOpenShuffleChallenge?: () => void;
   onReturnToStory: () => void;
 }
 
@@ -269,6 +272,7 @@ export function ArcadeScreen({
   onUnlockCabinet09,
   onUnlockCab09Evidence,
   onObserveArcadeAnomaly,
+  onOpenShuffleChallenge,
   onReturnToStory,
 }: ArcadeScreenProps) {
   const { locale } = useLanguage();
@@ -906,6 +910,14 @@ export function ArcadeScreen({
   }, [recordMidRunIfNeeded, clearEffectTimers, resetHeldKeys]);
 
   // Keyboard bindings while inside a cabinet
+  const switchableCabinets = useMemo(
+    () =>
+      arcade.cabinet09Unlocked
+        ? [...ALL_SWITCHABLE_CABINETS, { id: 'drive' as ArcadeGameId, num: '09' }]
+        : ALL_SWITCHABLE_CABINETS,
+    [arcade.cabinet09Unlocked]
+  );
+
   useEffect(() => {
     if (!activeGame) return;
     const mapKey = (e: KeyboardEvent): 'left' | 'right' | 'up' | 'down' | 'action' | null => {
@@ -932,6 +944,21 @@ export function ArcadeScreen({
         togglePause();
         return;
       }
+      if (!running || paused) {
+        const curIdx = switchableCabinets.findIndex((c) => c.id === activeGame);
+        if (curIdx >= 0 && e.key === '[') {
+          e.preventDefault();
+          const prev = switchableCabinets[(curIdx - 1 + switchableCabinets.length) % switchableCabinets.length];
+          openCabinet(prev.id);
+          return;
+        }
+        if (curIdx >= 0 && e.key === ']') {
+          e.preventDefault();
+          const next = switchableCabinets[(curIdx + 1) % switchableCabinets.length];
+          openCabinet(next.id);
+          return;
+        }
+      }
       const mapped = mapKey(e);
       if (!mapped) return;
       if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', ' '].includes(e.key)) {
@@ -956,7 +983,7 @@ export function ArcadeScreen({
       window.removeEventListener('keydown', onDown);
       window.removeEventListener('keyup', onUp);
     };
-  }, [activeGame, running, paused, resumeCountdown, startCabinet, leaveCabinet, togglePause]);
+  }, [activeGame, running, paused, resumeCountdown, startCabinet, leaveCabinet, togglePause, switchableCabinets, openCabinet]);
 
   // Direct canvas touch swipe & relative drag gesture handlers
   const handleCanvasTouchStart = useCallback(
@@ -1105,12 +1132,9 @@ export function ArcadeScreen({
     return n;
   }, [arcade.cabinet09FlickerCaptured, arcade.gamesPlayed, totalScore]);
 
-  const switchableCabinets = useMemo(
-    () =>
-      arcade.cabinet09Unlocked
-        ? [...ALL_SWITCHABLE_CABINETS, { id: 'drive' as ArcadeGameId, num: '09' }]
-        : ALL_SWITCHABLE_CABINETS,
-    [arcade.cabinet09Unlocked]
+  const earnedMedalsCount = useMemo(
+    () => switchableCabinets.filter((c) => Boolean(getCabinetMedal(c.id, arcade.scores[c.id] ?? 0))).length,
+    [switchableCabinets, arcade.scores]
   );
 
   const visibleCabinets = CABINET_LIST.filter((c) => {
@@ -1169,11 +1193,21 @@ export function ArcadeScreen({
       ? 100
       : Math.max(0, Math.min(100, Math.round((hud.score / Math.max(1, nextGoal.target)) * 100)));
 
+    const curSwitchIdx = switchableCabinets.findIndex((c) => c.id === activeGame);
+    const prevCab =
+      curSwitchIdx >= 0
+        ? switchableCabinets[(curSwitchIdx - 1 + switchableCabinets.length) % switchableCabinets.length]
+        : null;
+    const nextCab =
+      curSwitchIdx >= 0
+        ? switchableCabinets[(curSwitchIdx + 1) % switchableCabinets.length]
+        : null;
+
     return (
       <div className="mx-auto flex min-h-[calc(100dvh-56px)] max-w-[1440px] flex-col gap-2.5 px-2.5 py-2.5 sm:px-5 sm:py-3 viewport-lock-lg">
         {/* Merged Slim Cabinet Command Bar */}
         <header className="flex shrink-0 flex-wrap items-center justify-between gap-2 border border-[#1f2733] bg-[#0a0f16] px-2.5 py-2 sm:px-4">
-          <div className="flex min-w-0 items-center gap-2 sm:gap-3">
+          <div className="flex min-w-0 items-center gap-1.5 sm:gap-2.5">
             <button
               type="button"
               onClick={leaveCabinet}
@@ -1182,6 +1216,28 @@ export function ArcadeScreen({
               <ArrowLeft className="h-3.5 w-3.5" />
               <span className="hidden sm:inline">Cabinets</span>
             </button>
+            {prevCab && nextCab && (
+              <div className="hidden items-center sm:flex" role="group" aria-label="Switch cabinet">
+                <button
+                  type="button"
+                  onClick={() => openCabinet(prevCab.id)}
+                  title={`Previous: ${ARCADE_CABINET_META[prevCab.id].title} ([)`}
+                  aria-label={`Previous cabinet: ${ARCADE_CABINET_META[prevCab.id].title}`}
+                  className="inline-flex h-7 w-7 items-center justify-center border border-[#253040] bg-[#0b1119] text-[#a9bbd0] hover:border-[#70c7c4] hover:text-[#d6fbf7]"
+                >
+                  <ArrowLeft className="h-3 w-3" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => openCabinet(nextCab.id)}
+                  title={`Next: ${ARCADE_CABINET_META[nextCab.id].title} (])`}
+                  aria-label={`Next cabinet: ${ARCADE_CABINET_META[nextCab.id].title}`}
+                  className="inline-flex h-7 w-7 items-center justify-center border border-l-0 border-[#253040] bg-[#0b1119] text-[#a9bbd0] hover:border-[#70c7c4] hover:text-[#d6fbf7]"
+                >
+                  <ArrowRight className="h-3 w-3" />
+                </button>
+              </div>
+            )}
             <div className="min-w-0">
               <div className="flex items-center gap-2">
                 <span className="hidden shrink-0 font-mono text-[10px] tracking-widest text-[#d99b43] sm:inline">
@@ -1656,13 +1712,25 @@ export function ArcadeScreen({
                         </button>
                       )}
                       {hud.gameOver && (
-                        <button
-                          type="button"
-                          onClick={leaveCabinet}
-                          className="border border-[#2c3849] bg-[#131922] px-4 py-2 text-xs text-[#e6eaef] sm:px-5 sm:py-2.5"
-                        >
-                          Cabinets
-                        </button>
+                        <>
+                          {nextCab && (
+                            <button
+                              type="button"
+                              onClick={() => openCabinet(nextCab.id)}
+                              className="arcade-dome-btn-teal inline-flex items-center gap-1.5 rounded-[6px] px-4 py-2 text-xs font-bold tracking-wider sm:px-5 sm:py-2.5"
+                            >
+                              <span>Next Cabinet</span>
+                              <ArrowRight className="h-3.5 w-3.5" />
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={leaveCabinet}
+                            className="border border-[#2c3849] bg-[#131922] px-4 py-2 text-xs text-[#e6eaef] hover:border-[#f4cf8b] sm:px-5 sm:py-2.5"
+                          >
+                            Cabinets
+                          </button>
+                        </>
                       )}
                     </div>
                   </div>
@@ -2033,10 +2101,9 @@ export function ArcadeScreen({
       {/* Compact Atmospheric Hero Banner + Return CTA */}
       <header className="relative shrink-0 overflow-hidden border border-[#2a3444] bg-[#0a0f17] px-4 py-3.5 shadow-[0_8px_32px_rgba(0,0,0,0.45)] sm:px-6 sm:py-4">
         <img
-          src="/src/assets/images/scene_orbit_arcade_1796638484470.jpg"
+          src={orbitArcadeLobby}
           alt="Stylized low-poly 3D interior of Orbit Arcade at night with glowing CRT cabinets"
-          referrerPolicy="no-referrer"
-          className="pointer-events-none absolute inset-0 h-full w-full object-cover object-[50%_55%] opacity-42"
+          className="pointer-events-none absolute inset-0 h-full w-full object-cover object-[50%_55%] opacity-52"
         />
         <div
           aria-hidden="true"
@@ -2075,22 +2142,39 @@ export function ArcadeScreen({
               <strong className="font-mono text-lg font-semibold leading-tight tabular-nums text-[#f2c26f] sm:text-xl">
                 {formatScore(totalScore)}
               </strong>
+              <span className="block font-mono text-[9px] tabular-nums text-[#70c7c4]">
+                {earnedMedalsCount}/{switchableCabinets.length} medals
+              </span>
             </div>
 
-            {arcade.lastGame && (
+            <button
+              type="button"
+              onClick={() => openCabinet(arcade.lastGame ?? 'runner')}
+              className="inline-flex min-h-[40px] items-center gap-1.5 whitespace-nowrap border border-[#7ae6db]/80 bg-[#70c7c4] px-3 py-2 font-mono text-[11px] font-bold tracking-wider text-[#041316] uppercase transition-colors hover:bg-[#9eeae3]"
+            >
+              <Play className="h-3.5 w-3.5 fill-current" />
+              <span>
+                {arcade.lastGame
+                  ? `Quick Play · ${ARCADE_CABINET_META[arcade.lastGame].title}`
+                  : 'Quick Play'}
+              </span>
+            </button>
+
+            {onOpenShuffleChallenge && (
               <button
                 type="button"
-                onClick={() => openCabinet(arcade.lastGame!)}
-                className="whitespace-nowrap border border-[#d99b43] bg-[#19140b]/90 px-3 py-2 font-mono text-[11px] font-semibold text-[#f7dfad] hover:bg-[#d99b43] hover:text-[#07090d]"
+                onClick={onOpenShuffleChallenge}
+                className="inline-flex min-h-[40px] items-center gap-1.5 whitespace-nowrap border border-[#d99b43]/75 bg-[#19140b]/92 px-3 py-2 font-mono text-[11px] font-semibold tracking-wider text-[#f7dfad] uppercase transition-colors hover:border-[#f2cb7e] hover:bg-[#241b0c]"
               >
-                Resume {ARCADE_CABINET_META[arcade.lastGame].title}
+                <Radio className="h-3.5 w-3.5 text-[#eab867]" />
+                <span>3-Game Challenge</span>
               </button>
             )}
 
             <button
               type="button"
               onClick={onReturnToStory}
-              className="whitespace-nowrap border border-[#2c3849] bg-[#131922]/95 px-3.5 py-2 font-mono text-[11px] font-medium tracking-wider text-[#e6eaef] hover:border-[#d99b43]"
+              className="min-h-[40px] whitespace-nowrap border border-[#2c3849] bg-[#131922]/95 px-3.5 py-2 font-mono text-[11px] font-medium tracking-wider text-[#e6eaef] hover:border-[#d99b43]"
             >
               Return to Story
             </button>
@@ -2182,14 +2266,18 @@ export function ArcadeScreen({
         </nav>
 
         {lobbyTab === 'cabinets' && (
-          <div className="flex flex-wrap gap-1" role="group" aria-label="Filter arcade games">
+          <div
+            className="flex w-full flex-nowrap gap-1 overflow-x-auto pb-0.5 sm:w-auto sm:flex-wrap sm:overflow-visible sm:pb-0"
+            role="group"
+            aria-label="Filter arcade games"
+          >
             {(['all', 'quick', 'relax', 'challenge', 'ascii'] as const).map((f) => (
               <button
                 key={f}
                 type="button"
                 aria-pressed={filter === f}
                 onClick={() => setFilter(f)}
-                className={`px-2 py-1 font-mono text-[10px] uppercase transition-colors sm:px-2.5 ${
+                className={`shrink-0 whitespace-nowrap px-2.5 py-1.5 font-mono text-[10px] uppercase transition-colors sm:py-1 ${
                   filter === f
                     ? 'border border-[#3a485d] bg-[#1a222f] text-[#eab867]'
                     : 'border border-transparent text-[#939fae] hover:text-[#e6eaef]'

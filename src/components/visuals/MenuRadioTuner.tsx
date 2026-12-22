@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef } from 'react';
 import { Radio, Volume2, VolumeX } from 'lucide-react';
 import type { MenuEnvironmentTheme } from './BlackwoodMenuScene';
+import type { MenuRadioTransmission } from '../../data/menuEnvironmentCatalog';
 import { soundEngine } from '../../audio/soundEngine';
 
 export interface FrequencyReadout {
@@ -74,6 +75,8 @@ export interface MenuRadioTunerProps {
   audioEnabled: boolean;
   reducedMotion?: boolean;
   compact?: boolean;
+  /** Optional spoiler-safe transmissions unlocked strictly from verified progress. */
+  unlockedTransmissions?: MenuRadioTransmission[];
 }
 
 /**
@@ -91,12 +94,20 @@ export function MenuRadioTuner({
   audioEnabled,
   reducedMotion = false,
   compact = false,
+  unlockedTransmissions,
 }: MenuRadioTunerProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const readout = useMemo(
-    () => evaluateMenuFrequency(frequencyMhz, theme),
-    [frequencyMhz, theme]
-  );
+  const readout = useMemo(() => {
+    const base = evaluateMenuFrequency(frequencyMhz, theme);
+    if (base.isLocked && unlockedTransmissions && unlockedTransmissions.length > 0) {
+      const bandHits = unlockedTransmissions.filter((tx) => Math.abs(tx.freqMhz - 86.6) <= 0.15);
+      const latest = bandHits[bandHits.length - 1];
+      if (latest) {
+        return { ...base, station: latest.station, transmission: latest.text };
+      }
+    }
+    return base;
+  }, [frequencyMhz, theme, unlockedTransmissions]);
 
   // Reflect live lock state into audio engine only while user actively enabled the receiver
   useEffect(() => {

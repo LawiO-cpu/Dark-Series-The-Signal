@@ -15,7 +15,7 @@ const BlackwoodRealtime3D = lazy(() =>
 );
 
 export type MenuEnvironmentTheme = 's1' | 's2' | 's3' | 'cycle2';
-export type MenuThemePreference = 'auto' | 'classic' | 'original';
+export type MenuThemePreference = 'auto' | 'classic' | 'original' | 's2' | 's3' | 'cycle2';
 
 export interface MenuThemeSpec extends RealtimeMenuThemeSpec {
   label: string;
@@ -41,6 +41,9 @@ export function resolveMenuEnvironmentTheme(
   preference: MenuThemePreference = 'auto'
 ): MenuEnvironmentTheme {
   if (preference === 'classic' || preference === 'original') return 's1';
+  if (preference === 'cycle2' && cycleCount >= 2) return 'cycle2';
+  if (preference === 's3' && highestEpisodeIndex >= 10) return 's3';
+  if (preference === 's2' && highestEpisodeIndex >= 5) return 's2';
   if (cycleCount >= 2) return 'cycle2';
   if (highestEpisodeIndex >= 10) return 's3';
   if (highestEpisodeIndex >= 5) return 's2';
@@ -198,8 +201,12 @@ function detectWebGLSupport(): boolean {
 
 export interface BlackwoodMenuSceneProps {
   theme: MenuEnvironmentTheme;
-  /** 'auto' follows player progress, 'classic' pins River Road, 'original' shows original key art. */
+  /** 'auto' follows player progress, 'classic' pins River Road, 'original' shows original key art, or an unlocked theme id. */
   themePreference?: MenuThemePreference;
+  /** Subtle progression-derived weather sheen ('mist' | 'rain' | 'clear-chill' | 'amber-haze'). */
+  weather?: 'mist' | 'rain' | 'clear-chill' | 'amber-haze';
+  /** Subtle progression-derived beacon activity ('dormant' | 'pulsing' | 'active' | 'harmonic'). */
+  towerActivity?: 'dormant' | 'pulsing' | 'active' | 'harmonic';
   graphicsPreset?: GraphicsPreset;
   reducedMotion?: boolean;
   flashSensitivity?: boolean;
@@ -220,6 +227,8 @@ export interface BlackwoodMenuSceneProps {
 export function BlackwoodMenuScene({
   theme,
   themePreference = 'auto',
+  weather = 'mist',
+  towerActivity = 'pulsing',
   graphicsPreset = 'balanced',
   reducedMotion = false,
   flashSensitivity = false,
@@ -401,21 +410,31 @@ export function BlackwoodMenuScene({
           >
             <div
               className={`h-16 w-16 rounded-full sm:h-20 sm:w-20 ${
-                flashSensitivity ? 'opacity-65' : 'menu-beacon-pulse'
+                flashSensitivity || towerActivity === 'dormant' ? 'opacity-60' : 'menu-beacon-pulse'
               }`}
               style={{
                 background: `radial-gradient(circle, ${spec.beaconGlowCss} 0%, rgba(248,168,96,0.28) 28%, rgba(248,168,96,0) 70%)`,
+                animationDuration:
+                  towerActivity === 'harmonic'
+                    ? '2.4s'
+                    : towerActivity === 'active'
+                    ? '3.0s'
+                    : '4.2s',
               }}
             />
-            {signalLocked && (
+            {(signalLocked || towerActivity === 'harmonic') && (
               <>
                 <span
                   className="menu-signal-ring absolute inset-0 -m-6 rounded-full border"
-                  style={{ borderColor: spec.ringColorCss }}
+                  style={{ borderColor: spec.ringColorCss, opacity: signalLocked ? 1 : 0.55 }}
                 />
                 <span
                   className="menu-signal-ring absolute inset-0 -m-6 rounded-full border"
-                  style={{ borderColor: spec.ringColorCss, animationDelay: '1.3s' }}
+                  style={{
+                    borderColor: spec.ringColorCss,
+                    animationDelay: '1.3s',
+                    opacity: signalLocked ? 1 : 0.45,
+                  }}
                 />
               </>
             )}
@@ -423,9 +442,12 @@ export function BlackwoodMenuScene({
         )}
       </div>
 
-      {/* Layer 4: Slow compositor-only atmospheric valley mist ribbons (zero blur filter cost!) */}
+      {/* Layer 4: Slow compositor-only atmospheric valley mist ribbons & light rain sheen */}
       {showHybridFX && (
         <div className="absolute inset-0 overflow-hidden">
+          {weather === 'rain' && (
+            <div className="menu-rain-sheen absolute -inset-12 opacity-65" />
+          )}
           <div
             className="menu-fog-drift-a absolute -bottom-10 -left-[15%] h-[58%] w-[130%]"
             style={{

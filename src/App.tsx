@@ -3508,8 +3508,8 @@ export default function App() {
             onChangeGraphicsPreset={(preset) => updateSettings({ graphicsPreset: preset })}
             onToggleAudio={() => updateSettings({ audioEnabled: !settings.audioEnabled })}
             onOpenGlobalMap={() => setGlobalMapOpen(true)}
-            onOpenSignalRunTeaser={() => setSignalRunTeaserOpen(true)}
             onOpenBreakMode={() => setBreakModeOpen(true)}
+            onOpenFullArcade={openArcadeWithTransition}
           />
         )}
 
@@ -3627,6 +3627,7 @@ export default function App() {
               onUnlockCabinet09={handleUnlockCabinet09}
               onUnlockCab09Evidence={handleUnlockCab09Evidence}
               onObserveArcadeAnomaly={handleObserveArcadeAnomaly}
+              onOpenShuffleChallenge={() => setBreakModeOpen(true)}
               onReturnToStory={() =>
                 triggerTransition({ kind: 'arcade', title: 'RETURNING TO INVESTIGATION' }, () =>
                   setScreen('game')
@@ -4926,7 +4927,13 @@ export default function App() {
               hasSave={state.started}
               initialTrioId={breakModeInitialTrio}
               initialGames={breakModeInitialGames}
-              onClose={() => setBreakModeOpen(false)}
+              onClose={() => {
+                setBreakModeOpen(false);
+                requestAnimationFrame(() => {
+                  const btn = document.querySelector<HTMLButtonElement>('[data-menu-item="arcade"]');
+                  btn?.focus();
+                });
+              }}
               onEnterMainGame={() => {
                 setBreakModeOpen(false);
                 handleInstantPlay();
