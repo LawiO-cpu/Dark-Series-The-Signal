@@ -25,6 +25,7 @@ import {
   resolveCharacterLightSpec,
   resolveLightingProfile,
 } from '../../assets/3d/lighting/lightingDirector3D';
+import { createAAAPostPipeline } from '../../assets/3d/lighting/aaaPostPipeline';
 import { classifyProjectedNdc } from '../../logic/cameraDirectorProfiles';
 import { isSoftwareWebGL } from '../../utils/webglLifecycle';
 import { detectTouchCapability, type UnifiedInputController } from '../../logic/unifiedInputController';
@@ -224,6 +225,16 @@ export function Dream3DViewport({
     });
     scene.add(dreamScene.group);
 
+    // Shared AAA HDR Post-Processing Pipeline (unified quality across exploration, menu, and dream scenes)
+    const postPipeline = createAAAPostPipeline(renderer, scene, camera, {
+      width,
+      height,
+      grade: baseProfile.grade,
+      renderSpec,
+      reducedMotion: reducedMotionRef.current,
+      flashSensitivity: flashRef.current,
+    });
+
     // Click/tap-to-walk raycasting onto the walkable plane y = 0
     const raycaster = new THREE.Raycaster();
     const pointerNdc = new THREE.Vector2();
@@ -267,6 +278,7 @@ export function Dream3DViewport({
       camera.aspect = nw / nh;
       camera.updateProjectionMatrix();
       renderer.setSize(nw, nh, false);
+      postPipeline.resize(nw, nh);
     };
     const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(applyResize) : null;
     ro?.observe(host);
@@ -513,7 +525,18 @@ export function Dream3DViewport({
       camera.position.set(camX, camY, camZ);
       camera.lookAt(lookX, 1.15, -0.35);
 
-      renderer.render(scene, camera);
+      const dVelX = reducedMotionRef.current ? 0 : (desiredCamX + swayX - camX) * 0.008;
+      const dVelY = reducedMotionRef.current ? 0 : (desiredY + swayY - camY) * 0.006;
+      postPipeline.updateFrame({
+        timeSec: reducedMotionRef.current ? 0 : timeSec,
+        velocityX: dVelX,
+        velocityY: dVelY,
+        grade: baseProfile.grade,
+        reducedMotion: reducedMotionRef.current,
+        flashSensitivity: flashRef.current,
+        anomalyIntensity: Math.max(0, (1 - s.restorationProgress) * 0.45),
+      });
+      postPipeline.render();
 
       // Project nearest interactable cue (throttled ~18Hz to keep React calm!)
       if (nowMs - lastTelemetryMs > 55) {
@@ -563,6 +586,7 @@ export function Dream3DViewport({
       window.removeEventListener('resize', applyResize);
       renderer.domElement.removeEventListener('pointerdown', handleCanvasPointerDown);
       dreamScene.dispose();
+      postPipeline.dispose();
       envResult.dispose();
       renderer.dispose();
       if (renderer.domElement.parentNode === host) {

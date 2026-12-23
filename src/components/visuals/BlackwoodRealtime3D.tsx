@@ -5,8 +5,10 @@ import type { GraphicsPreset, YearKey } from '../../types/game';
 import { isSoftwareWebGL } from '../../utils/webglLifecycle';
 import {
   createNoirEnvironmentMap,
+  getGraphicsRenderSpec,
   resolveLightingProfile,
 } from '../../assets/3d/lighting/lightingDirector3D';
+import { createAAAPostPipeline, type AAAPostPipeline } from '../../assets/3d/lighting/aaaPostPipeline';
 import { createNoirMaterialLibrary } from '../../assets/3d/materials/noirMaterials';
 import { buildCharacterRig3D } from '../../assets/3d/characters/characterRig';
 import { buildDanielBicycle3D } from '../../assets/3d/equipment/investigationEquipment3D';
@@ -492,7 +494,8 @@ export function BlackwoodRealtime3D({
 
     try {
       const softGl = isSoftwareWebGL();
-      const isCinematic = graphicsPreset === 'cinematic' && !softGl;
+      const renderSpec = getGraphicsRenderSpec(graphicsPreset, softGl);
+      const isCinematic = renderSpec.preset === 'cinematic';
       const width = Math.max(320, host.clientWidth || window.innerWidth || 1280);
       const height = Math.max(240, host.clientHeight || window.innerHeight || 720);
 
@@ -652,49 +655,53 @@ export function BlackwoodRealtime3D({
 
       const mats = createNoirMaterialLibrary(spec.era, isCinematic ? 4 : 2, {
         allowTransmission: false,
-        envIntensityScale: 1.15,
+        envIntensityScale: 1.25,
       });
 
+      const valleyMat = trackMat(mats.grass.clone());
+      valleyMat.color.setHex(spec.groundHex);
+      valleyMat.roughness = 0.9;
+      valleyMat.envMapIntensity = 0.72;
+
       const roadCurve = buildWindingRoadCurve();
-      const valleyMesh = new THREE.Mesh(
-        buildValleyTerrain(roadCurve, trackGeo),
-        trackMat(new THREE.MeshStandardMaterial({ color: spec.groundHex, roughness: 0.94, metalness: 0.05, flatShading: true }))
-      );
+      const valleyMesh = new THREE.Mesh(buildValleyTerrain(roadCurve, trackGeo), valleyMat);
       valleyMesh.receiveShadow = true;
       scene.add(valleyMesh);
 
       const { roadGeo, linesGeo } = buildFacetedRoadRibbon(roadCurve, 4.9, 32);
       trackGeo(roadGeo);
       trackGeo(linesGeo);
-      const roadMesh = new THREE.Mesh(
-        roadGeo,
-        trackMat(
-          new THREE.MeshStandardMaterial({
-            color: spec.id === 's2' ? 0x1e2630 : 0x1b2936,
-            roughness: 0.28,
-            metalness: 0.28,
-            flatShading: true,
-          })
-        )
-      );
+      const wetRoadMat = trackMat(mats.wetAsphalt.clone());
+      wetRoadMat.color.setHex(spec.id === 's2' ? 0x26313d : 0x233344);
+      wetRoadMat.roughness = 0.32;
+      wetRoadMat.metalness = 0.22;
+      wetRoadMat.envMapIntensity = 1.45;
+      const roadMesh = new THREE.Mesh(roadGeo, wetRoadMat);
       roadMesh.receiveShadow = true;
       scene.add(roadMesh);
       scene.add(
         new THREE.Mesh(
           linesGeo,
-          trackMat(new THREE.MeshStandardMaterial({ color: 0xb2c0ce, roughness: 0.6, metalness: 0.05, transparent: true, opacity: 0.62 }))
+          trackMat(new THREE.MeshStandardMaterial({ color: 0xb2c0ce, roughness: 0.56, metalness: 0.08, transparent: true, opacity: 0.62 }))
         )
       );
 
-      // Merged curved guardrail (2 draw calls)
-      scene.add(
-        buildMergedGuardrail(
-          roadCurve,
-          trackMat(new THREE.MeshStandardMaterial({ color: 0x6a4a3a, roughness: 0.72, metalness: 0.45, flatShading: true })),
-          trackMat(new THREE.MeshStandardMaterial({ color: 0x332a23, roughness: 0.92, metalness: 0.05, flatShading: true })),
-          trackGeo
-        )
-      );
+      // Merged curved guardrail using normal/roughness-mapped rusted metal & weathered timber (2 draw calls)
+      const railMetalMat = trackMat(mats.rustedMetal.clone());
+      railMetalMat.color.setHex(0x7c5844);
+      const railPostMat = trackMat(mats.oldTimber.clone());
+      railPostMat.color.setHex(0x4a3d33);
+      scene.add(buildMergedGuardrail(roadCurve, railMetalMat, railPostMat, trackGeo));
+
+      // Shared AAA HDR Post-Processing Pipeline (HalfFloat HDR + MSAA + selective bloom + ACES + SMAA + subtle grain/vignette)
+      const postPipeline: AAAPostPipeline = createAAAPostPipeline(renderer, scene, camera, {
+        width,
+        height,
+        grade: baseProfile.grade,
+        renderSpec,
+        reducedMotion: reducedMotionRef.current,
+        flashSensitivity: flashSafeRef.current,
+      });
 
       // INSTANCED multi-tiered pine forest (5 draw calls total for ~90 trees vs ~550!)
       const pineTransforms: Array<{ x: number; y: number; z: number; scale: number; rotY: number; tint: number }> = [];
@@ -967,6 +974,7 @@ export function BlackwoodRealtime3D({
         const nh = Math.max(240, host.clientHeight || window.innerHeight || 720);
         renderer.setSize(nw, nh, false);
         updateCameraFraming(nw, nh);
+        postPipeline.resize(nw, nh);
       };
 
       window.addEventListener('pointermove', onPointerMove, { passive: true });
@@ -993,6 +1001,8 @@ export function BlackwoodRealtime3D({
 
       let elapsed = 0;
       let lastTs = performance.now();
+      let prevCamX = camera.position.x;
+      let prevCamY = camera.position.y;
 
       const afterDraw = (cb: () => void) => {
         const gl = renderer?.getContext() as WebGL2RenderingContext | undefined;
@@ -1099,7 +1109,20 @@ export function BlackwoodRealtime3D({
           }
         }
 
-        renderer.render(scene, camera);
+        const velX = isReduced ? 0 : (camera.position.x - prevCamX) * 0.035;
+        const velY = isReduced ? 0 : -(camera.position.y - prevCamY) * 0.025;
+        prevCamX = camera.position.x;
+        prevCamY = camera.position.y;
+        postPipeline.updateFrame({
+          timeSec: isReduced ? 0 : elapsed,
+          velocityX: velX,
+          velocityY: velY,
+          grade: baseProfile.grade,
+          reducedMotion: isReduced,
+          flashSensitivity: isFlashSafe,
+          anomalyIntensity: spec.id === 's3' ? 0.35 : spec.id === 'cycle2' ? 0.18 : 0.0,
+        });
+        postPipeline.render();
         scheduleNext();
       };
 
@@ -1120,6 +1143,7 @@ export function BlackwoodRealtime3D({
         bicycle.dispose();
         tracker.dispose();
         mats.dispose();
+        postPipeline.dispose();
         envResult.dispose();
         disposableGeos.forEach((g) => g.dispose());
         disposableMats.forEach((m) => m.dispose());

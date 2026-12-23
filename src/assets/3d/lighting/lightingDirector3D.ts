@@ -602,14 +602,22 @@ export function createNoirEnvironmentMap(
     return m;
   };
 
-  // Gradient atmospheric dome (zenith -> horizon -> ground bounce)
-  const domeGeo = trackGeo(new THREE.SphereGeometry(20, 16, 12));
+  // High-dynamic-range atmospheric sky dome (zenith -> horizon mist -> wet ground bounce -> lunar corona)
+  const keyDir = new THREE.Vector3(
+    profile.key.position[0],
+    profile.key.position[1],
+    profile.key.position[2]
+  ).normalize();
+  const domeGeo = trackGeo(new THREE.SphereGeometry(24, 24, 16));
   const domeMat = trackMat(
     new THREE.ShaderMaterial({
       uniforms: {
         uZenith: { value: new THREE.Color(profile.envProbe.zenithHex) },
-        uHorizon: { value: new THREE.Color(profile.envProbe.horizonHex) },
+        uHorizon: { value: new THREE.Color(profile.envProbe.horizonHex).multiplyScalar(1.18) },
         uGround: { value: new THREE.Color(profile.envProbe.groundHex) },
+        uKeyDir: { value: keyDir },
+        uMoonColor: { value: new THREE.Color(profile.envProbe.coolBounceHex) },
+        uWarmBounce: { value: new THREE.Color(profile.envProbe.warmBounceHex) },
       },
       vertexShader: `
         varying vec3 vDir;
@@ -622,12 +630,26 @@ export function createNoirEnvironmentMap(
         uniform vec3 uZenith;
         uniform vec3 uHorizon;
         uniform vec3 uGround;
+        uniform vec3 uKeyDir;
+        uniform vec3 uMoonColor;
+        uniform vec3 uWarmBounce;
         varying vec3 vDir;
         void main() {
           float h = vDir.y;
           vec3 col = h >= 0.0
-            ? mix(uHorizon, uZenith, pow(clamp(h, 0.0, 1.0), 0.72))
-            : mix(uHorizon, uGround, pow(clamp(-h, 0.0, 1.0), 0.6));
+            ? mix(uHorizon, uZenith, pow(clamp(h, 0.0, 1.0), 0.68))
+            : mix(uHorizon * 0.72, uGround, pow(clamp(-h, 0.0, 1.0), 0.52));
+
+          // Soft Mie horizon scatter band for natural twilight/night reflections on puddles & steel
+          float band = exp(-abs(h - 0.04) * 7.5);
+          col += mix(uMoonColor, uWarmBounce, 0.28) * band * 0.42;
+
+          // HDR celestial key disc & atmospheric halo (>1.0 radiance feeds crisp specular lobes)
+          float sunDot = max(0.0, dot(vDir, uKeyDir));
+          float halo = pow(sunDot, 12.0) * 1.15;
+          float disc = smoothstep(0.985, 0.996, sunDot) * 6.5;
+          col += uMoonColor * (halo + disc);
+
           gl_FragColor = vec4(col, 1.0);
         }
       `,
@@ -636,7 +658,7 @@ export function createNoirEnvironmentMap(
   );
   envScene.add(new THREE.Mesh(domeGeo, domeMat));
 
-  // Emissive softbox bounce cards mirroring motivated key/rim/sodium/cyan lamps
+  // Calibrated HDR emissive softbox bounce cards matching motivated key/rim/sodium/cyan lamps
   const addBounceCard = (
     colorHex: number,
     intensity: number,
@@ -653,12 +675,20 @@ export function createNoirEnvironmentMap(
     envScene.add(mesh);
   };
 
-  addBounceCard(profile.envProbe.coolBounceHex, 2.8, 12, 5, [7, 8, 6]);
-  addBounceCard(profile.envProbe.warmBounceHex, 3.6, 5.5, 4.5, [-8, 5, 4]);
-  addBounceCard(profile.envProbe.accentHex, 2.2, 8, 3, [0, 4.5, -10]);
-  addBounceCard(profile.envProbe.warmBounceHex, 1.8, 6, 3, [10, 3.5, -3]);
+  // Overhead skylight strip for smooth clearcoat sheen on cars, asphalt & wet jackets
+  addBounceCard(profile.envProbe.coolBounceHex, 2.4, 14, 7, [0, 16, 2]);
+  // Primary cool moon/sky specular card
+  addBounceCard(profile.envProbe.coolBounceHex, 3.8, 12, 5.5, [7, 8, 6]);
+  // Warm sodium practical lamp specular card
+  addBounceCard(profile.envProbe.warmBounceHex, 5.2, 6, 4.5, [-8, 5, 4]);
+  // Strong silhouette cyan/anomaly back rim card
+  addBounceCard(profile.envProbe.accentHex, 2.8, 9, 3.5, [0, 4.8, -10.5]);
+  // Secondary amber grazing bounce
+  addBounceCard(profile.envProbe.warmBounceHex, 2.6, 6.5, 3, [10, 3.5, -3]);
+  // Soft cool wet-ground upward bounce so undersides never go flat black
+  addBounceCard(profile.envProbe.horizonHex, 0.9, 18, 18, [0, -10, 0], [0, 0, 0]);
 
-  const rt = pmrem.fromScene(envScene, 0.035);
+  const rt = pmrem.fromScene(envScene, 0.025);
   geos.forEach((g) => g.dispose());
   mats.forEach((m) => m.dispose());
   pmrem.dispose();

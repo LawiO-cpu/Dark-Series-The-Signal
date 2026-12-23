@@ -686,27 +686,41 @@ export function createNoirMaterialLibrary(
     })
   );
 
-  // Automotive rain-slick paint finishes (Cruiser & Bicycle)
+  // Automotive rain-slick paint finishes with micro orange-peel normal & damp clearcoat roughness
+  const carPaintMaps = trackMaps(
+    generateSpeckledMaps(444 + era, [26, 39, 56], [16, 24, 36], [42, 62, 86], 280, 0.34, 0.14, false, maxAnisotropy, [2, 2], 0.55)
+  );
   const paintedSteelCruiser = trackMat(
     new THREE.MeshPhysicalMaterial({
-      color: 0x1a2738,
-      roughness: 0.36,
-      metalness: 0.56,
-      clearcoat: 0.92,
-      clearcoatRoughness: 0.14,
-      envMapIntensity: 1.4 * envScale,
+      color: 0xffffff,
+      map: carPaintMaps.map,
+      roughnessMap: carPaintMaps.roughnessMap,
+      normalMap: carPaintMaps.normalMap,
+      normalScale: new THREE.Vector2(0.18, 0.18),
+      roughness: 0.34,
+      metalness: 0.6,
+      clearcoat: 0.94,
+      clearcoatRoughness: 0.12,
+      envMapIntensity: 1.55 * envScale,
       flatShading: true,
     })
   );
 
+  const bikePaintMaps = trackMaps(
+    generateSpeckledMaps(464 + era, [59, 82, 104], [38, 54, 70], [92, 122, 146], 220, 0.32, 0.14, true, maxAnisotropy, [2, 1], 0.55)
+  );
   const paintedSteelBike = trackMat(
     new THREE.MeshPhysicalMaterial({
-      color: 0x3b5268,
-      roughness: 0.34,
-      metalness: 0.74,
-      clearcoat: 0.85,
-      clearcoatRoughness: 0.16,
-      envMapIntensity: 1.35 * envScale,
+      color: 0xffffff,
+      map: bikePaintMaps.map,
+      roughnessMap: bikePaintMaps.roughnessMap,
+      normalMap: bikePaintMaps.normalMap,
+      normalScale: new THREE.Vector2(0.22, 0.22),
+      roughness: 0.32,
+      metalness: 0.78,
+      clearcoat: 0.88,
+      clearcoatRoughness: 0.14,
+      envMapIntensity: 1.5 * envScale,
       flatShading: true,
     })
   );
@@ -801,22 +815,58 @@ export function createNoirMaterialLibrary(
     })
   );
 
+  const pineNeedleMapsDark = trackMaps(
+    generateSpeckledMaps(
+      626 + era,
+      era === 1920 ? [24, 37, 28] : [15, 36, 34],
+      [8, 20, 18],
+      [34, 58, 52],
+      720,
+      0.84,
+      0.16,
+      true,
+      maxAnisotropy,
+      [2, 2],
+      1.35
+    )
+  );
   const pineFoliageDark = trackMat(
     new THREE.MeshStandardMaterial({
-      color: era === 1920 ? 0x18251c : 0x0f2422,
+      map: pineNeedleMapsDark.map,
+      roughnessMap: pineNeedleMapsDark.roughnessMap,
+      normalMap: pineNeedleMapsDark.normalMap,
+      normalScale: new THREE.Vector2(0.55, 0.55),
       roughness: 0.84,
       metalness: 0.03,
-      envMapIntensity: 0.58 * envScale,
+      envMapIntensity: 0.65 * envScale,
       flatShading: true,
     })
   );
 
+  const pineNeedleMapsMid = trackMaps(
+    generateSpeckledMaps(
+      636 + era,
+      era === 1920 ? [34, 52, 38] : [22, 49, 45],
+      [12, 28, 26],
+      [48, 78, 70],
+      720,
+      0.8,
+      0.16,
+      true,
+      maxAnisotropy,
+      [2, 2],
+      1.25
+    )
+  );
   const pineFoliageMid = trackMat(
     new THREE.MeshStandardMaterial({
-      color: era === 1920 ? 0x223426 : 0x16312d,
+      map: pineNeedleMapsMid.map,
+      roughnessMap: pineNeedleMapsMid.roughnessMap,
+      normalMap: pineNeedleMapsMid.normalMap,
+      normalScale: new THREE.Vector2(0.5, 0.5),
       roughness: 0.8,
       metalness: 0.03,
-      envMapIntensity: 0.62 * envScale,
+      envMapIntensity: 0.72 * envScale,
       flatShading: true,
     })
   );
@@ -915,42 +965,66 @@ export function createNoirMaterialLibrary(
     })
   );
 
+  const leatherMaps = trackMaps(
+    generateSpeckledMaps(920 + era, era === 1920 ? [42, 28, 20] : [31, 25, 22], [18, 13, 10], [66, 48, 38], 520, 0.5, 0.22, false, maxAnisotropy, [2, 2], 1.15)
+  );
   const leather = trackMat(
     new THREE.MeshStandardMaterial({
-      color: era === 1920 ? 0x2a1c14 : 0x1f1916,
-      roughness: 0.48,
+      map: leatherMaps.map,
+      roughnessMap: leatherMaps.roughnessMap,
+      normalMap: leatherMaps.normalMap,
+      normalScale: new THREE.Vector2(0.5, 0.5),
+      roughness: 0.5,
       metalness: 0.1,
-      envMapIntensity: 0.9 * envScale,
+      envMapIntensity: 1.05 * envScale,
       flatShading: true,
     })
   );
 
+  const elecMaps = trackMaps(
+    generateSpeckledMaps(940 + era, era === 1953 ? [34, 45, 46] : era === 2019 ? [27, 34, 44] : [28, 37, 48], [16, 20, 26], [62, 74, 88], 260, 0.42, 0.18, true, maxAnisotropy, [2, 1], 0.85)
+  );
   const analogueElectronics = trackMat(
     new THREE.MeshStandardMaterial({
-      color: era === 1953 ? 0x222d2e : era === 2019 ? 0x1b222c : 0x1c2530,
+      map: elecMaps.map,
+      roughnessMap: elecMaps.roughnessMap,
+      normalMap: elecMaps.normalMap,
+      normalScale: new THREE.Vector2(0.35, 0.35),
       roughness: 0.42,
-      metalness: 0.56,
-      envMapIntensity: 1.15 * envScale,
+      metalness: 0.62,
+      envMapIntensity: 1.3 * envScale,
       flatShading: true,
     })
   );
 
+  const brassMaps = trackMaps(
+    generateSpeckledMaps(960 + era, era === 1920 ? [224, 164, 74] : [217, 155, 67], [150, 98, 36], [248, 206, 128], 240, 0.26, 0.16, true, maxAnisotropy, [2, 1], 0.75)
+  );
   const brass = trackMat(
     new THREE.MeshStandardMaterial({
-      color: era === 1920 ? 0xe0a44a : 0xd99b43,
-      roughness: 0.26,
-      metalness: 0.92,
-      envMapIntensity: 1.45 * envScale,
+      map: brassMaps.map,
+      roughnessMap: brassMaps.roughnessMap,
+      normalMap: brassMaps.normalMap,
+      normalScale: new THREE.Vector2(0.32, 0.32),
+      roughness: 0.24,
+      metalness: 0.94,
+      envMapIntensity: 1.65 * envScale,
       flatShading: true,
     })
   );
 
+  const copperMaps = trackMaps(
+    generateSpeckledMaps(980 + era, [184, 107, 58], [116, 60, 32], [232, 154, 96], 240, 0.24, 0.14, true, maxAnisotropy, [2, 2], 0.8)
+  );
   const copperWire = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0xb86b3a,
-      roughness: 0.24,
-      metalness: 0.9,
-      envMapIntensity: 1.4 * envScale,
+      map: copperMaps.map,
+      roughnessMap: copperMaps.roughnessMap,
+      normalMap: copperMaps.normalMap,
+      normalScale: new THREE.Vector2(0.35, 0.35),
+      roughness: 0.22,
+      metalness: 0.92,
+      envMapIntensity: 1.6 * envScale,
       flatShading: true,
     })
   );

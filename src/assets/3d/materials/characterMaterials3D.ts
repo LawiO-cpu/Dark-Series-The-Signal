@@ -299,9 +299,10 @@ export function createCharacterPbrMaterials(
       normalScale: new THREE.Vector2(0.18, 0.18),
       roughness: wetRough,
       metalness: 0.04,
-      sheen: useSheen ? 0.48 : 0,
-      sheenRoughness: 0.78,
+      sheen: useSheen ? 0.52 : 0,
+      sheenRoughness: 0.74,
       sheenColor,
+      envMapIntensity: isEcho ? 1.2 : 0.88,
       flatShading: true,
       transparent: isEcho,
       opacity: isEcho ? 0.74 : 1,
@@ -450,8 +451,9 @@ export function createCharacterPbrMaterials(
       color: spec.leatherHex,
       map: tex?.leatherAlbedo ?? null,
       roughnessMap: tex?.leatherRoughness ?? null,
-      roughness: 0.56,
-      metalness: 0.08,
+      roughness: 0.5,
+      metalness: 0.12,
+      envMapIntensity: 1.15,
       flatShading: true,
     })
   );
@@ -459,8 +461,9 @@ export function createCharacterPbrMaterials(
   const soleMat = track(
     new THREE.MeshStandardMaterial({
       color: spec.bootSoleHex,
-      roughness: 0.9,
+      roughness: 0.88,
       metalness: 0.06,
+      envMapIntensity: 0.65,
       flatShading: true,
     })
   );
@@ -468,8 +471,9 @@ export function createCharacterPbrMaterials(
   const scleraMat = track(
     new THREE.MeshStandardMaterial({
       color: spec.eyeScleraHex,
-      roughness: 0.36,
-      metalness: 0.0,
+      roughness: 0.24,
+      metalness: 0.04,
+      envMapIntensity: 1.25,
       emissive: isEcho ? 0x55d5de : 0x22201c,
       emissiveIntensity: isEcho ? 0.48 : 0.2,
     })
@@ -478,8 +482,9 @@ export function createCharacterPbrMaterials(
   const irisMat = track(
     new THREE.MeshStandardMaterial({
       color: spec.eyeIrisHex,
-      roughness: 0.22,
-      metalness: 0.1,
+      roughness: 0.16,
+      metalness: 0.14,
+      envMapIntensity: 1.45,
     })
   );
 

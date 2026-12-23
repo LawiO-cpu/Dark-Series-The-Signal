@@ -1,10 +1,5 @@
 import { forwardRef, useEffect, useImperativeHandle, useRef } from 'react';
 import * as THREE from 'three';
-import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
-import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
-import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
-import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
-import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import type { GraphicsPreset, PsychologicalEventKind, TimelineEraKey, YearKey } from '../../types/game';
 import type { ScenePropStates } from '../visuals/SceneAtmosphere';
 import type {
@@ -17,12 +12,12 @@ import { createNoirMaterialLibrary } from '../../assets/3d/materials/noirMateria
 import {
   buildFallbackCanvasGradeFilter,
   createNoirEnvironmentMap,
-  createNoirGradingShader,
   getGraphicsRenderSpec,
   resolveCharacterLightSpec,
   resolveLightingProfile,
   type NoirLightingProfile,
 } from '../../assets/3d/lighting/lightingDirector3D';
+import { createAAAPostPipeline, type AAAPostPipeline } from '../../assets/3d/lighting/aaaPostPipeline';
 import { buildCharacterRig3D, type CharacterArchetypeId } from '../../assets/3d/characters/characterRig';
 import {
   applyMotionTargetsToRig,
@@ -231,17 +226,15 @@ export const Temporal3DViewport = forwardRef<Temporal3DViewportHandle, Temporal3
       canvas: HTMLCanvasElement;
       roomId: string;
       walkableMeshes: THREE.Object3D[];
-      composer: EffectComposer | null;
+      postPipeline: AAAPostPipeline;
       profile: NoirLightingProfile;
-      grainPass: ShaderPass | null;
-      grainEnabled: boolean;
     } | null>(null);
 
     useImperativeHandle(ref, () => ({
       capturePhotoFrame: (opts) => {
         const bundle = sceneBundleRef.current;
         if (!bundle) return null;
-        const { scene, renderer, camera, composer, profile, grainPass, grainEnabled } = bundle;
+        const { scene, renderer, camera, postPipeline, profile } = bundle;
         const srcW = Math.max(1, renderer.domElement.width || 960);
         const srcH = Math.max(1, renderer.domElement.height || 540);
         const capW = Math.min(srcW, opts?.maxWidth ?? 1920);
@@ -268,14 +261,18 @@ export const Temporal3DViewport = forwardRef<Temporal3DViewportHandle, Temporal3
           }
 
           let usedComposer = false;
-          if (composer) {
-            // Render live EffectComposer chain synchronously and draw straight from WebGL canvas
-            // (preserves exact bloom, ACESFilmicToneMapping, lift/gamma/gain & vignette without permanent preserveDrawingBuffer)
-            if (grainPass) {
-              grainPass.uniforms.uGrain.value =
-                grainEnabled && !latestPropsRef.current.reducedMotion ? profile.grade.grain : 0.0;
-            }
-            composer.render();
+          if (postPipeline.active) {
+            // Render crisp zero-velocity HDR composer frame (preserves bloom, ACESFilmicToneMapping, SMAA & Noir grade)
+            postPipeline.updateFrame({
+              timeSec: 0,
+              velocityX: 0,
+              velocityY: 0,
+              grade: profile.grade,
+              reducedMotion: latestPropsRef.current.reducedMotion,
+              flashSensitivity: latestPropsRef.current.flashSensitivity,
+              anomalyIntensity: latestPropsRef.current.anomalyIntensity,
+            });
+            postPipeline.render();
             rCtx.drawImage(renderer.domElement, 0, 0, srcW, srcH, 0, 0, capW, capH);
             usedComposer = true;
           } else {
@@ -613,38 +610,15 @@ export const Temporal3DViewport = forwardRef<Temporal3DViewportHandle, Temporal3
     charRimLight.castShadow = false;
     scene.add(charRimLight);
 
-    // Optional calibrated post-processing chain (Balanced / Cinematic on real GPU; skipped on Performance & software GL)
-    let composer: EffectComposer | null = null;
-    let renderPass: RenderPass | null = null;
-    let bloomPass: UnrealBloomPass | null = null;
-    let outputPass: OutputPass | null = null;
-    let gradingPass: ShaderPass | null = null;
-    if (renderSpec.allowPostProcessing) {
-      composer = new EffectComposer(renderer);
-      composer.setPixelRatio(renderer.getPixelRatio());
-      composer.setSize(width, height);
-      renderPass = new RenderPass(scene, camera);
-      composer.addPass(renderPass);
-
-      if (renderSpec.allowBloom) {
-        bloomPass = new UnrealBloomPass(
-          new THREE.Vector2(Math.max(1, Math.floor(width / 2)), Math.max(1, Math.floor(height / 2))),
-          lightingProfile.grade.bloomStrength,
-          lightingProfile.grade.bloomRadius,
-          lightingProfile.grade.bloomThreshold
-        );
-        composer.addPass(bloomPass);
-      }
-
-      // Tone-map & encode sRGB before display-referred Noir lift/gamma/gain + vignette + grain grading
-      outputPass = new OutputPass();
-      composer.addPass(outputPass);
-
-      gradingPass = new ShaderPass(
-        createNoirGradingShader(lightingProfile.grade, renderSpec.grainEnabled)
-      );
-      composer.addPass(gradingPass);
-    }
+    // Shared AAA HDR Post-Processing Pipeline (HalfFloat HDR + MSAA + selective bloom + ACES + SMAA + velocity motion blur)
+    const postPipeline = createAAAPostPipeline(renderer, scene, camera, {
+      width,
+      height,
+      grade: lightingProfile.grade,
+      renderSpec,
+      reducedMotion: latestPropsRef.current.reducedMotion,
+      flashSensitivity: latestPropsRef.current.flashSensitivity,
+    });
 
     // Build Investigator Rig
     const playerRig = buildCharacterRig3D(
@@ -750,10 +724,8 @@ export const Temporal3DViewport = forwardRef<Temporal3DViewportHandle, Temporal3
       canvas: renderer.domElement,
       roomId: initRoom,
       walkableMeshes,
-      composer,
+      postPipeline,
       profile: lightingProfile,
-      grainPass: gradingPass,
-      grainEnabled: renderSpec.grainEnabled,
     };
 
     const startCamX = (latestPropsRef.current.cameraDirector.x - 50) * 0.28;
@@ -792,6 +764,10 @@ export const Temporal3DViewport = forwardRef<Temporal3DViewportHandle, Temporal3
     let lastAnchorTimeMs = 0;
     let lastProjCamX = startCamX;
     let lastProjPlayerX = initPlayer3.x;
+    let prevCamX = startCamX;
+    let prevCamY = baseCamY;
+    let smoothVelX = 0;
+    let smoothVelY = 0;
 
     const resizeObs = new ResizeObserver((entries) => {
       if (disposed) return;
@@ -801,13 +777,7 @@ export const Temporal3DViewport = forwardRef<Temporal3DViewportHandle, Temporal3
         camera.aspect = w / h;
         camera.updateProjectionMatrix();
         renderer.setSize(w, h, false);
-        if (composer) {
-          composer.setPixelRatio(renderer.getPixelRatio());
-          composer.setSize(w, h);
-        }
-        if (bloomPass) {
-          bloomPass.resolution.set(Math.max(1, Math.floor(w / 2)), Math.max(1, Math.floor(h / 2)));
-        }
+        postPipeline.resize(w, h);
         lastAnchorSig = '';
         forceAnchorReproject = true;
       }
@@ -1330,16 +1300,25 @@ export const Temporal3DViewport = forwardRef<Temporal3DViewportHandle, Temporal3
       }
       camera.updateMatrixWorld();
 
-      if (composer) {
-        if (gradingPass) {
-          gradingPass.uniforms.uTime.value = p.reducedMotion ? 0 : elapsed;
-          gradingPass.uniforms.uGrain.value =
-            renderSpec.grainEnabled && !p.reducedMotion ? lightingProfile.grade.grain : 0.0;
-        }
-        composer.render();
-      } else {
-        renderer.render(scene, camera);
-      }
+      // Compute damped screen-space camera velocity for restrained directional motion blur
+      const rawVelX = dt > 0.0005 ? (camera.position.x - prevCamX) * 0.045 : 0;
+      const rawVelY = dt > 0.0005 ? -(camera.position.y - prevCamY) * 0.035 : 0;
+      prevCamX = camera.position.x;
+      prevCamY = camera.position.y;
+      const velDamp = 1 - Math.exp(-12 * dt);
+      smoothVelX += (rawVelX - smoothVelX) * velDamp;
+      smoothVelY += (rawVelY - smoothVelY) * velDamp;
+
+      postPipeline.updateFrame({
+        timeSec: p.reducedMotion ? 0 : elapsed,
+        velocityX: smoothVelX,
+        velocityY: smoothVelY,
+        grade: lightingProfile.grade,
+        reducedMotion: p.reducedMotion,
+        flashSensitivity: p.flashSensitivity,
+        anomalyIntensity: p.anomalyIntensity,
+      });
+      postPipeline.render();
 
       // 6. Authoritative Anchor Projection (throttled ~22Hz to prevent 60fps full-tree React reconciliation)
       const camShifted = Math.abs(camera.position.x - lastProjCamX) > 0.045;
@@ -1444,11 +1423,7 @@ export const Temporal3DViewport = forwardRef<Temporal3DViewportHandle, Temporal3
       if (torchGlowTex) torchGlowTex.dispose();
       scene3D.dispose();
       mats.dispose();
-      if (gradingPass) gradingPass.dispose();
-      if (outputPass) outputPass.dispose();
-      if (bloomPass) bloomPass.dispose();
-      if (renderPass) renderPass.dispose();
-      if (composer) composer.dispose();
+      postPipeline.dispose();
       envProbe.dispose();
       renderer.dispose();
       container.innerHTML = '';

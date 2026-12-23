@@ -82,6 +82,8 @@ export interface FloatingArcadeCabinetProps {
   lastGameTitle?: string | null;
   isFocused?: boolean;
   hiddenByTuner?: boolean;
+  /** When true, omits its own absolute positioning wrapper so it stacks neatly with sibling right-hand tiles. */
+  embedded?: boolean;
   reducedMotion?: boolean;
   flashSensitivity?: boolean;
   onFocus?: () => void;
@@ -110,6 +112,7 @@ export const FloatingArcadeCabinet = forwardRef<HTMLButtonElement, FloatingArcad
       lastGameTitle,
       isFocused = false,
       hiddenByTuner = false,
+      embedded = false,
       reducedMotion = false,
       flashSensitivity = false,
       onFocus,
@@ -148,15 +151,14 @@ export const FloatingArcadeCabinet = forwardRef<HTMLButtonElement, FloatingArcad
       return lastGameTitle ? `QUICK: ${lastGameTitle.toUpperCase()}` : 'QUICK PLAY READY';
     }, [bestScore, totalScore, lastGameTitle]);
 
+    const wrapperClass = embedded
+      ? `pointer-events-none flex flex-col items-center`
+      : `pointer-events-none hidden md:flex flex-col items-center md:absolute z-10 ${placement.className} ${
+          hiddenByTuner ? 'opacity-0 scale-95' : 'opacity-100 scale-100'
+        } ${reducedMotion ? '' : 'transition-[opacity,transform] duration-200'}`;
+
     return (
-      <div
-        className={`pointer-events-none hidden md:flex flex-col items-center md:absolute z-10 ${placement.className} ${
-          hiddenByTuner
-            ? 'opacity-0 scale-95'
-            : 'opacity-100 scale-100'
-        } ${reducedMotion ? '' : 'transition-[opacity,transform] duration-200'}`}
-        aria-hidden={hiddenByTuner}
-      >
+      <div className={wrapperClass} aria-hidden={embedded ? undefined : hiddenByTuner}>
         <button
           ref={ref}
           type="button"
@@ -181,7 +183,13 @@ export const FloatingArcadeCabinet = forwardRef<HTMLButtonElement, FloatingArcad
           />
 
           {/* Cabinet 3D Prop Container (aspect ratio matches 520x973 sprite) */}
-          <div className="relative w-[132px] md:w-[138px] lg:w-[clamp(162px,12.8vw,196px)] aspect-[520/973] select-none">
+          <div
+            className={`relative aspect-[520/973] select-none ${
+              embedded
+                ? 'w-[126px] md:w-[130px] lg:w-[clamp(146px,11.2vw,182px)]'
+                : 'w-[132px] md:w-[138px] lg:w-[clamp(162px,12.8vw,196px)]'
+            }`}
+          >
             {/* Soft backlit halo behind top marquee on hover/focus (zero pulsing strobe) */}
             <span
               aria-hidden="true"

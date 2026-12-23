@@ -41,7 +41,11 @@ import {
 } from '../visuals/BlackwoodMenuScene';
 import { evaluateMenuProgression } from '../../data/menuEnvironmentCatalog';
 import { OrbitArcadeGateway } from '../arcade/OrbitArcadeGateway';
-import { FloatingArcadeCabinet } from '../menu/FloatingArcadeCabinet';
+import {
+  CABINET_PLACEMENT_BY_THEME,
+  FloatingArcadeCabinet,
+} from '../menu/FloatingArcadeCabinet';
+import { FloatingSignalNetworkTile } from '../menu/FloatingSignalNetworkTile';
 import orbitArcadeCabinet from '../../assets/images/orbit_arcade_cabinet.webp';
 import { useGamepad } from '../../hooks/useGamepad';
 import { MenuRadioTuner, evaluateMenuFrequency } from '../visuals/MenuRadioTuner';
@@ -913,6 +917,13 @@ export function LandingScreen({
               {menuItems.map((item, idx) => {
                 const isPrimary = Boolean(item.primary);
                 const isArcadeTile = item.id === 'arcade';
+                const isNetworkTile = item.id === 'network';
+
+                // On desktop/tablet (>=768px & tall enough), Global Signal Network renders as a
+                // compact floating tile beneath the Orbit Arcade cabinet on the right flank.
+                if (isNetworkTile && isDesktopCabinetViewport) {
+                  return null;
+                }
 
                 if (isArcadeTile) {
                   // On desktop/tablet (>=768px & tall enough), the floating right-hand upright cabinet
@@ -1098,7 +1109,7 @@ export function LandingScreen({
                 >
                   {t.landing.endingGallery || 'Ending Gallery'} ({state.unlockedEndings.length}/{ENDINGS.length})
                 </button>
-                {onOpenGlobalMap && (
+                {onOpenGlobalMap && !isDesktopCabinetViewport && (
                   <span className="truncate text-[9px] text-[#7fa4b8]">
                     {topRelayNode
                       ? `${topRelayNode.city}, ${topRelayNode.countryCode}`
@@ -1111,33 +1122,69 @@ export function LandingScreen({
             </nav>
           </div>
 
-          {/* Floating Authentic 1986 Upright Arcade Cabinet (Desktop & Tablet only, safe right-hand zone per theme) */}
+          {/* Floating Right-Hand Dock: Authentic 1986 Upright Arcade Cabinet + Global Signal Network Tile (Desktop & Tablet only) */}
           {isDesktopCabinetViewport &&
-            (onOpenBreakMode || onOpenFullArcade || onOpenSignalRunTeaser) && (() => {
+            (onOpenBreakMode || onOpenFullArcade || onOpenSignalRunTeaser || onOpenGlobalMap) && (() => {
               const arcadeIdx = menuItems.findIndex((m) => m.id === 'arcade');
+              const networkIdx = menuItems.findIndex((m) => m.id === 'network');
+              const placement =
+                CABINET_PLACEMENT_BY_THEME[menuTheme] ?? CABINET_PLACEMENT_BY_THEME.s1;
               return (
-                <FloatingArcadeCabinet
-                  ref={(el) => {
-                    if (arcadeIdx >= 0) menuBtnRefs.current[arcadeIdx] = el;
-                  }}
-                  theme={menuTheme}
-                  graphicsPreset={settingsGraphicsPreset}
-                  availableCabinetsCount={availableCabinetsCount}
-                  totalScore={arcadeTotalScore}
-                  bestScore={arcadeBestScore}
-                  lastGameTitle={lastArcadeTitle}
-                  isFocused={arcadeIdx >= 0 && focusedMenuIdx === arcadeIdx}
-                  hiddenByTuner={radioOpen}
-                  reducedMotion={settingsReducedMotion}
-                  flashSensitivity={settingsFlashSensitivity}
-                  onFocus={() => {
-                    if (arcadeIdx >= 0) setFocusedMenuIdx(arcadeIdx);
-                  }}
-                  onMouseEnter={() => {
-                    if (arcadeIdx >= 0) setFocusedMenuIdx(arcadeIdx);
-                  }}
-                  onClick={handleOpenArcadeGateway}
-                />
+                <div
+                  className={`pointer-events-none hidden md:flex flex-col items-end gap-2 md:absolute z-10 ${placement.className} ${
+                    radioOpen ? 'opacity-0 scale-95' : 'opacity-100 scale-100'
+                  } ${settingsReducedMotion ? '' : 'transition-[opacity,transform] duration-200'}`}
+                  aria-hidden={radioOpen}
+                >
+                  {(onOpenBreakMode || onOpenFullArcade || onOpenSignalRunTeaser) && (
+                    <FloatingArcadeCabinet
+                      ref={(el) => {
+                        if (arcadeIdx >= 0) menuBtnRefs.current[arcadeIdx] = el;
+                      }}
+                      embedded
+                      theme={menuTheme}
+                      graphicsPreset={settingsGraphicsPreset}
+                      availableCabinetsCount={availableCabinetsCount}
+                      totalScore={arcadeTotalScore}
+                      bestScore={arcadeBestScore}
+                      lastGameTitle={lastArcadeTitle}
+                      isFocused={arcadeIdx >= 0 && focusedMenuIdx === arcadeIdx}
+                      hiddenByTuner={radioOpen}
+                      reducedMotion={settingsReducedMotion}
+                      flashSensitivity={settingsFlashSensitivity}
+                      onFocus={() => {
+                        if (arcadeIdx >= 0) setFocusedMenuIdx(arcadeIdx);
+                      }}
+                      onMouseEnter={() => {
+                        if (arcadeIdx >= 0) setFocusedMenuIdx(arcadeIdx);
+                      }}
+                      onClick={handleOpenArcadeGateway}
+                    />
+                  )}
+                  {onOpenGlobalMap && (
+                    <FloatingSignalNetworkTile
+                      ref={(el) => {
+                        if (networkIdx >= 0) menuBtnRefs.current[networkIdx] = el;
+                      }}
+                      theme={menuTheme}
+                      metaLabel={networkMetaLabel || undefined}
+                      latestNodeLabel={
+                        topRelayNode ? `${topRelayNode.city}, ${topRelayNode.countryCode}` : null
+                      }
+                      relayFailed={relayFailed}
+                      isFocused={networkIdx >= 0 && focusedMenuIdx === networkIdx}
+                      hiddenByTuner={radioOpen}
+                      reducedMotion={settingsReducedMotion}
+                      onFocus={() => {
+                        if (networkIdx >= 0) setFocusedMenuIdx(networkIdx);
+                      }}
+                      onMouseEnter={() => {
+                        if (networkIdx >= 0) setFocusedMenuIdx(networkIdx);
+                      }}
+                      onClick={onOpenGlobalMap}
+                    />
+                  )}
+                </div>
               );
             })()}
 

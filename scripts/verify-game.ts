@@ -4162,11 +4162,7 @@ test('v1.48.2 Noir Render Pipeline — Lighting director, presets, beveled/puddl
     'resolveLightingProfile',
     'createNoirEnvironmentMap',
     'getGraphicsRenderSpec',
-    'EffectComposer',
-    'UnrealBloomPass',
-    'OutputPass',
-    'ShaderPass',
-    'createNoirGradingShader',
+    'createAAAPostPipeline',
     'buildFallbackCanvasGradeFilter',
     'desiredNpcArchetype !== currentNpcArchetype',
     'walkable_surface_proxy',
@@ -5380,6 +5376,60 @@ test('Suite 65: Floating 1986 upright arcade cabinet, CRT previews, safe zones, 
 
   // 5. BlackwoodMenuScene remains pure without floating mode-switch coupling
   assert.ok(!sceneSrc.includes('activeMode'), 'BlackwoodMenuScene has no floating activeMode coupling');
+});
+
+test('Suite 66: AAA HDR post-processing pipeline parity & floating Global Signal Network tile', () => {
+  const root = process.cwd();
+  const pipelineSrc = fs.readFileSync(path.join(root, 'src/assets/3d/lighting/aaaPostPipeline.ts'), 'utf8');
+  const vpSrc = fs.readFileSync(path.join(root, 'src/components/exploration/Temporal3DViewport.tsx'), 'utf8');
+  const menu3dSrc = fs.readFileSync(path.join(root, 'src/components/visuals/BlackwoodRealtime3D.tsx'), 'utf8');
+  const dream3dSrc = fs.readFileSync(path.join(root, 'src/components/psychological/Dream3DViewport.tsx'), 'utf8');
+  const netTileSrc = fs.readFileSync(path.join(root, 'src/components/menu/FloatingSignalNetworkTile.tsx'), 'utf8');
+  const landingSrc = fs.readFileSync(path.join(root, 'src/components/screens/LandingAndMeta.tsx'), 'utf8');
+  const cabinetSrc = fs.readFileSync(path.join(root, 'src/components/menu/FloatingArcadeCabinet.tsx'), 'utf8');
+
+  // 1. HalfFloat HDR, MSAA, selective bloom, ACES output, SMAA, velocity motion blur & fallback
+  for (const token of [
+    'HalfFloatType',
+    'samples:',
+    'UnrealBloomPass',
+    'OutputPass',
+    'SMAAPass',
+    'uVelocity',
+    'uChromatic',
+    'uLift',
+    'uGamma',
+    'uGain',
+    'uVignette',
+    'uGrain',
+    'if (!renderSpec.allowPostProcessing)',
+    'reducedMotion',
+    'flashSensitivity',
+  ]) {
+    assert.ok(pipelineSrc.includes(token), `aaaPostPipeline.ts missing invariant: ${token}`);
+  }
+
+  // 2. All 3 real-time 3D viewports share createAAAPostPipeline & resize/dispose cleanly
+  for (const [name, src] of [
+    ['Temporal3DViewport', vpSrc],
+    ['BlackwoodRealtime3D', menu3dSrc],
+    ['Dream3DViewport', dream3dSrc],
+  ] as const) {
+    assert.ok(src.includes('createAAAPostPipeline'), `${name} must use shared createAAAPostPipeline`);
+    assert.ok(src.includes('postPipeline.resize('), `${name} must resize postPipeline`);
+    assert.ok(src.includes('postPipeline.dispose()'), `${name} must dispose postPipeline`);
+  }
+
+  // 3. BlackwoodRealtime3D replaces flat ad-hoc ground/road/guardrail materials with PBR library maps
+  assert.ok(menu3dSrc.includes('mats.wetAsphalt.clone()'), 'Menu road uses PBR wetAsphalt maps');
+  assert.ok(menu3dSrc.includes('mats.grass.clone()'), 'Menu terrain uses PBR grass maps');
+  assert.ok(menu3dSrc.includes('mats.rustedMetal.clone()') && menu3dSrc.includes('mats.oldTimber.clone()'), 'Menu guardrail uses PBR rustedMetal & oldTimber maps');
+
+  // 4. Floating Global Signal Network tile sits cleanly beneath cabinet with zero duplicate nav row
+  assert.ok(netTileSrc.includes('data-menu-item="network"') && netTileSrc.includes('data-floating-network="true"'));
+  assert.ok(!netTileSrc.includes('animate-pulse') && !netTileSrc.includes('animate-ping'), 'No pulsing status dots on network tile');
+  assert.ok(cabinetSrc.includes('embedded'), 'FloatingArcadeCabinet supports stacked embedded mode');
+  assert.ok(landingSrc.includes('FloatingSignalNetworkTile') && landingSrc.includes('isNetworkTile && isDesktopCabinetViewport'), 'Zero duplicate network row on desktop/tablet');
 });
 
 console.log(`\nAll ${passed} integrity & logic suites passed.`);
