@@ -564,7 +564,7 @@ export function StoryPanel({
     slateTimerRef.current = window.setTimeout(() => {
       setShowLocationSlate(false);
       slateTimerRef.current = null;
-    }, 4550);
+    }, 2800);
   }, [episode.id, activeRoomKey]);
 
   const envProfile = useMemo(
@@ -1054,16 +1054,96 @@ export function StoryPanel({
       ? 'resolve'
       : 'decide';
 
+  const EPISODE_OBJECTIVE_COPY: Record<
+    string,
+    { orient: string; investigate: string; resolve: string }
+  > = {
+    s1e1: {
+      orient: 'Inspect Daniel’s upright bicycle beneath the bend.',
+      investigate: 'Inspect the hissing field radio — or answer Inspector Voss.',
+      resolve: 'Tune the analog receiver to 86.6 FM.',
+    },
+    s1e2: {
+      orient: 'Examine Daniel’s desk notes and cassette before dawn.',
+      investigate: 'Check the ridge tacks and window glass — or speak with Maren.',
+      resolve: 'Decode the four-digit cassette latch cipher.',
+    },
+    s1e3: {
+      orient: 'Inspect the carved marks beside the Blackwood Shed door.',
+      investigate: 'Check the silk wire and rafters for the remaining symbol.',
+      resolve: 'Align the three iron drums on the mechanical lock.',
+    },
+    s1e4: {
+      orient: 'Check the 02:12 grid drop printout along the panel wall.',
+      investigate: 'Inspect the brass balance plate before rerouting power.',
+      resolve: 'Balance all three basement transformer circuits.',
+    },
+    s1e5: {
+      orient: 'Check the blackout countdown log by the tunnel arch.',
+      investigate: 'Inspect the vibrating bulkhead hatch and 1953 rail stub.',
+      resolve: 'Unlock Tunnel Service Locker #4.',
+    },
+    s2e1: {
+      orient: 'Inspect Cabinet 06’s conduit bridge on the arcade floor.',
+      investigate: 'Trace the timestamp slip and switchboard trunk line.',
+      resolve: 'Route the arcade conduit circuit left to right.',
+    },
+    s2e2: {
+      orient: 'Examine the four-year recurrence clippings on the wall.',
+      investigate: 'Check the hearth note before reconstructing the timeline.',
+      resolve: 'Order the four family wall links chronologically.',
+    },
+    s2e3: {
+      orient: 'Inspect the tri-way marker at the 02:12 junction.',
+      investigate: 'Review the survey note before stabilizing the crossing.',
+      resolve: 'Select the three years in stabilization order.',
+    },
+    s2e4: {
+      orient: 'Inspect Archive Frame A beneath the desk lamp.',
+      investigate: 'Check the clinic transfer receipt in the stacks.',
+      resolve: 'Verify the matching archive identity frames.',
+    },
+    s2e5: {
+      orient: 'Examine Daniel’s subjective thread inside the Null Room.',
+      investigate: 'Check the paired echoes along the inner threshold.',
+      resolve: 'Sequence Daniel’s memories from first to last.',
+    },
+    s3e1: {
+      orient: 'Inspect Emil’s 1920 coil notes on the mill workbench.',
+      investigate: 'Check the three harmonic markings before energizing.',
+      resolve: 'Calibrate the first coil without overload.',
+    },
+    s3e2: {
+      orient: 'Inspect the opening phrase marker by the copper mast.',
+      investigate: 'Examine the wax cylinder stamp and singing arc.',
+      resolve: 'Assemble the four First Voice transmission fragments.',
+    },
+    s3e3: {
+      orient: 'Inspect the Subject 33 dossier on the vault desk.',
+      investigate: 'Compare the confiscated pocket effects and grease-pencil note.',
+      resolve: 'Select the four facts proving the contradiction.',
+    },
+    s3e4: {
+      orient: 'Inspect the Operator voiceprint log at the bunker console.',
+      investigate: 'Check the cycle odometer and seated posture cues.',
+      resolve: 'Complete the Operator handshake verification.',
+    },
+    s3e5: {
+      orient: 'Examine the zero-crossing axis at the heart of the chamber.',
+      investigate: 'Inspect Emil’s master throw and oak notch records.',
+      resolve: 'Synchronize all four November harmonics.',
+    },
+  };
+  const epCopy = EPISODE_OBJECTIVE_COPY[episode.id];
+
   const nowTask = pendingOutcome
     ? 'Decision locked in — review impact and continue.'
     : flowStage === 'orient'
-    ? episode.id === 's1e1'
-      ? 'Find out what happened to Daniel.'
-      : `Sweep ${episode.locationLabel} and tap glowing hotspots.`
+    ? epCopy?.orient ?? `Sweep ${episode.locationLabel} and inspect glowing clues.`
     : flowStage === 'investigate'
-    ? `Inspect ${episode.minInspectToDecide - inspected.length} more clue(s) in the scene.`
+    ? epCopy?.investigate ?? `Inspect ${episode.minInspectToDecide - inspected.length} more clue(s) in the scene.`
     : flowStage === 'resolve'
-    ? `Resolve ${episode.puzzle.title}.`
+    ? epCopy?.resolve ?? `Resolve ${episode.puzzle.title}.`
     : episode.decisionTitle;
 
   const focusCta = pendingOutcome

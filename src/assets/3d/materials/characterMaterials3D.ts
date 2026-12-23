@@ -299,10 +299,12 @@ export function createCharacterPbrMaterials(
       normalScale: new THREE.Vector2(0.18, 0.18),
       roughness: wetRough,
       metalness: 0.04,
-      sheen: useSheen ? 0.52 : 0,
-      sheenRoughness: 0.74,
+      sheen: useSheen ? 0.6 : 0,
+      sheenRoughness: 0.68,
       sheenColor,
-      envMapIntensity: isEcho ? 1.2 : 0.88,
+      clearcoat: useSheen && spec.garmentWear >= 0.34 ? 0.22 : 0,
+      clearcoatRoughness: 0.42,
+      envMapIntensity: isEcho ? 1.25 : 0.98,
       flatShading: true,
       transparent: isEcho,
       opacity: isEcho ? 0.74 : 1,
@@ -471,26 +473,26 @@ export function createCharacterPbrMaterials(
   const scleraMat = track(
     new THREE.MeshStandardMaterial({
       color: spec.eyeScleraHex,
-      roughness: 0.24,
+      roughness: 0.2,
       metalness: 0.04,
-      envMapIntensity: 1.25,
-      emissive: isEcho ? 0x55d5de : 0x22201c,
-      emissiveIntensity: isEcho ? 0.48 : 0.2,
+      envMapIntensity: 1.38,
+      emissive: isEcho ? 0x55d5de : 0x2a2620,
+      emissiveIntensity: isEcho ? 0.52 : 0.26,
     })
   );
 
   const irisMat = track(
     new THREE.MeshStandardMaterial({
       color: spec.eyeIrisHex,
-      roughness: 0.16,
-      metalness: 0.14,
-      envMapIntensity: 1.45,
+      roughness: 0.14,
+      metalness: 0.16,
+      envMapIntensity: 1.62,
     })
   );
 
   const catchlightMat = track(
     new THREE.MeshBasicMaterial({
-      color: isEcho ? 0xd9ffff : 0xf7efe0,
+      color: isEcho ? 0xe6ffff : 0xfff5e4,
     })
   );
 

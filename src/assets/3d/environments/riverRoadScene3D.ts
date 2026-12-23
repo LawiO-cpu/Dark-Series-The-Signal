@@ -213,6 +213,8 @@ export function buildRiverRoadScene3D(params: {
   let sodiumCone: THREE.Mesh | null = null;
   let substationLight: THREE.PointLight | null = null;
   let ditchRadioHandle: PocketRadio3DHandle | null = null;
+  let ditchRadioPool: THREE.Mesh | null = null;
+  let ditchRadioLight: THREE.PointLight | null = null;
   let tokenGroup: THREE.Group | null = null;
   let chalkGlowLight: THREE.PointLight | null = null;
 
@@ -295,12 +297,17 @@ export function buildRiverRoadScene3D(params: {
     const railSpan = trackGeo(createBeveledBoxGeometry(2.65, 0.22, 0.075, 0.016, 1));
     const reflectorGeo = trackGeo(new THREE.BoxGeometry(0.055, 0.11, 0.025));
     const reflectorMat = trackMat(new THREE.MeshBasicMaterial({ color: 0xeab867 }));
+    const bracketGeo = trackGeo(createBeveledBoxGeometry(0.16, 0.19, 0.055, 0.008, 1));
     for (let gx = -12; gx <= 12; gx += 2.6) {
       const post = new THREE.Mesh(postGeo, mats.oldTimber);
       post.position.set(gx, 0.37, -2.28);
       post.castShadow = castShadows;
       post.receiveShadow = true;
       guardrailGroup.add(post);
+
+      const bracket = new THREE.Mesh(bracketGeo, mats.paintedSteelDark);
+      bracket.position.set(gx, 0.48, -2.22);
+      guardrailGroup.add(bracket);
 
       // Subtle reflective delineator tabs every other post to guide eye along the bend toward the treeline exit
       if (Math.round((gx + 12) / 2.6) % 2 === 1) {
@@ -433,12 +440,12 @@ export function buildRiverRoadScene3D(params: {
     bikeContact.mesh.position.set(bikePos.x, bikePos.y + 0.036, bikePos.z);
     root.add(bikeContact.mesh);
 
-    // Warm bicycle headlamp ground spill decal (matches key art benchmark!)
-    const bikePoolGeo = trackGeo(new THREE.PlaneGeometry(2.5, 1.8));
+    // Warm bicycle headlamp ground spill decal (guides eye immediately from spawn toward Daniel's bike)
+    const bikePoolGeo = trackGeo(new THREE.PlaneGeometry(3.3, 2.2));
     bikePoolGeo.rotateX(-Math.PI / 2);
-    const bikePoolMat = trackMat(createGroundLightPoolMaterial(0xffcf78, 0.22));
+    const bikePoolMat = trackMat(createGroundLightPoolMaterial(0xffd07a, 0.34));
     const bikePool = new THREE.Mesh(bikePoolGeo, bikePoolMat);
-    bikePool.position.set(bikePos.x + 0.65, bikePos.y + 0.048, bikePos.z + 0.2);
+    bikePool.position.set(bikePos.x + 0.72, bikePos.y + 0.048, bikePos.z + 0.24);
     root.add(bikePool);
 
     const bikeAnchor = new THREE.Object3D();
@@ -450,10 +457,22 @@ export function buildRiverRoadScene3D(params: {
     ditchRadioHandle = buildPocketRadio3D(mats);
     ditchRadioHandle.group.position.set(radioPos.x, radioPos.y + 0.14, radioPos.z);
     ditchRadioHandle.group.rotation.set(-0.28, 0.42, 0.22);
-    ditchRadioHandle.group.scale.setScalar(0.32);
+    ditchRadioHandle.group.scale.setScalar(0.34);
     ditchRadioHandle.setState(86.6, 0.92, true, false);
     root.add(ditchRadioHandle.group);
     disposableAssets.push(ditchRadioHandle);
+
+    // Subtle cyan backlit dial spill in the ditch so the modified radio reads naturally before pickup
+    const radioPoolGeo = trackGeo(new THREE.PlaneGeometry(1.7, 1.25));
+    radioPoolGeo.rotateX(-Math.PI / 2);
+    const radioPoolMat = trackMat(createGroundLightPoolMaterial(0x7ae6db, 0.26));
+    ditchRadioPool = new THREE.Mesh(radioPoolGeo, radioPoolMat);
+    ditchRadioPool.position.set(radioPos.x, radioPos.y + 0.046, radioPos.z + 0.04);
+    root.add(ditchRadioPool);
+
+    ditchRadioLight = new THREE.PointLight(0x7ae6db, 2.2, 4.2, 1.8);
+    ditchRadioLight.position.set(radioPos.x, radioPos.y + 0.42, radioPos.z + 0.18);
+    root.add(ditchRadioLight);
 
     const radioContact = createContactShadowPlane(0.32, 0.24, backdrops.contactShadowTexture, 0.44);
     trackGeo(radioContact.geometry);
@@ -465,6 +484,68 @@ export function buildRiverRoadScene3D(params: {
     radioAnchor.position.set(radioPos.x, radioPos.y + 0.36, radioPos.z);
     root.add(radioAnchor);
     anchorNodes['hs_s1e1_radio'] = radioAnchor;
+
+    // Composite weathered timber trailhead lantern landmark linking organically to Pine Treeline exit
+    const bendExitPos = worldPctTo3D(91.5, 0.32, roomId);
+    const exitLandmark = new THREE.Group();
+    exitLandmark.name = 'bend_exit_lantern_post';
+    exitLandmark.position.set(bendExitPos.x, bendExitPos.y, bendExitPos.z - 0.18);
+
+    const exitPost = new THREE.Mesh(
+      trackGeo(createBeveledBoxGeometry(0.11, 1.92, 0.11, 0.014, 1)),
+      mats.oldTimber
+    );
+    exitPost.position.set(0, 0.96, 0);
+    exitPost.castShadow = castShadows;
+    exitPost.receiveShadow = true;
+    exitLandmark.add(exitPost);
+
+    const exitArm = new THREE.Mesh(
+      trackGeo(createBeveledBoxGeometry(0.56, 0.08, 0.08, 0.01, 1)),
+      mats.oldTimber
+    );
+    exitArm.position.set(-0.22, 1.82, 0.03);
+    exitArm.castShadow = castShadows;
+    exitLandmark.add(exitArm);
+
+    const exitBrace = new THREE.Mesh(
+      trackGeo(createBeveledBoxGeometry(0.32, 0.055, 0.055, 0.008, 1)),
+      mats.oldTimber
+    );
+    exitBrace.position.set(-0.14, 1.66, 0.03);
+    exitBrace.rotation.z = 0.72;
+    exitLandmark.add(exitBrace);
+
+    const exitCap = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(0.115, 0.085, 6)), mats.paintedSteelDark);
+    exitCap.position.set(-0.42, 1.73, 0.03);
+    exitLandmark.add(exitCap);
+
+    const exitLampGlass = new THREE.Mesh(
+      trackGeo(new THREE.CylinderGeometry(0.062, 0.055, 0.14, 6)),
+      trackMat(new THREE.MeshBasicMaterial({ color: 0xffd584 }))
+    );
+    exitLampGlass.position.set(-0.42, 1.63, 0.03);
+    exitLandmark.add(exitLampGlass);
+
+    const exitCageBase = new THREE.Mesh(
+      trackGeo(new THREE.CylinderGeometry(0.072, 0.065, 0.032, 6)),
+      mats.paintedSteelDark
+    );
+    exitCageBase.position.set(-0.42, 1.55, 0.03);
+    exitLandmark.add(exitCageBase);
+
+    root.add(exitLandmark);
+
+    const exitPoolGeo = trackGeo(new THREE.PlaneGeometry(2.6, 2.2));
+    exitPoolGeo.rotateX(-Math.PI / 2);
+    const exitPoolMat = trackMat(createGroundLightPoolMaterial(0xffcb72, 0.24));
+    const exitPool = new THREE.Mesh(exitPoolGeo, exitPoolMat);
+    exitPool.position.set(bendExitPos.x - 0.36, bendExitPos.y + 0.045, bendExitPos.z - 0.1);
+    root.add(exitPool);
+
+    const exitLampLight = new THREE.PointLight(0xffcb72, 4.0, 7.2, 1.75);
+    exitLampLight.position.set(bendExitPos.x - 0.42, bendExitPos.y + 1.64, bendExitPos.z + 0.05);
+    root.add(exitLampLight);
 
     // County Patrol Cruiser parked on shoulder behind Inspector Voss (x:39, depth:0.16)
     const cruiserAsset = buildPatrolCruiser3D(mats, false);
@@ -592,7 +673,13 @@ export function buildRiverRoadScene3D(params: {
     const stump = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.32, 0.44, 0.56, 7)), mats.pineBark);
     stump.position.set(stumpPos.x, stumpPos.y + 0.25, stumpPos.z);
     stump.castShadow = castShadows;
+    stump.receiveShadow = true;
     root.add(stump);
+    const stumpContact = createContactShadowPlane(0.86, 0.72, backdrops.contactShadowTexture, 0.46);
+    trackGeo(stumpContact.geometry);
+    trackMat(stumpContact.material);
+    stumpContact.mesh.position.set(stumpPos.x, stumpPos.y + 0.025, stumpPos.z);
+    root.add(stumpContact.mesh);
 
     // Orbit Arcade Token & Rain-Warped Flyer in mud (hs_s1e1_token at x:52, depth:0.68)
     const tokPos = worldPctTo3D(52, 0.68, roomId);
@@ -640,8 +727,8 @@ export function buildRiverRoadScene3D(params: {
     signBoard.rotation.z = -0.05;
     root.add(signBoard);
 
-    // Warm trailhead marker lantern on signpost (diegetic exit landmark without extra UI)
-    const lanternCap = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(0.11, 0.09, 6)), mats.paintedSteelDark);
+    // Warm trailhead marker lantern cage & ground spill on signpost (diegetic exit landmark)
+    const lanternCap = new THREE.Mesh(trackGeo(new THREE.ConeGeometry(0.115, 0.09, 6)), mats.paintedSteelDark);
     lanternCap.position.set(signPos.x, signPos.y + 1.98, signPos.z - 0.2);
     root.add(lanternCap);
     const lanternGlass = new THREE.Mesh(
@@ -650,7 +737,19 @@ export function buildRiverRoadScene3D(params: {
     );
     lanternGlass.position.set(signPos.x, signPos.y + 1.89, signPos.z - 0.2);
     root.add(lanternGlass);
-    const lanternLight = new THREE.PointLight(0xffcb72, 4.2, 7.5, 1.8);
+    const lanternBase = new THREE.Mesh(
+      trackGeo(new THREE.CylinderGeometry(0.072, 0.065, 0.032, 6)),
+      mats.paintedSteelDark
+    );
+    lanternBase.position.set(signPos.x, signPos.y + 1.81, signPos.z - 0.2);
+    root.add(lanternBase);
+    const signPoolGeo = trackGeo(new THREE.PlaneGeometry(2.5, 2.0));
+    signPoolGeo.rotateX(-Math.PI / 2);
+    const signPoolMat = trackMat(createGroundLightPoolMaterial(0xffcb72, 0.22));
+    const signPool = new THREE.Mesh(signPoolGeo, signPoolMat);
+    signPool.position.set(signPos.x, signPos.y + 0.035, signPos.z - 0.12);
+    root.add(signPool);
+    const lanternLight = new THREE.PointLight(0xffcb72, 4.4, 7.6, 1.75);
     lanternLight.position.set(signPos.x, signPos.y + 1.88, signPos.z - 0.12);
     root.add(lanternLight);
 
@@ -663,6 +762,11 @@ export function buildRiverRoadScene3D(params: {
     puzMesh.position.set(puzPos.x, puzPos.y + 0.24, puzPos.z);
     puzMesh.castShadow = castShadows;
     root.add(puzMesh);
+    const treelinePuzContact = createContactShadowPlane(0.68, 0.52, backdrops.contactShadowTexture, 0.46);
+    trackGeo(treelinePuzContact.geometry);
+    trackMat(treelinePuzContact.material);
+    treelinePuzContact.mesh.position.set(puzPos.x, puzPos.y + 0.025, puzPos.z);
+    root.add(treelinePuzContact.mesh);
     treelinePuzBox = puzMesh;
     const puzzleAnchor = new THREE.Object3D();
     puzzleAnchor.position.set(puzPos.x, puzPos.y + 0.95, puzPos.z);
@@ -1053,6 +1157,16 @@ export function buildRiverRoadScene3D(params: {
       if (ditchRadioHandle) {
         ditchRadioHandle.group.visible = !hasRadio;
       }
+      if (ditchRadioPool) {
+        ditchRadioPool.visible = !hasRadio;
+      }
+      if (ditchRadioLight) {
+        ditchRadioLight.intensity = hasRadio
+          ? 0
+          : reducedMotion || flashSensitivity
+          ? 2.1
+          : 1.9 + Math.sin(timeSec * 3.1) * 0.35;
+      }
       if (tokenGroup) {
         tokenGroup.visible = !hasToken;
         if (!hasToken && !reducedMotion) {
@@ -1106,7 +1220,7 @@ export function buildRiverRoadScene3D(params: {
       // Phosphor chalk trace reacts directly when flashlight shines near guardrail stub
       if (chalkGlowLight && !isBend) {
         const dist = Math.hypot(aimWorldX - 78, aimWorldY - 44);
-        chalkGlowLight.intensity = flashlightOn && dist <= 20 ? 3.8 : 0.35;
+        chalkGlowLight.intensity = flashlightOn && dist <= 22 ? 4.4 : 0.62;
       }
 
       // 86.6 MHz Signature Geometric Anomaly & Carrier Wave Motif

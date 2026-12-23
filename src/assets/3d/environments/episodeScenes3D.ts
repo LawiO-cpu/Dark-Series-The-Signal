@@ -143,9 +143,24 @@ function buildFallbackInterior3D(opts: BuildEpisodeSceneOptions): UnifiedScene3D
   root.add(unit);
   registerPuzzleAnchor(root, anchorNodes, puzzleAnchor.x, puzzleAnchor.depth, roomId, 1.35);
 
-  const keyLight = new THREE.PointLight(pal.sodiumHex, 14, 16, 1.6);
+  const keyLight = new THREE.PointLight(pal.sodiumHex, 16, 17, 1.55);
   keyLight.position.set(deskPos.x, 2.8, 0.6);
   root.add(keyLight);
+
+  const deskPoolMat = tr.mat(
+    new THREE.MeshBasicMaterial({
+      color: pal.sodiumHex,
+      transparent: true,
+      opacity: 0.16,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    })
+  );
+  const deskPoolGeo = tr.geo(new THREE.CircleGeometry(2.6, 20));
+  deskPoolGeo.rotateX(-Math.PI / 2);
+  const deskPool = new THREE.Mesh(deskPoolGeo, deskPoolMat);
+  deskPool.position.set(deskPos.x, 0.02, 0.45);
+  root.add(deskPool);
 
   const atmo = buildAtmosphereSystem3D(
     {

@@ -5080,6 +5080,7 @@ export default function App() {
           transition={activeTransition}
           letterboxingEnabled={settings.letterboxing ?? true}
           reducedMotion={Boolean(settings.reducedMotion)}
+          flashSensitivity={!(settings.glitchEffects ?? true)}
           onSkip={finishTransition}
         />
       )}

@@ -86,6 +86,9 @@ interface ExplorationHUDProps {
   isFullscreen?: boolean;
   onToggleFullscreen?: () => void;
   onOpenPause?: () => void;
+  calmOpeningHud?: boolean;
+  npcPresent?: boolean;
+  speakerName?: string;
 }
 
 export function ExplorationHUD({
@@ -136,10 +139,38 @@ export function ExplorationHUD({
   isFullscreen = false,
   onToggleFullscreen,
   onOpenPause,
+  calmOpeningHud = false,
+  npcPresent = true,
+  speakerName,
 }: ExplorationHUDProps) {
   const [toolsOpen, setToolsOpen] = useState(false);
   const [objectiveExpanded, setObjectiveExpanded] = useState(false);
   const prompts = getInputPromptSpec(inputMode, keyBindings);
+
+  const EPISODE_PUZZLE_CTA: Record<string, string> = {
+    s1e1: 'Tune 86.6 FM →',
+    s1e2: 'Decode Cipher →',
+    s1e3: 'Align Lock →',
+    s1e4: 'Balance Power →',
+    s1e5: 'Open Locker →',
+    s2e1: 'Route Circuit →',
+    s2e2: 'Order Wall →',
+    s2e3: 'Stabilize Door →',
+    s2e4: 'Match Frames →',
+    s2e5: 'Sequence Echoes →',
+    s3e1: 'Calibrate Coil →',
+    s3e2: 'Decode Voice →',
+    s3e3: 'Verify Record →',
+    s3e4: 'Verify Operator →',
+    s3e5: 'Sync Origin →',
+  };
+
+  const shortSpeaker =
+    episode.id === 's1e1'
+      ? 'Voss'
+      : speakerName
+      ? speakerName.replace(/^(Inspector|Dr\.|The)\s+/i, '').trim().split(/\s+/)[0]
+      : '';
 
   const primaryLabel = pendingOutcome
     ? episode.index === EPISODES.length - 1
@@ -150,10 +181,16 @@ export function ExplorationHUD({
     : puzzleSolved
     ? 'View Decision'
     : inspectedCount >= episode.minInspectToDecide
-    ? 'Open Puzzle'
-    : hasDialogue && !dialogueFinished
-    ? 'Speak →'
-    : 'Open Puzzle';
+    ? EPISODE_PUZZLE_CTA[episode.id] ?? 'Open Puzzle'
+    : hasDialogue && !dialogueFinished && (!calmOpeningHud || npcPresent)
+    ? episode.id === 's1e1'
+      ? 'Speak to Voss →'
+      : shortSpeaker
+      ? `Speak to ${shortSpeaker} →`
+      : 'Speak →'
+    : calmOpeningHud && inspectedCount < episode.minInspectToDecide
+    ? 'Inspect Clue →'
+    : EPISODE_PUZZLE_CTA[episode.id] ?? 'Open Puzzle';
 
   return (
     <header
@@ -162,22 +199,22 @@ export function ExplorationHUD({
       className="pointer-events-none absolute inset-x-0 top-0 z-30 flex flex-wrap items-start justify-between gap-2 bg-gradient-to-b from-[#05070b]/84 via-[#05070b]/35 to-transparent p-2.5 sm:p-3.5"
     >
       {/* Top-Left: Quiet Typographic Location Slate & Subtle Current Objective */}
-      <div className="pointer-events-auto max-w-[min(92vw,480px)] bg-[#06090e]/90 px-3 py-1.5">
+      <div className="pointer-events-auto max-w-[min(92vw,480px)] border-l-2 border-[#f2cb7e]/70 bg-[#060a11]/84 px-3 py-1.5 backdrop-blur-[1px]">
         <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
           <span className={`font-mono text-[11px] font-semibold tracking-wider ${eraAccent.text}`}>
             {episode.year}
           </span>
           <span aria-hidden="true" className="text-[#475569]">·</span>
-          <strong className="font-display text-base font-semibold text-[#f0f4f8] sm:text-lg">
+          <strong className="font-display text-base font-semibold text-[#f4f7fb] sm:text-lg">
             {episode.title}
           </strong>
           <span aria-hidden="true" className="hidden text-[#475569] sm:inline">·</span>
-          <span className="hidden font-mono text-[10px] text-[#9fb0c2] sm:inline">
+          <span className="hidden font-mono text-[10px] text-[#9fb2c2] sm:inline">
             {roomName}
           </span>
           <span aria-hidden="true" className="text-[#475569]">·</span>
-          <span className="font-mono text-[10px] tabular-nums text-[#cbd5e1]">
-            <span className={inspectedCount >= episode.minInspectToDecide ? 'text-[#77c294]' : 'text-[#eab867]'}>
+          <span className="font-mono text-[10px] tabular-nums text-[#dce6f0]">
+            <span className={inspectedCount >= episode.minInspectToDecide ? 'text-[#7ae6db]' : 'text-[#f2cb7e]'}>
               {inspectedCount}/{totalHotspots}
             </span>{' '}
             clues
@@ -187,18 +224,18 @@ export function ExplorationHUD({
           type="button"
           onClick={() => setObjectiveExpanded((v) => !v)}
           aria-expanded={objectiveExpanded}
-          className={`mt-0.5 block w-full text-left font-mono text-[10px] text-[#9fb0c2] hover:text-[#f0f4f8] ${
+          className={`mt-0.5 block w-full text-left font-mono text-[10px] text-[#a6b8c8] hover:text-[#f4f7fb] ${
             objectiveExpanded ? 'whitespace-normal leading-snug' : 'truncate'
           }`}
           title="Tap to expand or collapse objective"
         >
-          <span className="text-[#d99b43]">OBJECTIVE:</span> {nowTask}
+          <span className="text-[#f2cb7e]">NOW:</span> {nowTask}
         </button>
       </div>
 
       {/* Top-Right: Minimal Field Tool Dock & Primary CTA */}
       <div className="pointer-events-auto relative flex flex-wrap items-center gap-1.5">
-        {canReplayOpening && onReplayOpening && (
+        {!calmOpeningHud && canReplayOpening && onReplayOpening && (
           <button
             type="button"
             onClick={() => {
@@ -259,7 +296,7 @@ export function ExplorationHUD({
           <span className="hidden md:inline">Pulse</span>
         </button>
 
-        {onToggleCamera && (
+        {!calmOpeningHud && onToggleCamera && (
           <button
             type="button"
             aria-pressed={cameraOpen}
@@ -279,7 +316,7 @@ export function ExplorationHUD({
           </button>
         )}
 
-        {supportedCompareEras && supportedCompareEras.length > 1 && onCycleCompareEra && (
+        {!calmOpeningHud && supportedCompareEras && supportedCompareEras.length > 1 && onCycleCompareEra && (
           <button
             type="button"
             aria-pressed={Boolean(activeCompareEra)}
@@ -314,7 +351,7 @@ export function ExplorationHUD({
           <span className="hidden lg:inline">Journal</span>
         </button>
 
-        {onOpenMapAt && (
+        {!calmOpeningHud && onOpenMapAt && (
           <button
             type="button"
             onClick={() => {
@@ -537,6 +574,51 @@ export function ExplorationHUD({
                 >
                   <Aperture className="h-3.5 w-3.5 text-[#e8aa4f]" />
                   Photo Mode
+                </button>
+              )}
+
+              {calmOpeningHud && canReplayOpening && onReplayOpening && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundEngine.playClick();
+                    onReplayOpening();
+                    setToolsOpen(false);
+                  }}
+                  className="flex items-center gap-1.5 border border-[#253040] bg-[#0e141d] px-2.5 py-2 text-[#cbd5e1] hover:border-[#f2cb7e]"
+                >
+                  <RotateCcw className="h-3.5 w-3.5 text-[#f2cb7e]" />
+                  Replay Intro
+                </button>
+              )}
+
+              {calmOpeningHud && onToggleCamera && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundEngine.playClick();
+                    onToggleCamera();
+                    setToolsOpen(false);
+                  }}
+                  className="flex items-center gap-1.5 border border-[#253040] bg-[#0e141d] px-2.5 py-2 text-[#cbd5e1] hover:border-[#f2cb7e]"
+                >
+                  <Camera className="h-3.5 w-3.5 text-[#f2cb7e]" />
+                  {cameraOpen ? 'SLR ON' : 'Camera [P]'}
+                </button>
+              )}
+
+              {calmOpeningHud && supportedCompareEras && supportedCompareEras.length > 1 && onCycleCompareEra && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    soundEngine.playClick();
+                    onCycleCompareEra();
+                    setToolsOpen(false);
+                  }}
+                  className="flex items-center gap-1.5 border border-[#253040] bg-[#0e141d] px-2.5 py-2 text-[#cbd5e1] hover:border-[#9b7ee0]"
+                >
+                  <History className="h-3.5 w-3.5 text-[#b59ef0]" />
+                  {activeCompareEra ? `Echo · ${activeCompareEra}` : 'Echo Lens'}
                 </button>
               )}
 

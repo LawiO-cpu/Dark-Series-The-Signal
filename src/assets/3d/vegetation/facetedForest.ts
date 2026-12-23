@@ -39,13 +39,32 @@ export function buildFacetedPineTree(
   trunk.receiveShadow = true;
   group.add(trunk);
 
-  // Subtle exposed root flare
-  const rootGeo = new THREE.ConeGeometry(trunkBottomR * 1.65, 0.24 * heightScale, 5);
+  // Subtle exposed root buttresses for bottom-center ground anchoring
+  const rootGeo = new THREE.ConeGeometry(trunkBottomR * 1.72, 0.26 * heightScale, 5);
   const root = new THREE.Mesh(rootGeo, mats.pineBark);
-  root.position.y = 0.11 * heightScale;
+  root.position.y = 0.12 * heightScale;
   root.rotation.y = rand() * Math.PI;
   root.receiveShadow = true;
   group.add(root);
+
+  // Exposed lower deadwood stub branches break the straight cylinder silhouette
+  const stubCount = 1 + (seed % 2);
+  for (let s = 0; s < stubCount; s++) {
+    const stubH = (0.28 + rand() * 0.22) * heightScale;
+    const stubGeo = new THREE.CylinderGeometry(0.012 * heightScale, 0.032 * heightScale, stubH, 4);
+    const stub = new THREE.Mesh(stubGeo, mats.pineBark);
+    const ang = rand() * Math.PI * 2;
+    const sy = trunkH * (0.36 + s * 0.2 + rand() * 0.08);
+    stub.position.set(
+      Math.cos(ang) * trunkBottomR * 0.9,
+      sy,
+      Math.sin(ang) * trunkBottomR * 0.9
+    );
+    stub.rotation.z = (rand() > 0.5 ? 1 : -1) * (0.85 + rand() * 0.28);
+    stub.rotation.y = ang;
+    stub.castShadow = castShadow;
+    group.add(stub);
+  }
 
   canopyGroup.position.y = trunkH * 0.72;
   group.add(canopyGroup);
@@ -54,9 +73,9 @@ export function buildFacetedPineTree(
   let currentY = 0;
 
   for (let i = 0; i < tierCount; i++) {
-    const t = i / tierCount;
-    const tierRadius = (1.18 - t * 0.62 + (rand() - 0.5) * 0.14) * heightScale;
-    const tierH = (1.15 - t * 0.25 + rand() * 0.2) * heightScale;
+    const t = i / Math.max(1, tierCount - 1);
+    const tierRadius = (1.2 - t * 0.62 + (rand() - 0.5) * 0.14) * heightScale;
+    const tierH = (1.16 - t * 0.24 + rand() * 0.2) * heightScale;
     const radialSides = 6 + ((seed + i) % 2);
     const coneGeo = new THREE.ConeGeometry(tierRadius, tierH, radialSides, 1);
 
@@ -65,14 +84,17 @@ export function buildFacetedPineTree(
     for (let v = 0; v < pos.count; v++) {
       const py = pos.getY(v);
       if (py < 0) {
-        const j = 1 + (rand() - 0.5) * 0.14;
+        const j = 1 + (rand() - 0.5) * 0.16;
         pos.setX(v, pos.getX(v) * j);
         pos.setZ(v, pos.getZ(v) * j);
+        pos.setY(v, py + (rand() - 0.5) * 0.06 * heightScale);
       }
     }
     coneGeo.computeVertexNormals();
 
-    const cone = new THREE.Mesh(coneGeo, i % 2 === 0 ? foliageMat : mats.pineFoliageDark);
+    // Base-to-crown tonal layering: darker lower shade, brighter upper tiers catching moonlight
+    const tierMat = i >= tierCount - 2 ? mats.pineFoliageMid : i % 2 === 0 ? foliageMat : mats.pineFoliageDark;
+    const cone = new THREE.Mesh(coneGeo, tierMat);
     cone.position.y = currentY + tierH * 0.38;
     cone.position.x = (rand() - 0.5) * 0.08 * heightScale;
     cone.position.z = (rand() - 0.5) * 0.08 * heightScale;
@@ -83,7 +105,7 @@ export function buildFacetedPineTree(
     cone.receiveShadow = true;
     canopyGroup.add(cone);
 
-    currentY += tierH * 0.58;
+    currentY += tierH * 0.56;
   }
 
   return {
@@ -95,7 +117,7 @@ export function buildFacetedPineTree(
 }
 
 /**
- * Faceted roadside boulder with deterministic vertex jitter.
+ * Faceted roadside boulder with deterministic vertex jitter and subtle flanking stone chip.
  */
 export function buildRoadsideRock(
   seed: number,
@@ -108,7 +130,7 @@ export function buildRoadsideRock(
   const pos = geo.attributes.position;
   for (let i = 0; i < pos.count; i++) {
     pos.setX(i, pos.getX(i) * (0.85 + rand() * 0.35));
-    pos.setY(i, pos.getY(i) * (0.65 + rand() * 0.3));
+    pos.setY(i, pos.getY(i) * (0.62 + rand() * 0.32));
     pos.setZ(i, pos.getZ(i) * (0.85 + rand() * 0.35));
   }
   geo.computeVertexNormals();
@@ -117,6 +139,14 @@ export function buildRoadsideRock(
   mesh.rotation.set(rand() * 0.4, rand() * Math.PI * 2, rand() * 0.3);
   mesh.castShadow = castShadow;
   mesh.receiveShadow = true;
+
+  const chipGeo = new THREE.DodecahedronGeometry(0.14 * scale, 0);
+  const chip = new THREE.Mesh(chipGeo, mats.gravel);
+  chip.position.set(0.24 * scale, -0.06 * scale, 0.14 * scale);
+  chip.rotation.set(rand() * 0.8, rand() * Math.PI, rand() * 0.5);
+  chip.receiveShadow = true;
+  mesh.add(chip);
+
   return mesh;
 }
 

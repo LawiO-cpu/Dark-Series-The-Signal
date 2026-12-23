@@ -61,7 +61,11 @@ export function resolveKeyBindings(partial?: Partial<KeyBindingsMap> | null): Ke
 export function formatKeyLabel(key: string): string {
   if (key === ' ') return 'Space';
   if (key === 'Escape') return 'Esc';
-  if (key.startsWith('Arrow')) return key.replace('Arrow', '↑↓←→'.includes(key) ? '' : '');
+  if (key === 'ArrowUp') return '↑';
+  if (key === 'ArrowDown') return '↓';
+  if (key === 'ArrowLeft') return '←';
+  if (key === 'ArrowRight') return '→';
+  if (key.startsWith('Arrow')) return key.slice(5);
   if (key.length === 1) return key.toUpperCase();
   return key;
 }

@@ -217,23 +217,51 @@ export function buildInteriorShell3D(
     kickPlate.position.set(0, -1.06, 0.01);
     ajarPanel.add(kickPlate);
 
-    // Subtle warm threshold light spill & lintel exit plate (diegetic wayfinding)
+    // Diegetic warm threshold light spill & ajar corridor sliver (zero extra PointLights)
     const thresholdMat = tr.mat(
       new THREE.MeshBasicMaterial({
-        color: 0xeab867,
+        color: 0xf2cb7e,
         transparent: true,
-        opacity: 0.26,
+        opacity: 0.34,
         depthWrite: false,
       })
     );
-    const thresholdGeo = tr.geo(new THREE.PlaneGeometry(1.24, 0.44));
+    const thresholdGeo = tr.geo(new THREE.PlaneGeometry(1.16, 0.36));
     thresholdGeo.rotateX(-Math.PI / 2);
     const threshold = new THREE.Mesh(thresholdGeo, thresholdMat);
-    threshold.position.set(0, 0.018, 0.26);
+    threshold.position.set(0, 0.019, 0.22);
     threshold.name = xPos < 0 ? 'exit_threshold_l' : 'exit_threshold_r';
     frame.add(threshold);
 
-    const exitSignMat = tr.mat(new THREE.MeshBasicMaterial({ color: 0x70d6d1 }));
+    const thresholdHaloMat = tr.mat(
+      new THREE.MeshBasicMaterial({
+        color: 0xf2cb7e,
+        transparent: true,
+        opacity: 0.14,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    const thresholdHaloGeo = tr.geo(new THREE.PlaneGeometry(1.9, 0.92));
+    thresholdHaloGeo.rotateX(-Math.PI / 2);
+    const thresholdHalo = new THREE.Mesh(thresholdHaloGeo, thresholdHaloMat);
+    thresholdHalo.position.set(0, 0.016, 0.42);
+    frame.add(thresholdHalo);
+
+    // Subtle vertical light sliver inside the ajar frame gap
+    const sliverMat = tr.mat(
+      new THREE.MeshBasicMaterial({
+        color: 0xf2cb7e,
+        transparent: true,
+        opacity: 0.42,
+        depthWrite: false,
+      })
+    );
+    const sliver = new THREE.Mesh(tr.geo(new THREE.PlaneGeometry(0.11, 2.38)), sliverMat);
+    sliver.position.set(xPos < 0 ? 0.34 : -0.34, 1.22, -0.05);
+    frame.add(sliver);
+
+    const exitSignMat = tr.mat(new THREE.MeshBasicMaterial({ color: 0x7ae6db }));
     const exitSign = new THREE.Mesh(tr.geo(createBeveledBoxGeometry(0.36, 0.11, 0.06, 0.008, 1)), mats.paintedSteelDark);
     exitSign.position.set(0, 2.86, 0.08);
     frame.add(exitSign);
@@ -314,6 +342,33 @@ export function buildDeskGroup3D(
     }
   }
 
+  // Center apron pencil drawer + brass knob & modesty panel for crisp low-poly furniture read
+  const centerDrawer = new THREE.Mesh(
+    tr.geo(createBeveledBoxGeometry(1.04, 0.14, 0.72, 0.012, 1)),
+    mats.oldTimber
+  );
+  centerDrawer.position.set(0, 0.67, 0.06);
+  g.add(centerDrawer);
+  const centerKnob = new THREE.Mesh(tr.geo(new THREE.CylinderGeometry(0.022, 0.022, 0.032, 6)), mats.brass);
+  centerKnob.rotation.x = Math.PI / 2;
+  centerKnob.position.set(0, 0.67, 0.435);
+  g.add(centerKnob);
+
+  // Grounded under-desk contact shadow slab keeps furniture anchored on hardwood & concrete
+  const deskAoMat = tr.mat(
+    new THREE.MeshBasicMaterial({
+      color: 0x030508,
+      transparent: true,
+      opacity: 0.36,
+      depthWrite: false,
+    })
+  );
+  const deskAoGeo = tr.geo(new THREE.PlaneGeometry(2.55, 1.24));
+  deskAoGeo.rotateX(-Math.PI / 2);
+  const deskAo = new THREE.Mesh(deskAoGeo, deskAoMat);
+  deskAo.position.set(0, 0.012, 0.02);
+  g.add(deskAo);
+
   // Storytelling desk clutter: blotter pad, dossier folder stack & ceramic coffee mug
   const blotter = new THREE.Mesh(tr.geo(new THREE.BoxGeometry(0.92, 0.016, 0.56)), mats.leather);
   blotter.position.set(0.08, 0.836, 0.08);
@@ -343,10 +398,27 @@ export function buildDeskGroup3D(
     shade.position.set(-0.72, 1.24, -0.2);
     shade.rotation.z = -0.25;
     g.add(shade);
-    const bulbMat = tr.mat(new THREE.MeshBasicMaterial({ color: options.lampColor ?? 0xffe4a3 }));
+    const lampHex = options.lampColor ?? 0xffe4a3;
+    const bulbMat = tr.mat(new THREE.MeshBasicMaterial({ color: lampHex }));
     const bulb = new THREE.Mesh(tr.geo(new THREE.SphereGeometry(0.045, 6, 5)), bulbMat);
     bulb.position.set(-0.72, 1.18, -0.2);
     g.add(bulb);
+
+    // Subtle tabletop warm glow pool beneath the banker lamp (zero extra PointLights)
+    const desktopGlowMat = tr.mat(
+      new THREE.MeshBasicMaterial({
+        color: lampHex,
+        transparent: true,
+        opacity: 0.2,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    const desktopGlowGeo = tr.geo(new THREE.CircleGeometry(0.62, 14));
+    desktopGlowGeo.rotateX(-Math.PI / 2);
+    const desktopGlow = new THREE.Mesh(desktopGlowGeo, desktopGlowMat);
+    desktopGlow.position.set(-0.62, 0.835, -0.05);
+    g.add(desktopGlow);
   }
 
   return g;
@@ -392,6 +464,54 @@ export function buildInstrumentUnit3D(
     const stick = new THREE.Mesh(tr.geo(new THREE.CylinderGeometry(0.015, 0.015, 0.11, 5)), mats.brass);
     stick.position.set(-0.18, 1.06, 0.52);
     g.add(stick);
+
+    const ballTopMat = tr.mat(new THREE.MeshBasicMaterial({ color: 0xf2cb7e }));
+    const ballTop = new THREE.Mesh(tr.geo(new THREE.SphereGeometry(0.032, 7, 6)), ballTopMat);
+    ballTop.position.set(-0.18, 1.125, 0.52);
+    g.add(ballTop);
+
+    const btnCyanMat = tr.mat(new THREE.MeshBasicMaterial({ color: 0x7ae6db }));
+    [
+      [0.06, 1.03, 0.5, btnCyanMat],
+      [0.16, 1.045, 0.48, ballTopMat],
+      [0.24, 1.02, 0.52, btnCyanMat],
+    ].forEach(([bx, by, bz, bm]) => {
+      const btn = new THREE.Mesh(
+        tr.geo(new THREE.CylinderGeometry(0.024, 0.024, 0.02, 6)),
+        bm as THREE.Material
+      );
+      btn.position.set(bx as number, by as number, bz as number);
+      btn.rotation.x = 0.2;
+      g.add(btn);
+    });
+
+    const coinDoor = new THREE.Mesh(
+      tr.geo(createBeveledBoxGeometry(0.38, 0.44, 0.04, 0.008, 1)),
+      mats.paintedSteelDark
+    );
+    coinDoor.position.set(0, 0.52, 0.425);
+    g.add(coinDoor);
+    const coinSlotMat = tr.mat(new THREE.MeshBasicMaterial({ color: 0xeab867 }));
+    [-0.08, 0.08].forEach((cx) => {
+      const slot = new THREE.Mesh(tr.geo(new THREE.PlaneGeometry(0.042, 0.065)), coinSlotMat);
+      slot.position.set(cx, 0.58, 0.448);
+      g.add(slot);
+    });
+
+    const cabAoMat = tr.mat(
+      new THREE.MeshBasicMaterial({
+        color: 0x030508,
+        transparent: true,
+        opacity: 0.38,
+        depthWrite: false,
+      })
+    );
+    const cabAoGeo = tr.geo(new THREE.PlaneGeometry(1.12, 1.06));
+    cabAoGeo.rotateX(-Math.PI / 2);
+    const cabAo = new THREE.Mesh(cabAoGeo, cabAoMat);
+    cabAo.position.set(0, 0.012, 0.04);
+    g.add(cabAo);
+
     return g;
   }
 

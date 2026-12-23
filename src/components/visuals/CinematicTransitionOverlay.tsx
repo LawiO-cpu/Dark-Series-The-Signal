@@ -36,12 +36,15 @@ export function CinematicTransitionOverlay({
   onSkip,
   letterboxingEnabled = true,
   reducedMotion = false,
+  flashSensitivity = false,
 }: {
   transition: ActiveTransitionState;
   onSkip: () => void;
   letterboxingEnabled?: boolean;
   reducedMotion?: boolean;
+  flashSensitivity?: boolean;
 }) {
+  const calmVisuals = reducedMotion || flashSensitivity;
   const [phase, setPhase] = useState<'in' | 'peak' | 'out'>('in');
   const [clockText, setClockText] = useState('02:12');
 
@@ -62,7 +65,10 @@ export function CinematicTransitionOverlay({
   }, [transition.id, transition.durationMs]);
 
   useEffect(() => {
-    if (transition.kind !== 'temporal') return;
+    if (transition.kind !== 'temporal' || calmVisuals) {
+      setClockText('02:12');
+      return;
+    }
     const frames = ['02:12', '02:11', '33:33', '02:12', '19:53', '02:12'];
     let idx = 0;
     const iv = window.setInterval(() => {
@@ -70,7 +76,7 @@ export function CinematicTransitionOverlay({
       setClockText(frames[idx]);
     }, 170);
     return () => window.clearInterval(iv);
-  }, [transition.id, transition.kind]);
+  }, [transition.id, transition.kind, calmVisuals]);
 
   useEffect(() => {
     if (!transition.skippable) return;
@@ -141,18 +147,20 @@ export function CinematicTransitionOverlay({
             secondaryHex={isArcade ? '#d99b43' : '#eab867'}
             cols={46}
             rows={12}
-            fps={12}
-            intensity01={0.75}
-            reducedMotion={reducedMotion}
+            fps={calmVisuals ? 4 : 12}
+            intensity01={calmVisuals ? 0.45 : 0.75}
+            reducedMotion={calmVisuals}
           />
         </div>
-        <div
-          className={`relative z-10 h-[3px] w-full max-w-4xl cin-crt-beam ${
-            isArcade
-              ? 'bg-gradient-to-r from-transparent via-[#f7cf80] to-transparent shadow-[0_0_28px_rgba(232,172,78,0.85)]'
-              : 'bg-gradient-to-r from-transparent via-[#70c7c4] to-transparent shadow-[0_0_24px_rgba(112,199,196,0.85)]'
-          }`}
-        />
+        {!calmVisuals && (
+          <div
+            className={`relative z-10 h-[3px] w-full max-w-4xl cin-crt-beam ${
+              isArcade
+                ? 'bg-gradient-to-r from-transparent via-[#f7cf80] to-transparent shadow-[0_0_28px_rgba(232,172,78,0.85)]'
+                : 'bg-gradient-to-r from-transparent via-[#70c7c4] to-transparent shadow-[0_0_24px_rgba(112,199,196,0.85)]'
+            }`}
+          />
+        )}
         {transition.title && (
           <div className="absolute bottom-10 z-10 font-mono text-[11px] tracking-[0.28em] text-[#cbd5e1]/85">
             {transition.title}
@@ -197,7 +205,7 @@ export function CinematicTransitionOverlay({
           className="pointer-events-none absolute inset-0 transition-transform duration-700"
           style={{
             background: `radial-gradient(circle at 50% 48%, ${accent}26 0%, rgba(112,199,196,0.08) 38%, rgba(4,6,10,0.98) 78%)`,
-            transform: phase === 'peak' ? 'scale(1.12)' : 'scale(0.96)',
+            transform: calmVisuals ? 'none' : phase === 'peak' ? 'scale(1.12)' : 'scale(0.96)',
           }}
         />
 
@@ -211,9 +219,9 @@ export function CinematicTransitionOverlay({
             clockValue={clockText}
             cols={50}
             rows={14}
-            fps={12}
-            intensity01={0.8}
-            reducedMotion={reducedMotion}
+            fps={calmVisuals ? 4 : 12}
+            intensity01={calmVisuals ? 0.5 : 0.8}
+            reducedMotion={calmVisuals}
           />
         </div>
         <svg
@@ -226,7 +234,7 @@ export function CinematicTransitionOverlay({
             fill="none"
             stroke={accent}
             strokeWidth="1"
-            className="origin-center loader-coil-cw"
+            className={calmVisuals ? 'origin-center' : 'origin-center loader-coil-cw'}
           />
           <polygon
             points="180,64 262,98 296,180 262,262 180,296 98,262 64,180 98,98"
@@ -234,12 +242,14 @@ export function CinematicTransitionOverlay({
             stroke="#70c7c4"
             strokeWidth="0.9"
             strokeDasharray="6 6"
-            className="origin-center loader-coil-ccw"
+            className={calmVisuals ? 'origin-center' : 'origin-center loader-coil-ccw'}
           />
         </svg>
 
-        {/* Subtle analog interference roll */}
-        <div aria-hidden="true" className="loader-scan-beam pointer-events-none absolute inset-x-0 top-0 h-20" />
+        {/* Subtle analog interference roll (hidden when flash-sensitive / reduced motion) */}
+        {!calmVisuals && (
+          <div aria-hidden="true" className="loader-scan-beam pointer-events-none absolute inset-x-0 top-0 h-20" />
+        )}
 
         {/* Optional cinematic letterbox bars */}
         {letterboxingEnabled && transition.letterbox && (
@@ -254,8 +264,12 @@ export function CinematicTransitionOverlay({
           aria-hidden="true"
           className="pointer-events-none absolute select-none font-display text-[110px] font-semibold tracking-[0.14em] text-[#f1f5f9]/[0.045] sm:text-[168px]"
           style={{
-            transform: phase === 'peak' ? 'translateX(6px) scale(1.03)' : 'translateX(-6px) scale(0.98)',
-            transition: 'transform 700ms ease-out',
+            transform: calmVisuals
+              ? 'none'
+              : phase === 'peak'
+              ? 'translateX(6px) scale(1.03)'
+              : 'translateX(-6px) scale(0.98)',
+            transition: calmVisuals ? 'none' : 'transform 700ms ease-out',
           }}
         >
           {phase === 'in' ? fromEra : toEra}
@@ -269,7 +283,7 @@ export function CinematicTransitionOverlay({
             <span className="tabular-nums text-[#9ee0d8]">{clockText}</span>
           </div>
 
-          {/* Subtle chromatic-separated year crossing */}
+          {/* Subtle chromatic-separated year crossing (disabled when calmVisuals) */}
           <div className="relative flex items-center justify-center gap-4 font-display text-4xl font-semibold tracking-[0.14em] text-[#f4f7fb] sm:text-5xl">
             <span className="text-[#8c9bae]/75">{fromEra}</span>
             <span className="font-mono text-lg" style={{ color: accent }}>
@@ -277,12 +291,16 @@ export function CinematicTransitionOverlay({
             </span>
             <span
               className="relative"
-              style={{
-                textShadow:
-                  variant === 'anomaly'
-                    ? '-2px 0 rgba(226,116,99,0.55), 2px 0 rgba(112,199,196,0.55)'
-                    : '-1px 0 rgba(232,172,78,0.35), 1px 0 rgba(112,199,196,0.35)',
-              }}
+              style={
+                calmVisuals
+                  ? undefined
+                  : {
+                      textShadow:
+                        variant === 'anomaly'
+                          ? '-2px 0 rgba(226,116,99,0.55), 2px 0 rgba(112,199,196,0.55)'
+                          : '-1px 0 rgba(232,172,78,0.35), 1px 0 rgba(112,199,196,0.35)',
+                    }
+              }
             >
               {toEra}
             </span>
@@ -449,23 +467,24 @@ export function LocationIntroSlate({
   return (
     <div
       aria-live="polite"
-      className="pointer-events-none absolute bottom-3 left-3 z-20 max-w-[min(86%,380px)] border-l-2 bg-[#06090e]/84 px-3 py-2 backdrop-blur-xs transition-all duration-500 cin-slate-in"
+      className="pointer-events-none absolute bottom-3 left-3 z-20 max-w-[min(88%,392px)] border-l-2 bg-[#060a11]/88 px-3.5 py-2.5 shadow-2xl backdrop-blur-[1px] transition-all duration-500 cin-slate-in"
       style={{ borderColor: treat.accentHex }}
     >
-      <div className="flex flex-wrap items-center gap-1.5 font-mono text-[10px] tracking-[0.22em]">
-        <span style={{ color: treat.accentHex }}>{year}</span>
-        <span className="text-[#4b5a6d]">·</span>
-        <span className="text-[#f1f5f9] uppercase">{locationLabel}</span>
-        {roomName && (
-          <>
-            <span className="text-[#4b5a6d]">/</span>
-            <span className="text-[#9ee0d8] uppercase">{roomName}</span>
-          </>
-        )}
+      <div className="flex flex-wrap items-baseline gap-1.5 font-mono text-[10px] tracking-[0.2em]">
+        <span className="tabular-nums font-semibold" style={{ color: treat.accentHex }}>
+          {year}
+        </span>
+        <span aria-hidden="true" className="text-[#4b5a6d]">·</span>
+        <span className="text-[#dce6f0] uppercase">{locationLabel}</span>
       </div>
+      {roomName && (
+        <p className="mt-0.5 font-display text-lg font-semibold leading-tight tracking-wide text-[#f4f7fb]">
+          {roomName}
+        </p>
+      )}
       <p className="mt-0.5 text-[11px] leading-snug text-[#cbd5e1]">{atmosphereSubtitle}</p>
       {continuityNote && (
-        <p className="mt-0.5 font-mono text-[10px] text-[#eab867]/90">{continuityNote}</p>
+        <p className="mt-1 font-mono text-[10px] text-[#f2cb7e]/90">{continuityNote}</p>
       )}
     </div>
   );

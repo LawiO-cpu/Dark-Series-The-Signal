@@ -46,6 +46,8 @@ import {
   FloatingArcadeCabinet,
 } from '../menu/FloatingArcadeCabinet';
 import { FloatingSignalNetworkTile } from '../menu/FloatingSignalNetworkTile';
+import { DiegeticOutpostHotspots } from '../menu/DiegeticOutpostLayer';
+import { MENU_COMPOSITION_MANIFEST } from '../../data/menuCompositionManifest';
 import orbitArcadeCabinet from '../../assets/images/orbit_arcade_cabinet.webp';
 import { useGamepad } from '../../hooks/useGamepad';
 import { MenuRadioTuner, evaluateMenuFrequency } from '../visuals/MenuRadioTuner';
@@ -282,7 +284,16 @@ export function LandingScreen({
   );
   const menuTheme = menuProg.activeTheme;
   const menuThemeSpec = MENU_THEME_SPECS[menuTheme];
-  const availableCabinetsCount = state.arcade?.cabinet09Unlocked ? 9 : 8;
+  const compSpec = MENU_COMPOSITION_MANIFEST[menuTheme] ?? MENU_COMPOSITION_MANIFEST.s1;
+  const totalCabinetsCount = Object.keys(ARCADE_CABINET_META).length;
+  const availableCabinetsCount = state.arcade?.cabinet09Unlocked
+    ? totalCabinetsCount
+    : Math.max(0, totalCabinetsCount - 1);
+  const arcadeCountLabel =
+    availableCabinetsCount === totalCabinetsCount
+      ? `${totalCabinetsCount}`
+      : `${availableCabinetsCount}/${totalCabinetsCount}`;
+  const arcadeFooterLabel = `${arcadeCountLabel} Arcade`;
   const { arcadeTotalScore, arcadeBestScore, lastArcadeTitle } = useMemo(() => {
     const scores = state.arcade?.scores;
     const vals = scores ? Object.values(scores).map((v) => (Number.isFinite(v) ? v : 0)) : [];
@@ -466,6 +477,15 @@ export function LandingScreen({
     return '';
   }, [relayFailed, relaySummary]);
 
+  const diegeticSignalBars = useMemo(() => {
+    if (radioOpen) return Math.round(Math.max(0, Math.min(1, tunerReadout.lockStrength)) * 5);
+    if (relayFailed) return 0;
+    if (relaySummary && relaySummary.liveCount > 0) return 4;
+    if (relaySummary && relaySummary.recentCount > 0) return 3;
+    if (relaySummary && relaySummary.countriesCount > 0) return 2;
+    return 0;
+  }, [radioOpen, relayFailed, relaySummary, tunerReadout.lockStrength]);
+
   const menuItems = useMemo(() => {
     const items: Array<{
       id: string;
@@ -524,7 +544,7 @@ export function LandingScreen({
       items.push({
         id: 'arcade',
         label: 'Orbit Arcade',
-        meta: `${availableCabinetsCount} cabinets`,
+        meta: `${arcadeCountLabel} cabinets`,
         hint: '3-game shuffle challenge leading into Blackwood · Full arcade inside',
         onClick: handleOpenArcadeGateway,
       });
@@ -571,7 +591,7 @@ export function LandingScreen({
     onNewGame,
     onOpenBreakMode,
     onOpenFullArcade,
-    availableCabinetsCount,
+    arcadeCountLabel,
     handleOpenArcadeGateway,
     onOpenChapters,
     onOpenGlobalMap,
@@ -673,13 +693,19 @@ export function LandingScreen({
   });
 
   const activeMenuHint = menuItems[focusedMenuIdx]?.hint ?? menuProg.atmosphereCue;
+  const activeFocusedId = menuItems[focusedMenuIdx]?.id;
+  const isDiegeticOutpostActive = isDesktopCabinetViewport && themePref !== 'original';
+  const isShortLandscapeNow =
+    typeof window !== 'undefined' &&
+    window.innerWidth > window.innerHeight &&
+    window.innerHeight < 520;
 
   return (
     <section
       className="relative flex min-h-[calc(100dvh-56px)] w-full flex-col justify-between overflow-x-clip bg-[#050911]"
       onKeyDown={handleMenuKeyDown}
     >
-      {/* Full-bleed Cinematic Hybrid Blackwood Environment (instant WebP + lazy optimized 3D in Cinematic mode) */}
+      {/* Full-bleed Diegetic Blackwood Outpost Environment (baked lighting + pixel-locked marquee, CRT & 86.6 FM dial) */}
       <BlackwoodMenuScene
         theme={menuTheme}
         themePreference={themePref}
@@ -687,6 +713,11 @@ export function LandingScreen({
         reducedMotion={settingsReducedMotion}
         flashSensitivity={settingsFlashSensitivity}
         signalLocked={radioOpen && tunerReadout.isLocked}
+        frequencyMhz={frequencyMhz}
+        signalBars={diegeticSignalBars}
+        relayOffline={relayFailed}
+        arcadeFocused={activeFocusedId === 'arcade'}
+        networkFocused={activeFocusedId === 'network'}
         weather={menuProg.weather}
         towerActivity={menuProg.towerActivity}
       />
@@ -919,38 +950,56 @@ export function LandingScreen({
                 const isArcadeTile = item.id === 'arcade';
                 const isNetworkTile = item.id === 'network';
 
-                // On desktop/tablet (>=768px & tall enough), Global Signal Network renders as a
-                // compact floating tile beneath the Orbit Arcade cabinet on the right flank.
+                // On desktop/tablet (>=768px & tall enough), Global Signal Network renders inside
+                // the physical shelter (or floating tile on Original Key Art) — zero duplicate row.
                 if (isNetworkTile && isDesktopCabinetViewport) {
+                  return null;
+                }
+                if (isNetworkTile && menuItems.some((m) => m.id === 'arcade')) {
                   return null;
                 }
 
                 if (isArcadeTile) {
-                  // On desktop/tablet (>=768px & tall enough), the floating right-hand upright cabinet
+                  // On desktop/tablet (>=768px & tall enough), the sheltered right-hand upright cabinet
                   // is the single interactive Arcade entrance (zero duplicate nav row or bottom card).
                   if (isDesktopCabinetViewport) return null;
 
+                  const netIdx = menuItems.findIndex((m) => m.id === 'network');
+                  const netItem = netIdx >= 0 ? menuItems[netIdx] : null;
+                  const mobileNetReadout = relayFailed
+                    ? 'Offline'
+                    : networkMetaLabel || '86.6 FM';
+
                   return (
-                    <div key={item.id} className="my-1">
+                    <div
+                      key={item.id}
+                      className={`my-1 grid gap-1.5 ${netItem ? 'grid-cols-2' : 'grid-cols-1'}`}
+                    >
                       <button
                         ref={(el) => {
                           menuBtnRefs.current[idx] = el;
                         }}
                         type="button"
                         data-menu-item="arcade"
-                        onFocus={() => setFocusedMenuIdx(idx)}
-                        onMouseEnter={() => setFocusedMenuIdx(idx)}
+                        onFocus={() => {
+                          setFocusedMenuIdx(idx);
+                          if (settingsAudioEnabled) soundEngine.playMenuHover('arcade');
+                        }}
+                        onMouseEnter={() => {
+                          setFocusedMenuIdx(idx);
+                          if (settingsAudioEnabled) soundEngine.playMenuHover('arcade');
+                        }}
                         onClick={item.onClick}
-                        aria-label={`Enter Orbit Arcade — ${availableCabinetsCount} cabinets available. Starts with the 3-game shuffle challenge leading into Blackwood, with full arcade access inside.`}
-                        className={`group relative flex w-full items-center justify-between gap-2.5 overflow-hidden border border-[#70c7c4]/45 bg-[#061019]/88 text-left touch-manipulation focus:outline-none focus-visible:ring-2 focus-visible:ring-[#7ae6db] hover:border-[#7ae6db]/85 hover:bg-[#0a1c28]/92 ${
+                        aria-label={`Enter ORBIT ARCADE · 1986 — ${availableCabinetsCount} of ${totalCabinetsCount} cabinets available. Starts the 3-game shuffle challenge and full arcade floor.`}
+                        className={`group relative flex min-w-0 items-center justify-between gap-2 overflow-hidden border border-[#7ae6db]/50 bg-[#050f19]/90 text-left touch-manipulation focus:outline-none focus-visible:ring-2 focus-visible:ring-[#7ae6db] hover:border-[#7ae6db]/85 hover:bg-[#0a1d2a]/94 ${
                           settingsReducedMotion ? '' : 'transition-colors duration-200'
-                        } ${shortViewport ? 'min-h-[44px] px-3 py-1.5' : 'min-h-[56px] px-2.5 py-1.5'}`}
+                        } ${shortViewport ? 'min-h-[48px] px-2 py-1.5' : 'min-h-[58px] px-2 py-1.5'}`}
                       >
-                        <span className="flex min-w-0 flex-1 items-center gap-2.5">
+                        <span className="flex min-w-0 flex-1 items-center gap-2">
                           {!shortViewport && (
                             <span
                               aria-hidden="true"
-                              className="relative flex h-[44px] w-[30px] shrink-0 items-center justify-center"
+                              className="relative flex h-[42px] w-[28px] shrink-0 items-center justify-center"
                             >
                               <img
                                 src={orbitArcadeCabinet}
@@ -962,30 +1011,71 @@ export function LandingScreen({
                             </span>
                           )}
                           <span className="min-w-0 flex-1">
-                            <span className="flex items-center gap-1.5 font-mono text-[8.5px] tracking-[0.14em] text-[#7ae6db] uppercase">
-                              <span>ORBIT ARCADE · 1986</span>
-                              <span className="text-white/30">·</span>
-                              <span className="tabular-nums text-[#d8e6f2]">
-                                {availableCabinetsCount} cabinets
-                              </span>
+                            <span className="flex items-center justify-between gap-1 font-mono text-[8.5px] leading-none tracking-[0.09em] text-[#7ae6db] uppercase">
+                              <span className="truncate font-semibold">Arcade</span>
+                              <span className="shrink-0 tabular-nums text-[#e6eff7]">{arcadeCountLabel}</span>
                             </span>
-                            <span className="block truncate font-display text-[13.5px] font-semibold leading-tight tracking-[0.03em] text-[#f2f8fc] group-hover:text-[#d6fbf7]">
-                              {shortViewport ? 'Orbit Arcade' : '3-Game Shuffle & Full Arcade'}
+                            <span className="mt-1 inline-flex w-full items-center justify-between gap-1 font-mono text-[8.5px] leading-tight text-[#d5e4f2]">
+                              <span className="truncate group-hover:text-[#eafffc]">Enter Arcade</span>
+                              <ArrowRight className="h-2.5 w-2.5 shrink-0 text-[#7ae6db]" />
                             </span>
-                            {!shortViewport && (
-                              <span className="block truncate font-mono text-[8.5px] tracking-[0.06em] text-[#9cb6ca]">
-                                {arcadeBestScore > 0
-                                  ? `Best ${arcadeBestScore.toLocaleString()} · Quick Play & shuffle trio`
-                                  : 'Play a shuffled trio into Blackwood'}
-                              </span>
-                            )}
                           </span>
                         </span>
-                        <span className="inline-flex shrink-0 items-center gap-1 font-mono text-[9.5px] font-bold tracking-[0.1em] text-[#7ae6db] uppercase group-hover:text-[#b8faf3]">
-                          <span>Enter</span>
-                          <ArrowRight className="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5" />
-                        </span>
                       </button>
+
+                      {netItem && (
+                        <button
+                          ref={(el) => {
+                            if (netIdx >= 0) menuBtnRefs.current[netIdx] = el;
+                          }}
+                          type="button"
+                          data-menu-item="network"
+                          onFocus={() => {
+                            if (netIdx >= 0) setFocusedMenuIdx(netIdx);
+                            if (settingsAudioEnabled) soundEngine.playMenuHover('network');
+                          }}
+                          onMouseEnter={() => {
+                            if (netIdx >= 0) setFocusedMenuIdx(netIdx);
+                            if (settingsAudioEnabled) soundEngine.playMenuHover('network');
+                          }}
+                          onClick={netItem.onClick}
+                          aria-label={`Open Global Signal Network — ${mobileNetReadout}. Shortcut G.`}
+                          className={`group relative flex min-w-0 items-center justify-between gap-2 overflow-hidden border border-[#f2cb7e]/50 bg-[#0b0e14]/90 text-left touch-manipulation focus:outline-none focus-visible:ring-2 focus-visible:ring-[#f2cb7e] hover:border-[#f2cb7e]/85 hover:bg-[#16140c]/94 ${
+                            settingsReducedMotion ? '' : 'transition-colors duration-200'
+                          } ${shortViewport ? 'min-h-[48px] px-2 py-1.5' : 'min-h-[58px] px-2 py-1.5'}`}
+                        >
+                          <span className="flex min-w-0 flex-1 items-center gap-2">
+                            {!shortViewport && (
+                              <span
+                                aria-hidden="true"
+                                className="relative h-[42px] w-[32px] shrink-0 overflow-hidden border border-[#f2cb7e]/35 bg-[#120e08]"
+                              >
+                                <img
+                                  src={menuThemeSpec.desktopArt}
+                                  alt=""
+                                  decoding="async"
+                                  referrerPolicy="no-referrer"
+                                  className="h-full w-full object-cover scale-[4.2]"
+                                  style={{
+                                    objectPosition: compSpec.desktopAnchors.radioCropOrigin,
+                                    transformOrigin: compSpec.desktopAnchors.radioCropOrigin,
+                                  }}
+                                />
+                              </span>
+                            )}
+                            <span className="min-w-0 flex-1">
+                              <span className="flex items-center justify-between gap-1 font-mono text-[8.5px] leading-none tracking-[0.08em] text-[#f2cb7e] uppercase">
+                                <span className="truncate font-semibold">Network</span>
+                                <span className="shrink-0 tabular-nums text-[#e6eff7]">{mobileNetReadout}</span>
+                              </span>
+                              <span className="mt-1 inline-flex w-full items-center justify-between gap-1 font-mono text-[8.5px] leading-tight text-[#d5e4f2]">
+                                <span className="truncate group-hover:text-[#fff4d8]">Open Net</span>
+                                <ArrowRight className="h-2.5 w-2.5 shrink-0 text-[#f2cb7e]" />
+                              </span>
+                            </span>
+                          </span>
+                        </button>
+                      )}
                     </div>
                   );
                 }
@@ -1122,8 +1212,54 @@ export function LandingScreen({
             </nav>
           </div>
 
-          {/* Floating Right-Hand Dock: Authentic 1986 Upright Arcade Cabinet + Global Signal Network Tile (Desktop & Tablet only) */}
+          {/* Diegetic Interactive Targets locked over the physical sheltered arcade cabinet & 86.6 FM radio desk (Desktop & Tablet) */}
+          {isDiegeticOutpostActive &&
+            (onOpenBreakMode || onOpenFullArcade || onOpenSignalRunTeaser || onOpenGlobalMap) && (() => {
+              const arcadeIdx = menuItems.findIndex((m) => m.id === 'arcade');
+              const networkIdx = menuItems.findIndex((m) => m.id === 'network');
+              return (
+                <DiegeticOutpostHotspots
+                  theme={menuTheme}
+                  isShortLandscape={isShortLandscapeNow}
+                  availableCabinetsCount={availableCabinetsCount}
+                  totalCabinetsCount={totalCabinetsCount}
+                  arcadeBestScore={arcadeBestScore}
+                  networkMetaLabel={networkMetaLabel || undefined}
+                  latestNodeLabel={
+                    topRelayNode ? `${topRelayNode.city}, ${topRelayNode.countryCode}` : null
+                  }
+                  relayFailed={relayFailed}
+                  arcadeFocused={arcadeIdx >= 0 && focusedMenuIdx === arcadeIdx}
+                  networkFocused={networkIdx >= 0 && focusedMenuIdx === networkIdx}
+                  hiddenByTuner={radioOpen}
+                  reducedMotion={settingsReducedMotion}
+                  arcadeRef={(el) => {
+                    if (arcadeIdx >= 0 && (onOpenBreakMode || onOpenFullArcade || onOpenSignalRunTeaser)) {
+                      menuBtnRefs.current[arcadeIdx] = el;
+                    }
+                  }}
+                  networkRef={(el) => {
+                    if (networkIdx >= 0 && onOpenGlobalMap) {
+                      menuBtnRefs.current[networkIdx] = el;
+                    }
+                  }}
+                  onArcadeFocus={() => {
+                    if (arcadeIdx >= 0) setFocusedMenuIdx(arcadeIdx);
+                    if (settingsAudioEnabled) soundEngine.playMenuHover('arcade');
+                  }}
+                  onNetworkFocus={() => {
+                    if (networkIdx >= 0) setFocusedMenuIdx(networkIdx);
+                    if (settingsAudioEnabled) soundEngine.playMenuHover('network');
+                  }}
+                  onArcadeClick={handleOpenArcadeGateway}
+                  onNetworkClick={() => onOpenGlobalMap?.()}
+                />
+              );
+            })()}
+
+          {/* Fallback Floating Dock ONLY when legacy "Original Key Art" backdrop is selected (no shelter in original promo art) */}
           {isDesktopCabinetViewport &&
+            themePref === 'original' &&
             (onOpenBreakMode || onOpenFullArcade || onOpenSignalRunTeaser || onOpenGlobalMap) && (() => {
               const arcadeIdx = menuItems.findIndex((m) => m.id === 'arcade');
               const networkIdx = menuItems.findIndex((m) => m.id === 'network');
@@ -1224,32 +1360,32 @@ export function LandingScreen({
         )}
 
         {/* Quiet contextual focus hint tucked on the bottom-left on desktop (zero duplicate Arcade card or bottom dock) */}
-        <div className="hidden shrink-0 items-center justify-between lg:flex">
-          <p className="truncate font-mono text-[9.5px] tracking-[0.1em] text-[#b4c8dc]/80">
-            <span className="text-[#70c7c4] uppercase">
+        <div className="hidden shrink-0 items-center justify-between gap-4 lg:flex">
+          <p className="truncate font-mono text-[10px] tracking-[0.09em] text-[#c3d3e4]/90">
+            <span className="text-[#7ae6db] uppercase">
               {menuItems[focusedMenuIdx]?.label ?? 'Signal 1986'}
             </span>
-            <span className="mx-2 text-white/25">·</span>
+            <span className="mx-2 text-white/30">·</span>
             <span>{activeMenuHint}</span>
           </p>
-          <p className="font-mono text-[8.5px] tracking-[0.12em] text-[#7f95ad]">
-            ↑↓ Navigate · Enter Select · R Radio
+          <p className="shrink-0 font-mono text-[9.5px] tracking-[0.1em] text-[#9eb2c7]">
+            ↑↓ Move · Enter Select · R Radio · C Chapters · G Network · S Settings
           </p>
         </div>
 
-        {/* Restrained Season & Legal Footer */}
-        <footer className="flex shrink-0 flex-wrap items-center justify-between gap-x-4 gap-y-0.5 border-t border-white/10 pt-1.5 font-mono text-[9.5px] tracking-[0.1em] text-[#8ea0b5]">
+        {/* Restrained Season & Legal Footer — synced directly to ARCADE_CABINET_META registry */}
+        <footer className="flex shrink-0 flex-wrap items-center justify-between gap-x-4 gap-y-0.5 border-t border-white/12 pt-1.5 font-mono text-[10px] tracking-[0.09em] text-[#a5b7cb]">
           <div className="flex flex-wrap items-center gap-x-3">
-            <span className="text-[#eab867]">S1 · THE SIGNAL</span>
-            <span className={s2Unlocked ? 'text-[#70c7c4]' : 'text-[#5b6a7c]'}>
+            <span className="text-[#f3c572]">S1 · THE SIGNAL</span>
+            <span className={s2Unlocked ? 'text-[#7ae6db]' : 'text-[#7e90a4]'}>
               S2 · {s2Unlocked ? 'THE LOOP' : 'LOCKED'}
             </span>
-            <span className={s3Unlocked ? 'text-[#f2cb7e]' : 'text-[#5b6a7c]'}>
+            <span className={s3Unlocked ? 'text-[#f2cb7e]' : 'text-[#7e90a4]'}>
               S3 · {s3Unlocked ? 'THE ORIGIN' : '[REDACTED]'}
             </span>
           </div>
-          <span className="truncate">
-            © 2026 Lawi Osino Odera · 15 Episodes · 9 Arcade · 6 Endings
+          <span className="truncate tabular-nums">
+            © 2026 Lawi Osino Odera · {EPISODES.length} Episodes · {arcadeFooterLabel} · {ENDINGS.length} Endings
           </span>
         </footer>
       </div>

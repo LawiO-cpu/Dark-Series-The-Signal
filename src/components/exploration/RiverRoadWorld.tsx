@@ -329,13 +329,16 @@ export function RiverRoadWorld({
           <div
             className="absolute left-[60%] top-[34%] h-[16%] w-[11%] rounded-full border-t border-[#213336] bg-[#081012]/90 blur-[1px]"
           />
-          {/* Muddy footpath angling off right edge toward Pine Treeline */}
+          {/* Muddy footpath angling off right edge toward Pine Treeline + warm trailhead lantern glow */}
           <div
             className="absolute right-0 top-[36%] h-[24%] w-[16%] -skew-y-3"
             style={{
               background:
                 'linear-gradient(90deg, transparent 0%, rgba(44, 34, 24, 0.72) 45%, rgba(56, 42, 30, 0.92) 100%)',
             }}
+          />
+          <div
+            className="absolute right-[5%] top-[18%] h-24 w-24 rounded-full bg-[#f2cb7e]/14 blur-xl"
           />
         </div>
       ) : (
@@ -464,8 +467,8 @@ export function RiverRoadWorld({
               <ellipse cx="48" cy="60" rx="34" ry="4.5" fill="#030508" opacity="0.88" />
               {/* Warm amber dynamo aura when still warm */}
               <circle cx="24" cy="44" r="9" fill="#eab867" opacity={inspectedBike ? 0.36 : 0.22} />
-              {/* Headlamp cone on wet gravel */}
-              <polygon points="73,24 95,38 95,54 71,29" fill="#f7dfad" opacity="0.22" />
+              {/* Headlamp cone spilling across wet gravel */}
+              <polygon points="73,24 96,35 96,58 71,29" fill="#f7dfad" opacity="0.34" />
               {/* Rear & front spoked wheels */}
               <circle cx="24" cy="44" r="15" fill="none" stroke="#647486" strokeWidth="2.4" />
               <line x1="12" y1="35" x2="36" y2="53" stroke="#455566" strokeWidth="0.7" />
@@ -509,22 +512,27 @@ export function RiverRoadWorld({
           {/* Modified Dead-Band Field Radio in Ditch (hs_s1e1_radio at x:64) */}
           <div style={{ left: '64%', top: '71%' }} className="absolute -translate-x-1/2 -translate-y-full">
             {!hasRadio ? (
-              <svg width="46" height="44" viewBox="0 0 46 44" aria-hidden="true">
-                <ellipse cx="23" cy="39" rx="16" ry="3.5" fill="#030608" opacity="0.86" />
-                {/* Telescopic whip antenna */}
-                <line x1="35" y1="18" x2="41" y2="2" stroke="#98aab9" strokeWidth="1.4" />
-                <circle cx="41" cy="2" r="1.4" fill="#70c7c4" />
-                {/* Brushed metal field radio body */}
-                <rect x="8" y="17" width="29" height="21" rx="2" fill="#27313b" stroke="#536577" strokeWidth="1.2" />
-                {/* Speaker grille */}
-                <rect x="11" y="21" width="12" height="13" fill="#131920" />
-                <line x1="13" y1="24" x2="21" y2="24" stroke="#394756" strokeWidth="1" />
-                <line x1="13" y1="27" x2="21" y2="27" stroke="#394756" strokeWidth="1" />
-                <line x1="13" y1="30" x2="21" y2="30" stroke="#394756" strokeWidth="1" />
-                {/* Backlit 86.6 dial window */}
-                <rect x="25" y="21" width="9" height="5" fill="#173838" stroke="#70c7c4" strokeWidth="0.8" />
-                <circle cx="29.5" cy="31" r="2.4" fill="#eab867" />
-              </svg>
+              <div className="relative">
+                <div
+                  className="pointer-events-none absolute left-1/2 top-1/2 h-14 w-20 -translate-x-1/2 -translate-y-1/2 rounded-full bg-[#7ae6db]/22 blur-md"
+                />
+                <svg width="46" height="44" viewBox="0 0 46 44" aria-hidden="true" className="relative">
+                  <ellipse cx="23" cy="39" rx="16" ry="3.5" fill="#030608" opacity="0.86" />
+                  {/* Telescopic whip antenna */}
+                  <line x1="35" y1="18" x2="41" y2="2" stroke="#98aab9" strokeWidth="1.4" />
+                  <circle cx="41" cy="2" r="1.4" fill="#7ae6db" />
+                  {/* Brushed metal field radio body */}
+                  <rect x="8" y="17" width="29" height="21" rx="2" fill="#27313b" stroke="#536577" strokeWidth="1.2" />
+                  {/* Speaker grille */}
+                  <rect x="11" y="21" width="12" height="13" fill="#131920" />
+                  <line x1="13" y1="24" x2="21" y2="24" stroke="#394756" strokeWidth="1" />
+                  <line x1="13" y1="27" x2="21" y2="27" stroke="#394756" strokeWidth="1" />
+                  <line x1="13" y1="30" x2="21" y2="30" stroke="#394756" strokeWidth="1" />
+                  {/* Backlit 86.6 dial window */}
+                  <rect x="25" y="21" width="9" height="5" fill="#173838" stroke="#7ae6db" strokeWidth="0.8" />
+                  <circle cx="29.5" cy="31" r="2.4" fill="#f2cb7e" />
+                </svg>
+              </div>
             ) : (
               /* Muddy indentation left behind once the radio is picked up */
               <svg width="40" height="14" viewBox="0 0 40 14" aria-hidden="true">

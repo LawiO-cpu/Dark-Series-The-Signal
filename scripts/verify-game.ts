@@ -330,6 +330,7 @@ import {
 } from '../src/logic/cameraDirectorProfiles';
 import {
   DEFAULT_KEY_BINDINGS,
+  formatKeyLabel,
   getInputPromptSpec,
   matchesKeyBinding,
   resolveDesktopShellProfile,
@@ -5430,6 +5431,240 @@ test('Suite 66: AAA HDR post-processing pipeline parity & floating Global Signal
   assert.ok(!netTileSrc.includes('animate-pulse') && !netTileSrc.includes('animate-ping'), 'No pulsing status dots on network tile');
   assert.ok(cabinetSrc.includes('embedded'), 'FloatingArcadeCabinet supports stacked embedded mode');
   assert.ok(landingSrc.includes('FloatingSignalNetworkTile') && landingSrc.includes('isNetworkTile && isDesktopCabinetViewport'), 'Zero duplicate network row on desktop/tablet');
+});
+
+test('Suite 67: Diegetic sheltered outpost homepage compositions, manifest & pixel-locked overlays', () => {
+  const root = process.cwd();
+  const manifestSrc = fs.readFileSync(path.join(root, 'src/data/menuCompositionManifest.ts'), 'utf8');
+  const layerSrc = fs.readFileSync(path.join(root, 'src/components/menu/DiegeticOutpostLayer.tsx'), 'utf8');
+  const sceneSrc = fs.readFileSync(path.join(root, 'src/components/visuals/BlackwoodMenuScene.tsx'), 'utf8');
+  const landingSrc = fs.readFileSync(path.join(root, 'src/components/screens/LandingAndMeta.tsx'), 'utf8');
+
+  // 1. All 4 dynamic compositions + portrait artwork exist and stay ultra-lean (<= 85 KB each)
+  for (const rel of [
+    'src/assets/images/menu_hero_s1_desktop.webp',
+    'src/assets/images/menu_hero_s1_portrait.webp',
+    'src/assets/images/menu_hero_s2_desktop.webp',
+    'src/assets/images/menu_hero_s3_desktop.webp',
+    'src/assets/images/menu_hero_cycle2_desktop.webp',
+  ]) {
+    const full = path.join(root, rel);
+    assert.ok(fs.existsSync(full), `Missing diegetic scene asset: ${rel}`);
+    const kb = fs.statSync(full).size / 1024;
+    assert.ok(kb <= 85, `Expected lean WebP <= 85 KB for ${rel}, got ${kb.toFixed(1)} KB`);
+  }
+
+  // 2. Shared reusable manifest contains anchors, unlock rules, object-fit projector & fallbacks
+  for (const token of [
+    'MENU_COMPOSITION_MANIFEST',
+    'mapArtworkRectToViewport',
+    'desktopAnchors',
+    'portraitAnchors',
+    'unlockRequirement',
+    'navSafeZone',
+    'focalPoints',
+    'lightingProfile',
+    'performanceFallback',
+    'River Road Timber Outpost',
+    'Substation Monitoring Bay',
+    'Origin Observation Shelter',
+    'Alternate Band Outpost',
+  ]) {
+    assert.ok(manifestSrc.includes(token), `menuCompositionManifest.ts missing: ${token}`);
+  }
+
+  // 3. Diegetic interactive layers: zero second WebGL context, zero pulsing dots, aligned ResizeObserver targets
+  assert.ok(!layerSrc.includes('THREE.') && !layerSrc.includes('getContext('), 'Diegetic layer must not add WebGL contexts');
+  assert.ok(!layerSrc.includes('animate-pulse') && !layerSrc.includes('animate-ping'), 'No pulsing decorative dots');
+  assert.ok(layerSrc.includes('data-diegetic-arcade="true"') && layerSrc.includes('data-diegetic-network="true"'));
+  assert.ok(layerSrc.includes('data-menu-item="arcade"') && layerSrc.includes('data-menu-item="network"'));
+  assert.ok(layerSrc.includes('useContainerSize(wrapperRef)') && layerSrc.includes('absolute inset-0 z-10'));
+
+  // 4. BlackwoodMenuScene locks bezel overlay inside parallax frame & LandingAndMeta preserves Original Art fallback
+  assert.ok(sceneSrc.includes('DiegeticOutpostBezelOverlay') && sceneSrc.includes('MENU_COMPOSITION_MANIFEST'));
+  assert.ok(sceneSrc.includes('enableRealtime3D = false'), 'Homepage stays pre-rendered by default with 0 WebGL overhead');
+  assert.ok(landingSrc.includes('isDiegeticOutpostActive') && landingSrc.includes('DiegeticOutpostHotspots'));
+  assert.ok(landingSrc.includes("themePref === 'original'"), 'Original Art backdrop falls back to floating cabinet + network tile');
+
+  // 5. Final mastering pass: registry-synced arcade counts, complete marquee clamp, honest VU strip, hover SFX & paired mobile launchers
+  assert.ok(landingSrc.includes('Object.keys(ARCADE_CABINET_META).length'), 'Arcade count derived directly from ARCADE_CABINET_META');
+  assert.ok(!landingSrc.includes('15 Episodes · 9 Arcade · 6 Endings'), 'Footer must not hardcode 9 Arcade');
+  assert.ok(landingSrc.includes('arcadeFooterLabel'), 'Footer displays synced arcadeFooterLabel');
+  assert.ok(landingSrc.includes('radioCropOrigin'), 'Mobile Signal Network launcher crops from the active scene artwork');
+  assert.ok(landingSrc.includes('playMenuHover'), 'Hover/focus cues use restrained throttled soundEngine.playMenuHover');
+  assert.ok(layerSrc.includes('marqueeRect.width * 0.098'), 'Marquee text clamped by both width and height');
+  assert.ok(layerSrc.includes('ARCADE_CABINET_META.runner.title'), 'CRT attract labels pull from ARCADE_CABINET_META');
+  assert.ok(layerSrc.includes('relayOffline') && layerSrc.includes('signalBars'), 'Analog VU signal strip reflects real relay/tuner telemetry only');
+  assert.ok(manifestSrc.includes('radioCropOrigin') && manifestSrc.includes('arcadeCropOrigin'), 'Manifest provides environmental thumbnail crop origins');
+});
+
+test('Suite 68: S1 E1 opening five-minute vertical slice pacing, diegetic lighting, calm HUD & Voss arrival flow', () => {
+  const root = process.cwd();
+  const overlaysSrc = fs.readFileSync(path.join(root, 'src/components/exploration/S1E1CinematicOverlays.tsx'), 'utf8');
+  const stageSrc = fs.readFileSync(path.join(root, 'src/components/exploration/ExplorationStage.tsx'), 'utf8');
+  const hudSrc = fs.readFileSync(path.join(root, 'src/components/exploration/ExplorationHUD.tsx'), 'utf8');
+  const river3dSrc = fs.readFileSync(path.join(root, 'src/assets/3d/environments/riverRoadScene3D.ts'), 'utf8');
+  const river2dSrc = fs.readFileSync(path.join(root, 'src/components/exploration/RiverRoadWorld.tsx'), 'utf8');
+  const storySrc = fs.readFileSync(path.join(root, 'src/components/screens/StoryPanel.tsx'), 'utf8');
+
+  // 1. Brisk translucent cold-open veil (no 4.85s blackout wait)
+  assert.ok(!overlaysSrc.includes('}, reducedMotion ? 2300 : 4850);'), 'Cold-open must not block for 4.85s');
+  assert.ok(overlaysSrc.includes('bg-[#040910]/74'), 'Cold-open opens transparently over live misty River Road scene');
+  assert.ok(overlaysSrc.includes('Tune Pocket Radio [R]'), 'Radio close-up routes directly into Pocket Radio tuning');
+
+  // 2. Seamless handoff, movement-key skip, suppressed double-slate & Voss arrival deferred past close-up
+  assert.ok(stageSrc.includes('isMoveKey'), 'First movement key dismisses cold-open and begins walking immediately');
+  assert.ok(stageSrc.includes('if (openingActive || closeUpHotspot || overlay !== \'none\') return;'), 'Voss cruiser waits for close-up modal to close before arriving');
+  assert.ok(stageSrc.includes('!closeUpHotspot && !carrierSolvedPrompt'), 'Evidence toast suppressed during close-up or carrier lock prompt');
+  assert.ok(stageSrc.includes('Follow the warm headlight to Daniel’s bicycle'), 'Auto-retiring diegetic first-step cue guides players naturally');
+  assert.ok(stageSrc.includes('calmOpeningHud={true}') && stageSrc.includes('npcPresent={isS1E1 ? vossArrived : true}'), 'Calm HUD enabled across all episodes while keeping Voss arrival gate in S1 E1');
+
+  // 3. Calm progressive HUD & honest next-step guidance
+  assert.ok(hudSrc.includes('calmOpeningHud') && hudSrc.includes("'Tune 86.6 FM →'") && hudSrc.includes("'Speak to Voss →'") && hudSrc.includes("'Inspect Clue →'"));
+  assert.ok(storySrc.includes('Inspect Daniel’s upright bicycle beneath the bend.'));
+  assert.ok(storySrc.includes('Tune the analog receiver to 86.6 FM.'));
+
+  // 4. Diegetic leading-line lighting in both 3D & 2.5D River Road
+  assert.ok(river3dSrc.includes('ditchRadioPool') && river3dSrc.includes('ditchRadioLight'), '3D ditch radio emits subtle cyan backlit dial glow before pickup');
+  assert.ok(river3dSrc.includes('exitLampLight'), '3D bend exit post provides warm trailhead lantern linking to Pine Treeline');
+  assert.ok(river2dSrc.includes('bg-[#7ae6db]/22') && river2dSrc.includes('bg-[#f2cb7e]/14'), '2.5D fallback mirrors cyan radio & warm trailhead leading lights');
+});
+
+test('Suite 69: All 15 episodes share mastered lighting, calm HUD, arrival pacing, anti-overlap & bespoke copy', () => {
+  const root = process.cwd();
+  const lightingSrc = fs.readFileSync(path.join(root, 'src/assets/3d/lighting/lightingDirector3D.ts'), 'utf8');
+  const propsSrc = fs.readFileSync(path.join(root, 'src/assets/3d/environments/roomProps3D.ts'), 'utf8');
+  const slateSrc = fs.readFileSync(path.join(root, 'src/components/visuals/CinematicTransitionOverlay.tsx'), 'utf8');
+  const storySrc = fs.readFileSync(path.join(root, 'src/components/screens/StoryPanel.tsx'), 'utf8');
+  const hudSrc = fs.readFileSync(path.join(root, 'src/components/exploration/ExplorationHUD.tsx'), 'utf8');
+  const stageSrc = fs.readFileSync(path.join(root, 'src/components/exploration/ExplorationStage.tsx'), 'utf8');
+  const fallbackSrc = fs.readFileSync(path.join(root, 'src/assets/3d/environments/episodeScenes3D.ts'), 'utf8');
+
+  const allIds = [
+    's1e1', 's1e2', 's1e3', 's1e4', 's1e5',
+    's2e1', 's2e2', 's2e3', 's2e4', 's2e5',
+    's3e1', 's3e2', 's3e3', 's3e4', 's3e5',
+  ];
+
+  // 1. All 15 episodes have bespoke objective copy and puzzle CTAs
+  assert.ok(storySrc.includes('EPISODE_OBJECTIVE_COPY'), 'StoryPanel defines EPISODE_OBJECTIVE_COPY');
+  assert.ok(hudSrc.includes('EPISODE_PUZZLE_CTA'), 'ExplorationHUD defines EPISODE_PUZZLE_CTA');
+  for (const id of allIds) {
+    assert.ok(storySrc.includes(`${id}: {`), `Missing bespoke nowTask copy for ${id}`);
+    assert.ok(hudSrc.includes(`${id}: '`), `Missing bespoke puzzle CTA for ${id}`);
+  }
+
+  // 2. Arrival slate tightened to 2.8s & anti-overlap guard active on bottom-left strip
+  assert.ok(storySrc.includes('}, 2800);'), 'LocationIntroSlate auto-dismiss tightened to 2.8s');
+  assert.ok(!storySrc.includes('}, 4550);'), 'Legacy 4.55s arrival slate timer removed');
+  assert.ok(slateSrc.includes('font-display text-lg font-semibold'), 'LocationIntroSlate uses display serif hierarchy');
+  assert.ok(stageSrc.includes('showLocationSlate &&\n            !openingActive &&\n            !openingTitleVisible &&\n            !closeUpHotspot &&\n            overlay === \'none\' &&\n            !activeDiscovery &&\n            !activePropNote ? null :'), 'Bottom-left control bar yields to LocationIntroSlate');
+  assert.ok(stageSrc.includes('Follow the warm light to inspect glowing clues'), 'Auto-retiring first-step cue covers remaining episodes');
+  assert.ok(stageSrc.includes('speakerName={speakerName}'), 'ExplorationHUD receives speakerName for honest Talk CTAs');
+
+  // 3. Upgraded shared 3D lighting benchmark & diegetic exit/desk light pools
+  assert.ok(lightingSrc.includes('intensity: 0.98') && lightingSrc.includes('intensity: 0.94') && lightingSrc.includes('intensity: 0.96'), 'Shared lighting profiles match HDR envProbe radiance benchmark');
+  assert.ok(lightingSrc.includes('Math.max(baseGrade.exposure + 0.06, 1.2)'), 'Underground damp rooms lifted cleanly without flattening shadows');
+  assert.ok(propsSrc.includes('thresholdHalo') && propsSrc.includes('sliverMat'), 'Interior exit doors feature layered warm threshold spill and ajar light sliver');
+  assert.ok(fallbackSrc.includes('deskPool'), 'Fallback interior rooms include grounded warm desk pool');
+});
+
+test('Suite 70: 3D environment craft, vegetation, shared props, hero rigs & lower-third dialogue framing', () => {
+  const root = process.cwd();
+  const noirMatSrc = fs.readFileSync(path.join(root, 'src/assets/3d/materials/noirMaterials.ts'), 'utf8');
+  const charMatSrc = fs.readFileSync(path.join(root, 'src/assets/3d/materials/characterMaterials3D.ts'), 'utf8');
+  const forestSrc = fs.readFileSync(path.join(root, 'src/assets/3d/vegetation/facetedForest.ts'), 'utf8');
+  const riverSrc = fs.readFileSync(path.join(root, 'src/assets/3d/environments/riverRoadScene3D.ts'), 'utf8');
+  const propsSrc = fs.readFileSync(path.join(root, 'src/assets/3d/environments/roomProps3D.ts'), 'utf8');
+  const rigSrc = fs.readFileSync(path.join(root, 'src/assets/3d/characters/characterRig.ts'), 'utf8');
+  const faceSrc = fs.readFileSync(path.join(root, 'src/assets/3d/animations/facialExpressions.ts'), 'utf8');
+  const stageSrc = fs.readFileSync(path.join(root, 'src/components/exploration/ExplorationStage.tsx'), 'utf8');
+
+  // 1. PBR wet-rain sheen & eye catchlights
+  assert.ok(noirMatSrc.includes('clearcoat: 0.86') && noirMatSrc.includes('clearcoat: 1.0'), 'Wet asphalt and cruiser clearcoat calibrated');
+  assert.ok(charMatSrc.includes('useSheen && spec.garmentWear >= 0.34 ? 0.22 : 0'), 'Rain-damp coat clearcoat gated off on performance preset');
+  assert.ok(charMatSrc.includes('color: isEcho ? 0xe6ffff : 0xfff5e4'), 'Nocturnal eye catchlights stay legible');
+
+  // 2. Sculpted Blackwood vegetation, S1 E1 landmarks & shared furniture/arcade props
+  assert.ok(forestSrc.includes('stubCount') && forestSrc.includes('tierMat') && forestSrc.includes('chipGeo'), 'Conifers include deadwood stubs, crown tiering, and boulder stone chips');
+  assert.ok(riverSrc.includes('bend_exit_lantern_post') && riverSrc.includes('bracketGeo') && riverSrc.includes('stumpContact') && riverSrc.includes('treelinePuzContact'), 'S1 E1 landmarks and contact shadows upgraded');
+  assert.ok(propsSrc.includes('centerDrawer') && propsSrc.includes('deskAo') && propsSrc.includes('desktopGlow'), 'Shared desks include center drawer, AO shadow, and lamp pool');
+  assert.ok(propsSrc.includes('ballTop') && propsSrc.includes('coinDoor') && propsSrc.includes('cabAo'), 'In-world Orbit Arcade cabinets match homepage hero detail');
+
+  // 3. Investigator & Voss benchmarks + remaining cast silhouette accessories + chin/brow planes
+  assert.ok(rigSrc.includes('strapBuckle') && rigSrc.includes('cord') && rigSrc.includes('rivetGeo'), 'Investigator rig upgraded with strap buckle, headphone cord, and satchel rivets');
+  assert.ok(rigSrc.includes('shoulderMic') && rigSrc.includes('badgeStar'), 'Voss rig upgraded with shoulder radio mic and layered shield star');
+  assert.ok(rigSrc.includes('folioClasp') && rigSrc.includes('pencil') && rigSrc.includes('lanyard') && rigSrc.includes('packStrapGeo'), 'Cast accessories refined across Maren, Emil, Hannah, and Daniel');
+  assert.ok(rigSrc.includes('chinBevel') && rigSrc.includes('browRidge'), 'Facial planes catch directional lighting cleanly');
+
+  // 4. Organic breathing drift & deliberate lower-third dialogue framing
+  assert.ok(faceSrc.includes('subtleDrift') && faceSrc.includes('subtleTorsoDrift'), 'Characters exhibit subtle breath-coupled dialogue micro-drift');
+  assert.ok(stageSrc.includes('sm:max-h-[42dvh]') && stageSrc.includes('border-t-[#f2cb7e]/75'), 'Dialogue ribbon frames 3D characters clearly above lower-third subtitles');
+});
+
+test('Suite 71: Cross-platform input glyphs, disconnected nav-graph guard, semantic markers & flash-safe transitions', () => {
+  // 1. Directional key formatting across keyboard bindings & prompt specs
+  assert.equal(formatKeyLabel('ArrowUp'), '↑');
+  assert.equal(formatKeyLabel('ArrowDown'), '↓');
+  assert.equal(formatKeyLabel('ArrowLeft'), '←');
+  assert.equal(formatKeyLabel('ArrowRight'), '→');
+  assert.equal(formatKeyLabel(' '), 'Space');
+  assert.equal(formatKeyLabel('Escape'), 'Esc');
+  assert.equal(formatKeyLabel('e'), 'E');
+  assert.equal(getInputPromptSpec('gamepad').interact, 'A');
+  assert.equal(getInputPromptSpec('touch').interact, 'Tap');
+  assert.equal(getInputPromptSpec('keyboard', { interact: 'ArrowRight' }).interact, '→');
+
+  // 2. Disconnected navigation graph never produces an obstacle-clipping chain
+  const s1e1 = episodeById.get('s1e1')!;
+  const baseScene = resolveExplorationScene(s1e1, 'bend');
+  const disconnectedScene = {
+    ...baseScene,
+    obstacles: [{ id: 'wall', minX: 40, maxX: 44, minDepth: 0, maxDepth: 1, label: 'Wall' }],
+    navNodes: [
+      { id: 'left_island', x: 20, depth: 0.5, neighbors: [] },
+      { id: 'right_island', x: 70, depth: 0.5, neighbors: [] },
+    ],
+  };
+  const safePath = findNavigationPath(disconnectedScene, { x: 20, depth: 0.5 }, { x: 70, depth: 0.5 });
+  assert.equal(safePath.length, 1, 'Unreachable graph goal must not return multi-node wall-clipping chain');
+  assert.ok(safePath[0].x < 40, 'Blocked disconnected goal should keep player safely on starting side');
+
+  // 3. Semantic interaction states, dynamic glyphs, focus rings & flash-safe transitions
+  const root = process.cwd();
+  const promptSrc = fs.readFileSync(path.join(root, 'src/components/exploration/InteractionPrompt.tsx'), 'utf8');
+  const stageSrc = fs.readFileSync(path.join(root, 'src/components/exploration/ExplorationStage.tsx'), 'utf8');
+  const overlaySrc = fs.readFileSync(path.join(root, 'src/components/visuals/CinematicTransitionOverlay.tsx'), 'utf8');
+  const appSrc = fs.readFileSync(path.join(root, 'src/App.tsx'), 'utf8');
+
+  assert.ok(
+    promptSrc.includes('interactGlyph?: string') &&
+      promptSrc.includes('lampGlyph?: string') &&
+      promptSrc.includes('data-interaction-state={interactionState}') &&
+      promptSrc.includes('focus-visible:ring-2'),
+    'World markers must expose semantic states, device-aware glyphs, and keyboard focus rings'
+  );
+  assert.ok(
+    stageSrc.includes('interactGlyph={promptSpec.interact}') &&
+      stageSrc.includes('lampGlyph={promptSpec.flashlight}') &&
+      stageSrc.includes('formatKeyLabel(keyBindings.moveUp)') &&
+      stageSrc.includes('Path blocked — steer around the obstacle.'),
+    'ExplorationStage must pass dynamic glyphs, format bound keys cleanly, and report blocked paths'
+  );
+  assert.ok(
+    stageSrc.includes("window.addEventListener('orientationchange', onHardReset)") &&
+      stageSrc.includes("window.addEventListener('resize', onHardReset)") &&
+      stageSrc.includes("document.addEventListener('visibilitychange', onHardReset)") &&
+      stageSrc.includes('window.clearTimeout(blockedNoticeTimerRef.current)'),
+    'ExplorationStage must hard-reset movement on interruptions and clean up notice timers'
+  );
+  assert.ok(
+    overlaySrc.includes('const calmVisuals = reducedMotion || flashSensitivity;') &&
+      overlaySrc.includes("if (transition.kind !== 'temporal' || calmVisuals)") &&
+      overlaySrc.includes('{!calmVisuals && (') &&
+      appSrc.includes('flashSensitivity={!(settings.glitchEffects ?? true)}'),
+    'CinematicTransitionOverlay must suppress flicker/scan/chromatic effects under reducedMotion or flashSensitivity'
+  );
 });
 
 console.log(`\nAll ${passed} integrity & logic suites passed.`);

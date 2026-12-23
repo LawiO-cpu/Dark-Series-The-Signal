@@ -289,6 +289,14 @@ export function computeFacialExpressionTargets(params: {
       ? Math.max(0, Math.sin(timeSec * 9.5 + seed) * 0.55 + Math.sin(timeSec * 15.2) * 0.3)
       : 0;
 
+  // Gentle organic breathing micro-nod so characters feel present during dialogue pauses
+  const subtleDrift = reducedMotion
+    ? 0
+    : Math.sin(timeSec * 1.45 + seed * 1.3) * (isTalking ? 0.016 : 0.008);
+  const subtleTorsoDrift = reducedMotion
+    ? 0
+    : Math.sin(timeSec * 1.05 + seed) * 0.006;
+
   return {
     expression,
     leftBrowY: preset.leftBrowY,
@@ -299,7 +307,7 @@ export function computeFacialExpressionTargets(params: {
     mouthOpen: Math.min(1, preset.mouthOpen + talkWave * 0.6),
     mouthCurve: preset.mouthCurve,
     eyeSquint: preset.eyeSquint,
-    headPitchBias: preset.headPitchBias,
-    torsoPitchBias: preset.torsoPitchBias,
+    headPitchBias: preset.headPitchBias + subtleDrift,
+    torsoPitchBias: preset.torsoPitchBias + subtleTorsoDrift,
   };
 }

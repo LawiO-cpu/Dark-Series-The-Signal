@@ -132,6 +132,7 @@ class SignalSoundEngine {
   private settings: AccessibilitySettings | null = null;
   private captionListener: CaptionListener | null = null;
   private lastBurstTime = 0;
+  private lastHoverCueTime = 0;
 
   // Optional 1986 analog arcade synth pulse sequencer
   private arcadeSynthTimer: number | null = null;
@@ -827,6 +828,23 @@ class SignalSoundEngine {
 
   public playClick() {
     this.playTone(520, 0.045, 'triangle', 'sfx', 0.08);
+  }
+
+  /** Restrained, throttled focus/hover cue for interactive homepage props (never triggers autoplay warnings). */
+  public playMenuHover(kind: 'default' | 'arcade' | 'network' = 'default') {
+    if (!this.settings?.audioEnabled) return;
+    if (typeof document !== 'undefined' && document.hidden) return;
+    if (!this.ctx || this.ctx.state !== 'running') return;
+    const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    if (nowMs - this.lastHoverCueTime < 95) return;
+    this.lastHoverCueTime = nowMs;
+    if (kind === 'arcade') {
+      this.playTone(660, 0.032, 'triangle', 'sfx', 0.038);
+    } else if (kind === 'network') {
+      this.playTone(433, 0.042, 'sine', 'signal', 0.034);
+    } else {
+      this.playTone(480, 0.024, 'triangle', 'sfx', 0.028);
+    }
   }
 
   public playDiscovery(caption = 'Quiet chime — evidence logged') {

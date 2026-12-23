@@ -72,6 +72,7 @@ import { RiverRoadWorld } from './RiverRoadWorld';
 import { useDeviceProfile } from '../../hooks/useDeviceProfile';
 import { useGamepad, type GamepadAction } from '../../hooks/useGamepad';
 import {
+  formatKeyLabel,
   getInputPromptSpec,
   matchesKeyBinding,
   resolveKeyBindings,
@@ -348,6 +349,16 @@ export function ExplorationStage({
     typeof document !== 'undefined' ? Boolean(document.fullscreenElement) : false
   );
   const [gamepadNotice, setGamepadNotice] = useState<string | null>(null);
+  const [blockedNotice, setBlockedNotice] = useState<string | null>(null);
+  const blockedNoticeCooldownRef = useRef(0);
+  const blockedNoticeTimerRef = useRef<number | null>(null);
+  useEffect(() => {
+    return () => {
+      if (blockedNoticeTimerRef.current !== null) {
+        window.clearTimeout(blockedNoticeTimerRef.current);
+      }
+    };
+  }, []);
   const hasRadio = state.inventory.includes('item_radio');
   const hasToken = state.inventory.includes('item_token');
   const [webGlActive, setWebGlActive] = useState<boolean>(false);
@@ -389,6 +400,12 @@ export function ExplorationStage({
   const [vossArrived, setVossArrived] = useState<boolean>(
     () => !isS1E1 || dialogueFinished || inspected.length > 0 || (savedPosition?.x ?? 20) >= 42
   );
+  const [hasMovedOnStage, setHasMovedOnStage] = useState<boolean>(
+    () => inspected.length > 0 || (savedPosition?.x ?? 20) >= 24
+  );
+  useEffect(() => {
+    setHasMovedOnStage(inspected.length > 0 || (savedPosition?.x ?? 20) >= 24);
+  }, [episode.id]);
   const [watchCheckPulse, setWatchCheckPulse] = useState(false);
   const [carrierResonanceActive, setCarrierResonanceActive] = useState(false);
   const [carrierSolvedPrompt, setCarrierSolvedPrompt] = useState(false);
@@ -690,19 +707,20 @@ export function ExplorationStage({
     return () => window.clearInterval(id);
   }, [isS1E1, currentRoomId, hasRadio, audioOn, modalBlocked, tabHidden, openingActive, overlay, closeUpHotspot]);
 
-  // S1 E1 Inspector Voss cruiser arrival trigger on Bend
+  // S1 E1 Inspector Voss cruiser arrival trigger on Bend (waits until close-up modal closes so the headlights sweep live)
   useEffect(() => {
     if (!isS1E1 || currentRoomId !== 'bend' || vossArrived) return;
+    if (openingActive || closeUpHotspot || overlay !== 'none') return;
     if (dialogueFinished || inspected.length >= 1 || kinematics.x >= 40) {
       setVossArrived(true);
-      if (!cruiserSoundPlayedRef.current && audioOn && !openingActive) {
+      if (!cruiserSoundPlayedRef.current && audioOn) {
         cruiserSoundPlayedRef.current = true;
         soundEngine.playCruiserApproach(
           audioCaptions ? 'Wet gravel crunches as a county patrol cruiser glides out of the fog' : undefined
         );
       }
     }
-  }, [isS1E1, currentRoomId, vossArrived, dialogueFinished, inspected.length, kinematics.x, audioOn, audioCaptions, openingActive]);
+  }, [isS1E1, currentRoomId, vossArrived, dialogueFinished, inspected.length, kinematics.x, audioOn, audioCaptions, openingActive, closeUpHotspot, overlay]);
 
   // Periodic wristwatch check animation for Inspector Voss while waiting at the bend
   useEffect(() => {
@@ -900,14 +918,14 @@ export function ExplorationStage({
     }
   }, [presentEvidencePulseSeq]);
 
-  // Trigger optional non-canonical field reflections cleanly with cooldowns
+  // Trigger optional non-canonical field reflections cleanly with cooldowns (never colliding with title cards or carrier prompt)
   useEffect(() => {
-    if (openingActive || showLocationSlate || overlay !== 'none' || closeUpHotspot) return;
+    if (openingActive || openingTitleVisible || showLocationSlate || overlay !== 'none' || closeUpHotspot || carrierSolvedPrompt) return;
     const t = window.setTimeout(() => {
       triggerFieldReflection(cycleCount > 1 ? 'second_cycle' : 'arrival');
-    }, 1100);
+    }, isS1E1 ? 2600 : 1100);
     return () => window.clearTimeout(t);
-  }, [episode.id, openingActive, showLocationSlate, overlay, closeUpHotspot, cycleCount, triggerFieldReflection]);
+  }, [episode.id, isS1E1, openingActive, openingTitleVisible, showLocationSlate, overlay, closeUpHotspot, carrierSolvedPrompt, cycleCount, triggerFieldReflection]);
 
   useEffect(() => {
     if (inspected.length > prevInspectedCountRef.current) {
@@ -1289,6 +1307,18 @@ export function ExplorationStage({
           setWaypoints([]);
         }
         pendingTargetRef.current = null;
+        const nowMs = performance.now();
+        if (nowMs - blockedNoticeCooldownRef.current > 2400) {
+          blockedNoticeCooldownRef.current = nowMs;
+          setBlockedNotice('Path blocked — steer around the obstacle.');
+          if (blockedNoticeTimerRef.current !== null) {
+            window.clearTimeout(blockedNoticeTimerRef.current);
+          }
+          blockedNoticeTimerRef.current = window.setTimeout(() => {
+            setBlockedNotice(null);
+            blockedNoticeTimerRef.current = null;
+          }, 2100);
+        }
       } else if (reachedWaypoint && controller.getWaypoints().length > 0) {
         const { remaining, finishedTargetId } = controller.advanceWaypoint();
         waypointsRef.current = remaining;
@@ -1338,6 +1368,9 @@ export function ExplorationStage({
       if (movedOrAnimated && (nextK.isMoving || prevMoving || frameCount % 4 === 0)) {
         setKinematics(nextK);
         setCamera(nextCam);
+        if (nextK.isMoving) {
+          setHasMovedOnStage(true);
+        }
       }
 
       // Track calm idle pause for investigator breathing/reflective pause & optional reflection
@@ -1440,14 +1473,33 @@ export function ExplorationStage({
         inputControllerRef.current.setKeyboardBrisk(e.shiftKey);
       }
 
-      if (openingActive && (e.key === 'Escape' || e.key === ' ' || e.key === 'Enter')) {
-        e.preventDefault();
-        e.stopPropagation();
-        e.stopImmediatePropagation();
-        soundEngine.playClick();
-        setOpeningActive(false);
-        onMarkOpeningSeen?.(episode.id);
-        return;
+      if (openingActive) {
+        const isMoveKey =
+          matchesKeyBinding(e.key, 'moveLeft', keyBindings) ||
+          matchesKeyBinding(e.key, 'moveRight', keyBindings) ||
+          matchesKeyBinding(e.key, 'moveUp', keyBindings) ||
+          matchesKeyBinding(e.key, 'moveDown', keyBindings);
+        if (e.key === 'Escape' || e.key === ' ' || e.key === 'Enter' || isMoveKey) {
+          if (!isMoveKey) {
+            e.preventDefault();
+            e.stopPropagation();
+            e.stopImmediatePropagation();
+          } else {
+            if (matchesKeyBinding(e.key, 'moveUp', keyBindings) || matchesKeyBinding(e.key, 'moveDown', keyBindings)) {
+              e.preventDefault();
+            }
+            if (matchesKeyBinding(e.key, 'moveLeft', keyBindings)) inputControllerRef.current.setKeyboardDir('left', true);
+            if (matchesKeyBinding(e.key, 'moveRight', keyBindings)) inputControllerRef.current.setKeyboardDir('right', true);
+            if (matchesKeyBinding(e.key, 'moveUp', keyBindings)) inputControllerRef.current.setKeyboardDir('up', true);
+            if (matchesKeyBinding(e.key, 'moveDown', keyBindings)) inputControllerRef.current.setKeyboardDir('down', true);
+            setHasMovedOnStage(true);
+          }
+          soundEngine.playClick();
+          onDismissLocationSlate();
+          setOpeningActive(false);
+          onMarkOpeningSeen?.(episode.id);
+          return;
+        }
       }
 
       if (e.key === 'Escape') {
@@ -1718,11 +1770,11 @@ export function ExplorationStage({
     setCameraMode((prev) => !prev);
   }, []);
   const handleOpeningSkipOrComplete = useCallback(() => {
+    onDismissLocationSlate();
     setOpeningActive(false);
-    setOpeningTitleVisible(true);
-    window.setTimeout(() => setOpeningTitleVisible(false), 3800);
+    setOpeningTitleVisible(false);
     onMarkOpeningSeen?.(episode.id);
-  }, [episode.id, onMarkOpeningSeen]);
+  }, [episode.id, onDismissLocationSlate, onMarkOpeningSeen]);
   const handleViewportAimChange = useCallback((xPct: number, viewYPct: number) => {
     setAimWorld((prev) =>
       Math.abs(prev.x - xPct) < 0.08 && Math.abs(prev.y - viewYPct) < 0.08
@@ -1799,6 +1851,7 @@ export function ExplorationStage({
       });
       waypointsRef.current = chain;
       setWaypoints(chain);
+      setHasMovedOnStage(true);
     },
     [openingActive, photoModeOpen, closeUpHotspot, overlay, onDismissLocationSlate, scene]
   );
@@ -2066,6 +2119,7 @@ export function ExplorationStage({
               toggledOn={isToggled}
               isNear={isNear}
               beamLit={beamLit}
+              interactGlyph={promptSpec.interact}
               onClick={() => {
                 const t = worldTargets.find((w) => w.id === `prop_${prop.id}`);
                 if (t) triggerOrWalkToTarget(t);
@@ -2103,6 +2157,8 @@ export function ExplorationStage({
               pulseActive={pulseActive}
               dialogueActive={overlay === 'dialogue'}
               reducedMotion={reducedMotion}
+              interactGlyph={promptSpec.interact}
+              lampGlyph={promptSpec.flashlight}
               onClick={() => {
                 const t = worldTargets.find((w) => w.kind === 'hotspot' && w.id === hs.id);
                 if (t) triggerOrWalkToTarget(t);
@@ -2399,21 +2455,33 @@ export function ExplorationStage({
         onOpenPause={() => {
           window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
         }}
+        calmOpeningHud={true}
+        npcPresent={isS1E1 ? vossArrived : true}
+        speakerName={speakerName}
         onPrimaryAction={() => {
           if (pendingOutcome) onContinueNextEpisode();
           else if (decisionReady || chosenChoice) setOverlay('decide');
           else if (inspected.length >= episode.minInspectToDecide && !puzzleProg.solved) setOverlay('puzzle');
-          else if (hasDialogue && !dialogueFinished) setOverlay('dialogue');
-          else setOverlay('puzzle');
+          else if (hasDialogue && !dialogueFinished && (!isS1E1 || vossArrived)) setOverlay('dialogue');
+          else if (inspected.length < episode.minInspectToDecide) {
+            const nextClue = worldTargets.find((t) => t.kind === 'hotspot' && !t.done);
+            if (nextClue) triggerOrWalkToTarget(nextClue);
+            else {
+              const exitTarget = worldTargets.find((t) => t.kind === 'exit');
+              if (exitTarget) triggerOrWalkToTarget(exitTarget);
+              else setOverlay('puzzle');
+            }
+          } else setOverlay('puzzle');
         }}
       />
 
-      {gamepadNotice && (
+      {(gamepadNotice || blockedNotice) && (
         <div
           role="status"
+          aria-live="polite"
           className="pointer-events-none absolute left-1/2 bottom-20 z-40 max-w-[calc(100%-1.5rem)] -translate-x-1/2 border border-[#3d4d64] bg-[#080c12]/94 px-3.5 py-1.5 font-mono text-[11px] text-[#f7dfad] shadow-lg sm:bottom-5"
         >
-          {gamepadNotice}
+          {gamepadNotice ?? blockedNotice}
         </div>
       )}
 
@@ -2468,6 +2536,7 @@ export function ExplorationStage({
                   totalClues={meta.totalClues}
                   hasPendingContact={meta.hasPendingContact}
                   isNear={isNear}
+                  interactGlyph={promptSpec.interact}
                   onClick={() => {
                     const t = worldTargets.find((w) => w.kind === 'exit' && w.id === ex.id);
                     if (t) triggerOrWalkToTarget(t);
@@ -2502,37 +2571,66 @@ export function ExplorationStage({
             )}
 
           {!deviceProfile.showTouchControls ? (
-            <div className="flex flex-wrap items-end justify-between gap-2">
-              <div className="pointer-events-auto hidden sm:flex items-center gap-2 bg-[#06090e]/78 px-3 py-1.5 font-mono text-[11px] text-[#9fb0c2] backdrop-blur-none">
-                {activeInputMode === 'gamepad' ? (
-                  <>
-                    <span>L-Stick: Move</span>
-                    <span aria-hidden="true">·</span>
-                    <span>R-Stick: Aim</span>
-                    <span aria-hidden="true">·</span>
-                    <span>{promptSpec.interact}: Interact</span>
-                    <span aria-hidden="true">·</span>
-                    <span>{promptSpec.flashlight}: Lamp</span>
-                    <span aria-hidden="true">·</span>
-                    <span>{promptSpec.radio}: Radio</span>
-                    <span aria-hidden="true">·</span>
-                    <span>{promptSpec.pause}: Pause</span>
-                  </>
-                ) : (
-                  <>
-                    <span>
-                      Move: {keyBindings.moveUp.toUpperCase()}/{keyBindings.moveLeft.toUpperCase()}/{keyBindings.moveDown.toUpperCase()}/{keyBindings.moveRight.toUpperCase()} or Arrows
+            showLocationSlate &&
+            !openingActive &&
+            !openingTitleVisible &&
+            !closeUpHotspot &&
+            overlay === 'none' &&
+            !activeDiscovery &&
+            !activePropNote ? null : (
+              <div className="flex flex-wrap items-end justify-between gap-2">
+                {!hasMovedOnStage && inspected.length === 0 && !openingActive && !closeUpHotspot ? (
+                  <div
+                    role="status"
+                    className="pointer-events-none hidden sm:flex items-center gap-2.5 border-l-2 border-[#f2cb7e] bg-[#060a11]/86 px-3.5 py-2 font-mono text-[11px] text-[#dce6f0] shadow-xl transition-opacity duration-500"
+                  >
+                    <span className="text-[#f2cb7e]">
+                      {activeInputMode === 'gamepad'
+                        ? 'L-Stick / D-Pad'
+                        : isS1E1 && currentRoomId === 'bend'
+                        ? 'WASD / Arrows / Click road'
+                        : 'WASD / Arrows / Click floor'}
                     </span>
-                    <span aria-hidden="true">·</span>
-                    <span>{promptSpec.interact}: Interact</span>
-                    <span aria-hidden="true">·</span>
-                    <span>{promptSpec.flashlight}: Lamp</span>
-                    <span aria-hidden="true">·</span>
-                    <span>{promptSpec.radio}: Radio</span>
-                  </>
+                    <span aria-hidden="true" className="text-[#566778]">·</span>
+                    <span>
+                      {isS1E1 && currentRoomId === 'bend'
+                        ? 'Follow the warm headlight to Daniel’s bicycle'
+                        : 'Follow the warm light to inspect glowing clues'}
+                    </span>
+                  </div>
+                ) : (
+                  <div className="pointer-events-auto hidden sm:flex items-center gap-2 bg-[#06090e]/74 px-3 py-1.5 font-mono text-[11px] text-[#9fb2c2]/90 backdrop-blur-none">
+                    {activeInputMode === 'gamepad' ? (
+                      <>
+                        <span>L-Stick: Move</span>
+                        <span aria-hidden="true">·</span>
+                        <span>R-Stick: Aim</span>
+                        <span aria-hidden="true">·</span>
+                        <span>{promptSpec.interact}: Interact</span>
+                        <span aria-hidden="true">·</span>
+                        <span>{promptSpec.flashlight}: Lamp</span>
+                        <span aria-hidden="true">·</span>
+                        <span>{promptSpec.radio}: Radio</span>
+                        <span aria-hidden="true">·</span>
+                        <span>{promptSpec.pause}: Pause</span>
+                      </>
+                    ) : (
+                      <>
+                        <span>
+                          Move: {formatKeyLabel(keyBindings.moveUp)}/{formatKeyLabel(keyBindings.moveLeft)}/{formatKeyLabel(keyBindings.moveDown)}/{formatKeyLabel(keyBindings.moveRight)} or Arrows
+                        </span>
+                        <span aria-hidden="true">·</span>
+                        <span>{promptSpec.interact}: Interact</span>
+                        <span aria-hidden="true">·</span>
+                        <span>{promptSpec.flashlight}: Lamp</span>
+                        <span aria-hidden="true">·</span>
+                        <span>{promptSpec.radio}: Radio</span>
+                      </>
+                    )}
+                  </div>
                 )}
               </div>
-            </div>
+            )
           ) : (
             <TouchControls
               canInteract={Boolean(nearestTarget)}
@@ -2671,8 +2769,8 @@ export function ExplorationStage({
         </div>
       )}
 
-      {/* NON-BLOCKING EVIDENCE TOAST */}
-      {stageToast && overlay === 'none' && (
+      {/* NON-BLOCKING EVIDENCE TOAST (suppressed during close-up modal or carrier lock prompt) */}
+      {stageToast && overlay === 'none' && !closeUpHotspot && !carrierSolvedPrompt && (
         <div
           className={`pointer-events-none absolute left-3 z-35 max-w-[min(22rem,calc(100%-1.5rem))] ${
             temporalCompareEra !== null ? 'top-[8.25rem] sm:top-[6.75rem]' : 'top-16'
@@ -2886,7 +2984,9 @@ export function ExplorationStage({
         !openingActive &&
         !closeUpHotspot &&
         !activeDiscovery &&
-        !activePropNote && (
+        !activePropNote &&
+        !carrierSolvedPrompt &&
+        !stageToast && (
           <div
             data-stage-ui="true"
             role="status"
@@ -2981,23 +3081,25 @@ export function ExplorationStage({
         </div>
       )}
 
-      {/* FLOATING BOTTOM DIALOGUE RIBBON */}
+      {/* DELIBERATE LOWER-THIRD DIALOGUE RIBBON (keeps 3D characters & expressions framed above) */}
       {overlay === 'dialogue' && hasDialogue && (
         <div
           data-stage-ui="true"
-          className="absolute inset-x-2 bottom-2 z-40 mx-auto max-h-[54dvh] max-w-4xl overflow-y-auto cockpit-scroll border border-[#2c3849] bg-[#080c13]/96 p-2.5 shadow-[0_-12px_40px_rgba(0,0,0,0.88)] backdrop-blur-none sm:inset-x-4 sm:bottom-3 sm:max-h-[52dvh] sm:px-4 sm:py-3"
+          className="absolute inset-x-2 bottom-2 z-40 mx-auto max-h-[48dvh] max-w-4xl overflow-y-auto cockpit-scroll border border-[#2c3849] border-t-2 border-t-[#f2cb7e]/75 bg-[#060a11]/92 p-2.5 shadow-[0_-18px_48px_rgba(0,0,0,0.82)] backdrop-blur-none sm:inset-x-4 sm:bottom-3 sm:max-h-[42dvh] sm:px-5 sm:py-3"
         >
-          <div className="mb-2 flex items-center justify-between gap-2 border-b border-[#1b2431] pb-2">
+          <div className="mb-2 flex items-center justify-between gap-2 border-b border-[#1c2836] pb-2">
             <div className="flex min-w-0 items-center gap-2.5">
               {speakerId && <CharacterPortrait personId={speakerId} size="sm" year={episode.year} />}
               <div className="min-w-0">
-                <span className="block truncate font-mono text-[10px] tracking-[0.14em] text-[#d99b43]">
+                <span className="block truncate font-mono text-[10px] tracking-[0.18em] text-[#f2cb7e]/90">
                   {dialogueContext ?? 'IN-WORLD CONVERSATION'}
                 </span>
                 <div className="flex flex-wrap items-baseline gap-1.5">
-                  <strong className="truncate text-sm text-[#f0f4f8]">{speakerName}</strong>
+                  <strong className="truncate font-display text-lg font-semibold leading-tight tracking-wide text-[#f4f7fb]">
+                    {speakerName}
+                  </strong>
                   {speakerRole && (
-                    <span className="hidden truncate font-mono text-[10px] text-[#8fa0b3] sm:inline">
+                    <span className="hidden truncate font-mono text-[10px] text-[#9fb2c2] sm:inline">
                       · {speakerRole}
                     </span>
                   )}
@@ -3012,7 +3114,7 @@ export function ExplorationStage({
                   setOverlay('none');
                 }}
                 title="Continue in Field · Walk & Talk"
-                className="inline-flex items-center gap-1 border border-[#4b3c25] bg-[#16120b] px-2.5 py-1 font-mono text-[10px] text-[#eab867] hover:border-[#eab867]"
+                className="inline-flex items-center gap-1 border border-[#4b3c25] bg-[#16120b] px-2.5 py-1 font-mono text-[10px] text-[#f2cb7e] transition-colors hover:border-[#f2cb7e]"
               >
                 <MessageSquare className="h-3 w-3" />
                 <span className="hidden sm:inline">Walk &amp; Talk</span>
@@ -3024,7 +3126,7 @@ export function ExplorationStage({
                   setWalkingConvoActive(false);
                   setOverlay('none');
                 }}
-                className="inline-flex items-center gap-1 border border-[#2c3849] bg-[#101620] px-2 py-1 font-mono text-[10px] text-[#cbd5e1] hover:border-[#eab867]"
+                className="inline-flex items-center gap-1 border border-[#2c3849] bg-[#0e1520] px-2 py-1 font-mono text-[10px] text-[#cbd5e1] transition-colors hover:border-[#f2cb7e]"
               >
                 <X className="h-3 w-3" />
                 <span className="hidden sm:inline">Back</span>

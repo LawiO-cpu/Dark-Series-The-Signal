@@ -571,6 +571,35 @@ export function buildCharacterRig3D(
     );
     packLight.position.set(-0.155, 0.065, 0.026);
     torso.add(packLight);
+
+    if (isHighDetail) {
+      // Brass shoulder strap buckle + subtle braided headphone lead linking ear cup toward satchel
+      const strapBuckle = new THREE.Mesh(
+        trackGeo(createBeveledBoxGeometry(0.044, 0.022, 0.014, 0.003, 1)),
+        mats.brass
+      );
+      strapBuckle.position.set(0.062, 0.304, 0.132);
+      strapBuckle.rotation.z = 0.64;
+      torso.add(strapBuckle);
+
+      const cord = new THREE.Mesh(
+        trackGeo(new THREE.CylinderGeometry(0.006, 0.006, 0.38, 5)),
+        leatherMat
+      );
+      cord.position.set(-0.125, 0.25, 0.082);
+      cord.rotation.z = -0.22;
+      torso.add(cord);
+
+      const rivetGeo = trackGeo(new THREE.BoxGeometry(0.012, 0.012, 0.008));
+      [
+        [-0.244, -0.045, 0.021],
+        [-0.136, -0.045, 0.021],
+      ].forEach(([rx, ry, rz]) => {
+        const rivet = new THREE.Mesh(rivetGeo, mats.brass);
+        rivet.position.set(rx, ry, rz);
+        torso.add(rivet);
+      });
+    }
   } else if (archetype === 'voss') {
     const badge = new THREE.Mesh(
       trackGeo(new THREE.CylinderGeometry(0.03, 0.023, 0.016, 7)),
@@ -602,7 +631,7 @@ export function buildCharacterRig3D(
 
     addBeltedWaist(1.03, 0.048);
 
-    // Side leather radio/utility holster on Voss's 1986 belt
+    // Side leather radio/utility holster + shoulder lapel mic on Voss's 1986 belt/trench
     if (year !== 1953) {
       const holster = new THREE.Mesh(
         trackGeo(createBeveledBoxGeometry(0.068, 0.118, 0.06, 0.01, 1)),
@@ -610,6 +639,32 @@ export function buildCharacterRig3D(
       );
       holster.position.set(0.188, -0.01, 0.018);
       torso.add(holster);
+
+      if (isHighDetail) {
+        const shoulderMic = new THREE.Mesh(
+          trackGeo(createBeveledBoxGeometry(0.036, 0.056, 0.026, 0.006, 1)),
+          mats.analogueElectronics
+        );
+        shoulderMic.position.set(-0.112, 0.365, 0.126);
+        shoulderMic.rotation.z = 0.16;
+        torso.add(shoulderMic);
+
+        const micLed = new THREE.Mesh(
+          trackGeo(new THREE.BoxGeometry(0.009, 0.009, 0.006)),
+          mats.radioCyanGlow
+        );
+        micLed.position.set(-0.104, 0.382, 0.14);
+        torso.add(micLed);
+      }
+    }
+    if (isHighDetail) {
+      // Inner brass star boss adds crisp highlight depth on Voss's shield badge
+      const badgeStar = new THREE.Mesh(
+        trackGeo(new THREE.OctahedronGeometry(0.012, 0)),
+        mats.brass
+      );
+      badgeStar.position.set(0.088, 0.312, 0.14);
+      torso.add(badgeStar);
     }
   } else if (archetype === 'emil') {
     const apron = new THREE.Mesh(
@@ -634,6 +689,16 @@ export function buildCharacterRig3D(
     chain.rotation.z = Math.PI;
     chain.position.set(0.015, 0.172, 0.148);
     torso.add(chain);
+
+    if (isHighDetail) {
+      const pencil = new THREE.Mesh(
+        trackGeo(new THREE.CylinderGeometry(0.007, 0.007, 0.095, 5)),
+        mats.brass
+      );
+      pencil.position.set(-0.044, 0.19, 0.148);
+      pencil.rotation.z = 0.14;
+      torso.add(pencil);
+    }
   } else if (archetype === 'maren') {
     const locket = new THREE.Mesh(trackGeo(new THREE.OctahedronGeometry(0.025, 0)), mats.brass);
     locket.position.set(0, 0.326, 0.132);
@@ -646,6 +711,15 @@ export function buildCharacterRig3D(
     satchel.position.set(0.178, 0.03, -0.02);
     satchel.castShadow = castShadow;
     torso.add(satchel);
+
+    if (isHighDetail) {
+      const folioClasp = new THREE.Mesh(
+        trackGeo(createBeveledBoxGeometry(0.026, 0.02, 0.014, 0.003, 1)),
+        mats.brass
+      );
+      folioClasp.position.set(0.178, 0.055, 0.018);
+      torso.add(folioClasp);
+    }
   } else if (archetype === 'hannah') {
     const badge = new THREE.Mesh(
       trackGeo(createBeveledBoxGeometry(0.046, 0.03, 0.014, 0.004, 1)),
@@ -653,6 +727,16 @@ export function buildCharacterRig3D(
     );
     badge.position.set(-0.078, 0.31, 0.124);
     torso.add(badge);
+
+    if (isHighDetail) {
+      const lanyard = new THREE.Mesh(
+        trackGeo(new THREE.CylinderGeometry(0.005, 0.005, 0.14, 4)),
+        mats.brass
+      );
+      lanyard.position.set(-0.072, 0.37, 0.118);
+      lanyard.rotation.z = -0.18;
+      torso.add(lanyard);
+    }
 
     const pouch = new THREE.Mesh(
       trackGeo(createBeveledBoxGeometry(0.096, 0.118, 0.056, 0.01, 1)),
@@ -676,6 +760,15 @@ export function buildCharacterRig3D(
     );
     packPocket.position.set(0, 0.15, -0.208);
     torso.add(packPocket);
+
+    if (isHighDetail) {
+      const packStrapGeo = trackGeo(createBeveledBoxGeometry(0.032, 0.24, 0.022, 0.004, 1));
+      [-0.088, 0.088].forEach((sx) => {
+        const ps = new THREE.Mesh(packStrapGeo, leatherMat);
+        ps.position.set(sx, 0.28, 0.11);
+        torso.add(ps);
+      });
+    }
   } else if (archetype === 'lukas') {
     const harness = new THREE.Mesh(
       trackGeo(createBeveledBoxGeometry(0.038, 0.45, 0.028, 0.006, 1)),
@@ -864,6 +957,23 @@ export function buildCharacterRig3D(
   noseTip.rotation.x = Math.PI * 0.44;
   noseTip.position.set(0, 0.121, 0.119);
   headGroup.add(noseTip);
+
+  // Sculpted chin bevel & subtle lower jawline plane for cleaner dialogue side-lighting
+  if (isHighDetail) {
+    const chinBevel = new THREE.Mesh(
+      trackGeo(createBeveledBoxGeometry(0.068 * f.jawWidth, 0.032 * f.jawHeight, 0.052, 0.01, 1)),
+      skinMat
+    );
+    chinBevel.position.set(0, 0.056, 0.068);
+    headGroup.add(chinBevel);
+
+    const browRidge = new THREE.Mesh(
+      trackGeo(createBeveledBoxGeometry(0.122 * f.jawWidth, 0.018, 0.036, 0.006, 1)),
+      skinShadowMat
+    );
+    browRidge.position.set(0, 0.168, 0.09);
+    headGroup.add(browRidge);
+  }
 
   // Restrained beveled mouth line for expression & talking modulation
   const baseMouthY = 0.089;

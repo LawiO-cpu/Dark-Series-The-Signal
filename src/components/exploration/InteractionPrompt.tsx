@@ -57,6 +57,8 @@ interface HotspotMarkerProps {
   pulseActive: boolean;
   dialogueActive: boolean;
   reducedMotion: boolean;
+  interactGlyph?: string;
+  lampGlyph?: string;
   onClick: () => void;
 }
 
@@ -73,6 +75,8 @@ export function HotspotMarker({
   pulseActive,
   dialogueActive,
   reducedMotion,
+  interactGlyph = 'E',
+  lampGlyph = 'F',
   onClick,
 }: HotspotMarkerProps) {
   const fullLabel = needsLamp ? 'Faint mark (Lamp)' : hotspot.label;
@@ -80,14 +84,32 @@ export function HotspotMarker({
   const showLabel =
     isNear || isSpotlit || (pulseActive && !done) || (beamIlluminates && !done);
   const canRemoteBeam = y <= 56 && beamIlluminates && !isNear && !done;
+  const interactionState = done
+    ? 'completed'
+    : needsLamp && !beamIlluminates
+    ? 'needs-lamp'
+    : isNear
+    ? 'reachable'
+    : canRemoteBeam
+    ? 'remote-beam'
+    : 'undiscovered';
 
   return (
     <button
       type="button"
       onClick={onClick}
+      data-interaction-state={interactionState}
       style={{ left: `${x}%`, top: `${y}%` }}
-      aria-label={fullLabel}
-      className={`group absolute -translate-x-1/2 -translate-y-1/2 flex h-11 w-11 items-center justify-center rounded-full transition-all focus-visible:outline-none ${
+      aria-label={
+        done
+          ? `${fullLabel} (inspected)`
+          : needsLamp && !beamIlluminates
+          ? `${fullLabel} — turn on lamp (${lampGlyph})`
+          : isNear
+          ? `${fullLabel} — press ${interactGlyph} to inspect`
+          : fullLabel
+      }
+      className={`group absolute -translate-x-1/2 -translate-y-1/2 flex h-11 w-11 items-center justify-center rounded-full transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f2cb7e]/90 focus-visible:ring-offset-1 focus-visible:ring-offset-[#05070b] ${
         isSpotlit || isNear ? 'z-25 scale-110' : done ? 'z-10' : 'z-15'
       } ${dialogueActive && done && !isSpotlit ? 'opacity-30' : ''}`}
     >
@@ -117,7 +139,7 @@ export function HotspotMarker({
       {(isNear || isSpotlit) && (
         <span
           aria-hidden="true"
-          className="pointer-events-none absolute -inset-1 border border-[#eab867]/45"
+          className="pointer-events-none absolute -inset-1 border border-[#f2cb7e]/50"
           style={{
             clipPath:
               'polygon(0 0, 26% 0, 26% 8%, 8% 8%, 8% 26%, 0 26%, 0 100%, 26% 100%, 26% 92%, 8% 92%, 8% 74%, 0 74%, 100% 74%, 92% 74%, 92% 92%, 74% 92%, 74% 100%, 100% 100%, 100% 26%, 92% 26%, 92% 8%, 74% 8%, 74% 0, 100% 0)',
@@ -128,16 +150,16 @@ export function HotspotMarker({
       <span
         className={`relative flex h-6.5 w-6.5 items-center justify-center rounded-full border backdrop-blur-none transition-all duration-200 ${
           isSpotlit
-            ? 'border-[#70d6d1] bg-[#0a2326]/95 text-[#d2faf5] shadow-[0_0_16px_rgba(112,214,209,0.55)]'
+            ? 'border-[#7ae6db] bg-[#092226]/95 text-[#d6fbf5] shadow-[0_0_16px_rgba(122,230,219,0.55)]'
             : isNear
-            ? 'border-[#eab867] bg-[#1a1308]/95 text-[#fff0cf] shadow-[0_0_16px_rgba(234,184,103,0.55)]'
+            ? 'border-[#f2cb7e] bg-[#1a1308]/95 text-[#fff2d4] shadow-[0_0_16px_rgba(242,203,126,0.55)]'
             : done
             ? 'border-[#3a5443]/80 bg-[#0c1711]/85 text-[#8fc7a4]'
             : needsLamp && !beamIlluminates
-            ? 'border-[#253040]/45 bg-[#07090d]/45 text-[#667282]/70 opacity-45 group-hover:opacity-95'
+            ? 'border-[#2c3a4c]/50 bg-[#070a10]/50 text-[#738498]/80 opacity-50 group-hover:opacity-95'
             : beamIlluminates
-            ? 'border-[#f7dfad] bg-[#1d1509]/92 text-[#fff1c7] shadow-[0_0_14px_rgba(247,223,173,0.45)]'
-            : 'border-[#d99b43]/75 bg-[#0a0e15]/82 text-[#f7dfad] shadow-[0_4px_12px_rgba(0,0,0,0.75)] group-hover:scale-110'
+            ? 'border-[#f7e1b2] bg-[#1d1509]/92 text-[#fff3ce] shadow-[0_0_14px_rgba(247,225,178,0.48)]'
+            : 'border-[#f2cb7e]/72 bg-[#090e16]/84 text-[#f7e1b2] shadow-[0_4px_12px_rgba(0,0,0,0.75)] group-hover:scale-110'
         }`}
       >
         <HotspotGlyph category={hotspot.timelineId ? 'TIMELINE' : hotspot.category} done={done} />
@@ -152,21 +174,29 @@ export function HotspotMarker({
             : 'opacity-0 translate-y-1 group-hover:opacity-100 group-hover:translate-y-0 group-focus-visible:opacity-100 group-focus-visible:translate-y-0'
         } ${
           isSpotlit
-            ? 'border-[#70d6d1] bg-[#092023]/96 text-[#d2faf5]'
+            ? 'border-[#7ae6db] bg-[#082024]/96 text-[#d6fbf5]'
             : isNear
-            ? 'border-[#eab867] bg-[#1a1308]/96 text-[#fff0cf]'
+            ? 'border-[#f2cb7e] bg-[#1a1308]/96 text-[#fff2d4]'
             : done
             ? 'border-[#3a5443] bg-[#0d1812]/94 text-[#9ecbb0]'
-            : 'border-[#d99b43]/85 bg-[#0a0d13]/94 text-[#f7dfad]'
+            : 'border-[#d99b43]/85 bg-[#090e16]/94 text-[#f7e1b2]'
         }`}
       >
-        {isNear ? (
-          <span className="border border-[#eab867]/80 bg-[#eab867]/20 px-1 font-mono text-[9px] font-bold text-[#f7dfad]">
-            E
+        {isNear && !done && !(needsLamp && !beamIlluminates) ? (
+          <span className="border border-[#f2cb7e]/85 bg-[#f2cb7e]/20 px-1 font-mono text-[9px] font-bold text-[#fff2d4]">
+            {interactGlyph}
+          </span>
+        ) : needsLamp && !beamIlluminates ? (
+          <span className="border border-[#64748b]/70 bg-[#0f172a]/90 px-1 font-mono text-[8px] font-semibold text-[#cbd5e1]">
+            {lampGlyph}
           </span>
         ) : canRemoteBeam ? (
-          <span className="border border-[#70d6d1]/60 bg-[#70d6d1]/15 px-1 font-mono text-[8px] font-semibold text-[#9ee0d8]">
+          <span className="border border-[#7ae6db]/65 bg-[#7ae6db]/15 px-1 font-mono text-[8px] font-semibold text-[#b3f5ed]">
             BEAM
+          </span>
+        ) : done ? (
+          <span className="border border-[#3a5443]/80 bg-[#12261a]/90 px-1 font-mono text-[8px] font-semibold text-[#8fc7a4]">
+            ✓
           </span>
         ) : null}
         <span className="sr-only">Clue {index + 1}: </span>
@@ -183,6 +213,7 @@ interface AmbientPropBeaconProps {
   toggledOn: boolean;
   isNear: boolean;
   beamLit: boolean;
+  interactGlyph?: string;
   onClick: () => void;
 }
 
@@ -193,15 +224,17 @@ export function AmbientPropBeacon({
   toggledOn,
   isNear,
   beamLit,
+  interactGlyph = 'E',
   onClick,
 }: AmbientPropBeaconProps) {
   return (
     <button
       type="button"
       onClick={onClick}
+      data-interaction-state={isNear ? 'reachable' : toggledOn ? 'active' : 'undiscovered'}
       style={{ left: `${x}%`, top: `${y}%` }}
-      aria-label={`Inspect ${prop.label}`}
-      className="group absolute z-15 flex h-9 w-9 -translate-x-1/2 -translate-y-1/2 items-center justify-center focus-visible:outline-none"
+      aria-label={isNear ? `Inspect ${prop.label} (${interactGlyph})` : `Inspect ${prop.label}`}
+      className="group absolute z-15 flex h-9 w-9 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#70d6d1]/90 focus-visible:ring-offset-1 focus-visible:ring-offset-[#05070b]"
     >
       <span
         className={`h-2.5 w-2.5 rotate-45 border transition-all duration-200 ${
@@ -224,7 +257,9 @@ export function AmbientPropBeacon({
         }`}
       >
         {isNear && (
-          <span className="border border-[#70c7c4]/70 px-1 font-mono text-[9px] font-bold">E</span>
+          <span className="border border-[#70c7c4]/70 px-1 font-mono text-[9px] font-bold">
+            {interactGlyph}
+          </span>
         )}
         <span>{prop.label}</span>
       </span>
@@ -238,6 +273,7 @@ interface SceneExitMarkerProps {
   totalClues: number;
   hasPendingContact: boolean;
   isNear: boolean;
+  interactGlyph?: string;
   onClick: () => void;
 }
 
@@ -247,6 +283,7 @@ export function SceneExitMarker({
   totalClues,
   hasPendingContact,
   isNear,
+  interactGlyph = 'E',
   onClick,
 }: SceneExitMarkerProps) {
   const isLeft = exit.side === 'left';
@@ -254,8 +291,9 @@ export function SceneExitMarker({
     <button
       type="button"
       data-stage-ui="true"
+      data-interaction-state={isNear ? 'reachable' : 'exit'}
       onClick={onClick}
-      className={`group flex items-center gap-1.5 border px-2.5 py-1.5 font-mono text-[10px] shadow-lg backdrop-blur-none transition-colors ${
+      className={`group flex items-center gap-1.5 border px-2.5 py-1.5 font-mono text-[10px] shadow-lg backdrop-blur-none transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f2cb7e]/90 focus-visible:ring-offset-1 focus-visible:ring-offset-[#05070b] ${
         isNear
           ? 'border-[#eab867] bg-[#161108]/95 text-[#f7dfad]'
           : 'border-[#2c3849] bg-[#080c12]/88 text-[#cbd5e1] hover:border-[#eab867] hover:text-[#f7dfad]'
@@ -268,7 +306,7 @@ export function SceneExitMarker({
       )}
       {isNear && (
         <span className="border border-[#eab867]/80 bg-[#eab867]/20 px-1 text-[9px] font-bold text-[#f7dfad]">
-          E
+          {interactGlyph}
         </span>
       )}
       <span className="max-w-[118px] truncate sm:max-w-none">{exit.label}</span>

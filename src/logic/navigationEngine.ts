@@ -248,6 +248,10 @@ export function findNavigationPath(
     }
   }
 
+  if (goalId !== startId && !prev.has(goalId)) {
+    return [{ x: start.x, depth: start.depth }];
+  }
+
   const chain: { x: number; depth: number }[] = [];
   let cur: string | undefined = goalId;
   while (cur) {

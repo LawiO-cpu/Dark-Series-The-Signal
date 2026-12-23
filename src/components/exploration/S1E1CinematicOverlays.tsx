@@ -35,19 +35,19 @@ export function OpeningCinematicCurtain({
       if (audioEnabled) {
         soundEngine.playBicycleDynamoClicks(3, 'Three quiet metallic clicks from the roadside dynamo');
       }
-    }, 520);
+    }, reducedMotion ? 160 : 320);
 
     const revealTimer = window.setTimeout(() => {
       setPhase('reveal');
-    }, reducedMotion ? 450 : 1450);
+    }, reducedMotion ? 180 : 520);
 
     const fadeTimer = window.setTimeout(() => {
       setPhase('fading');
-    }, reducedMotion ? 1800 : 4100);
+    }, reducedMotion ? 950 : 2150);
 
     const doneTimer = window.setTimeout(() => {
       onSkipOrCompleteRef.current();
-    }, reducedMotion ? 2300 : 4850);
+    }, reducedMotion ? 1350 : 2750);
 
     return () => {
       window.clearTimeout(clickTimer);
@@ -81,16 +81,29 @@ export function OpeningCinematicCurtain({
         soundEngine.playClick();
         onSkipOrComplete();
       }}
-      className={`absolute inset-0 z-50 flex flex-col justify-between transition-opacity duration-700 ${
+      className={`absolute inset-0 z-50 flex flex-col justify-between transition-opacity duration-500 ${
         phase === 'dark'
-          ? 'bg-[#030508] opacity-100'
+          ? 'bg-[#040910]/74 opacity-100'
           : phase === 'reveal'
-          ? 'bg-[#030508]/68 opacity-100'
-          : 'bg-[#030508]/0 opacity-0 pointer-events-none'
+          ? 'bg-[#040910]/40 opacity-100'
+          : 'bg-[#040910]/0 opacity-0 pointer-events-none'
       }`}
     >
+      {/* Subtle atmospheric framing wash so the live River Road scene breathes from frame 1 */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0"
+        style={{
+          background:
+            'radial-gradient(ellipse 68% 58% at 50% 54%, transparent 18%, rgba(3, 6, 11, 0.72) 100%)',
+        }}
+      />
+
       {/* Top Skip bar */}
-      <div className="flex items-center justify-end p-4">
+      <div className="relative z-10 flex items-center justify-between p-4">
+        <span className="font-mono text-[10px] tracking-[0.2em] text-[#9fb2c2]/80">
+          BLACKWOOD · 1986
+        </span>
         <button
           type="button"
           onClick={(e) => {
@@ -98,31 +111,37 @@ export function OpeningCinematicCurtain({
             soundEngine.playClick();
             onSkipOrComplete();
           }}
-          className="inline-flex min-h-[38px] items-center gap-1.5 whitespace-nowrap border border-[#2c3849] bg-[#080d14]/85 px-3 py-1.5 font-mono text-[10px] tracking-[0.18em] text-[#cbd5e1] transition-colors hover:border-[#eab867] hover:text-[#f7dfad] focus-visible:outline-2 focus-visible:outline-[#eab867]"
+          className="inline-flex min-h-[34px] items-center gap-1.5 whitespace-nowrap border border-[#3a4a5e]/85 bg-[#070d15]/82 px-3 py-1 font-mono text-[10px] tracking-[0.16em] text-[#dce6f0] transition-colors hover:border-[#f2cb7e] hover:text-[#fff0cf] focus-visible:outline-2 focus-visible:outline-[#f2cb7e]"
         >
-          SKIP INTRO [ESC]
+          SKIP [ESC]
         </button>
       </div>
 
       {/* Subtle Analog Temporal Noir Title Card */}
-      <div className="mx-auto max-w-xl px-6 text-center">
+      <div className="relative z-10 mx-auto max-w-xl px-6 text-center">
         <p
-          className={`font-mono text-[11px] tracking-[0.28em] text-[#eab867] transition-all duration-700 ${
-            phase === 'dark' ? 'opacity-70 translate-y-1' : 'opacity-100 translate-y-0'
+          className={`font-mono text-[11px] tracking-[0.28em] text-[#f2cb7e] transition-all duration-500 ${
+            phase === 'dark' ? 'opacity-75 translate-y-1' : 'opacity-100 translate-y-0'
           }`}
         >
           SEASON ONE · EPISODE ONE
         </p>
         <h2
-          className={`mt-2 font-display text-3xl font-semibold tracking-wide text-[#f4f7fb] sm:text-5xl transition-all duration-700 ${
-            phase === 'dark' ? 'opacity-0 translate-y-2' : 'opacity-100 translate-y-0'
+          className={`mt-2 font-display text-3xl font-semibold tracking-wide text-[#f6f9fc] drop-shadow-[0_4px_24px_rgba(0,0,0,0.9)] sm:text-5xl transition-all duration-500 ${
+            phase === 'dark' ? 'opacity-15 translate-y-2' : 'opacity-100 translate-y-0'
           }`}
         >
           THE DEAD FREQUENCY
         </h2>
+        <div
+          aria-hidden="true"
+          className={`mx-auto mt-3 h-px w-24 bg-gradient-to-r from-transparent via-[#f2cb7e]/75 to-transparent transition-opacity duration-500 ${
+            phase === 'reveal' ? 'opacity-100' : 'opacity-0'
+          }`}
+        />
         <p
-          className={`mt-2.5 font-mono text-xs tracking-[0.16em] text-[#9fb0c2] transition-opacity duration-700 ${
-            phase === 'reveal' ? 'opacity-100' : 'opacity-40'
+          className={`mt-2.5 font-mono text-[11px] tracking-[0.16em] text-[#b4c6d6] transition-opacity duration-500 ${
+            phase === 'reveal' ? 'opacity-100' : 'opacity-45'
           }`}
         >
           River Road, Blackwood · November 6, 1986 · 23:41
@@ -130,12 +149,16 @@ export function OpeningCinematicCurtain({
       </div>
 
       {/* Bottom Diegetic Audio Cue Captions */}
-      <div className="pb-6 text-center">
-        {audioCaptions && (
-          <p className="mx-auto inline-block bg-[#06090e]/75 px-3.5 py-1.5 font-mono text-[10px] tracking-wider text-[#8fa5ad]">
+      <div className="relative z-10 pb-6 text-center">
+        {audioCaptions ? (
+          <p className="mx-auto inline-block bg-[#05090f]/78 px-3.5 py-1.5 font-mono text-[10px] tracking-wider text-[#9db4bc]">
             {phase === 'dark'
-              ? '[Cold November drizzle · 60 Hz line hum · three quiet metallic clicks]'
-              : '[Wind through wet pines · bicycle dynamo still warm]'}
+              ? '[Cold November drizzle · 60 Hz hum · three metallic clicks]'
+              : '[Wind through wet pines · press any key or click to begin]'}
+          </p>
+        ) : (
+          <p className="mx-auto inline-block bg-[#05090f]/68 px-3 py-1 font-mono text-[10px] tracking-[0.14em] text-[#9fb2c2]">
+            Press any movement key or click to begin
           </p>
         )}
       </div>
@@ -782,16 +805,20 @@ export function HotspotInspectionCloseUp({
       ? 'compass'
       : null;
 
+  const isCyanCategory = hotspot.category === 'SIGNAL' || isRadio;
+  const accentText = isCyanCategory ? 'text-[#7ae6db]' : 'text-[#f2cb7e]';
+  const frameAccent = isCyanCategory ? 'border-[#3a6b6e]/80' : 'border-[#4a3e29]/85';
+
   return (
     <div
       data-stage-ui="true"
       role="dialog"
       aria-label={`Inspecting ${hotspot.title}`}
-      className="absolute inset-0 z-45 flex items-center justify-center bg-[#04070b]/92 p-3 sm:p-6"
+      className="absolute inset-0 z-45 flex items-center justify-center bg-[#04080e]/78 p-3 backdrop-blur-[2px] sm:p-6"
     >
-      <div className="max-h-full w-full max-w-xl overflow-y-auto cockpit-scroll border border-[#344354] bg-[#0a0f16] shadow-[0_24px_70px_rgba(0,0,0,0.9)]">
+      <div className="max-h-full w-full max-w-xl overflow-y-auto cockpit-scroll border border-[#324354]/95 bg-[#080d14]/96 shadow-[0_28px_80px_rgba(0,0,0,0.88)]">
         {/* Close-up Macro Artwork or Interactive 3D Object Frame */}
-        <div className="relative h-56 w-full overflow-hidden border-b border-[#1d2734] bg-[#060a0f] sm:h-64">
+        <div className={`relative h-56 w-full overflow-hidden border-b ${frameAccent} bg-[#05090e] sm:h-64`}>
           {threeKind ? (
             <EvidenceThreeViewer
               kind={threeKind}
@@ -808,10 +835,10 @@ export function HotspotInspectionCloseUp({
         <div className="space-y-3 p-4 sm:p-5">
           <div className="flex items-start justify-between gap-3">
             <div>
-              <p className="font-mono text-[10px] tracking-[0.2em] text-[#eab867]">
+              <p className={`font-mono text-[10px] tracking-[0.2em] ${accentText}`}>
                 {hotspot.category} · CLOSE-UP EXAMINATION
               </p>
-              <h3 className="mt-0.5 font-display text-2xl font-semibold text-[#f3f7fb]">
+              <h3 className="mt-0.5 font-display text-2xl font-semibold tracking-tight text-[#f5f8fc]">
                 {hotspot.title}
               </h3>
             </div>
@@ -822,17 +849,17 @@ export function HotspotInspectionCloseUp({
                 soundEngine.playClick();
                 onClose();
               }}
-              className="inline-flex min-h-[38px] min-w-[38px] items-center justify-center border border-[#2c3849] bg-[#0e141d] text-[#9fb0c2] hover:border-[#eab867] hover:text-[#f0f4f8] focus-visible:outline-2 focus-visible:outline-[#eab867]"
+              className="inline-flex min-h-[36px] min-w-[36px] items-center justify-center border border-[#2c3a4a] bg-[#0c121b] text-[#a5b5c6] transition-colors hover:border-[#f2cb7e] hover:text-[#f5f8fc] focus-visible:outline-2 focus-visible:outline-[#f2cb7e]"
             >
               <X className="h-4 w-4" />
             </button>
           </div>
 
-          <p className="reading-copy-sm leading-relaxed text-[#d4dde8]">{hotspot.description}</p>
+          <p className="reading-copy-sm leading-relaxed text-[#d7e1ec]">{hotspot.description}</p>
 
           {hotspot.puzzleClue && (
-            <div className="border border-[#5ba4a4]/45 bg-[#081316] px-3 py-2 font-mono text-[11px] text-[#9ee0d8]">
-              CASE CLUE LOGGED: {hotspot.puzzleClue}
+            <div className="border-l-2 border-[#7ae6db] bg-[#081519]/90 px-3 py-2 font-mono text-[11px] leading-snug text-[#a9f0e8]">
+              <span className="text-[#7ae6db]">CLUE LOGGED:</span> {hotspot.puzzleClue}
             </div>
           )}
 
@@ -847,10 +874,10 @@ export function HotspotInspectionCloseUp({
                   onClose();
                   onOpenRadio();
                 }}
-                className="inline-flex min-h-[40px] items-center gap-1.5 whitespace-nowrap border border-[#5ba4a4] bg-[#0b2024] px-3.5 py-2 font-mono text-[11px] font-semibold text-[#b8f4ed] hover:bg-[#133238]"
+                className="inline-flex min-h-[40px] items-center gap-1.5 whitespace-nowrap border border-[#7ae6db]/85 bg-[#0a2126] px-3.5 py-2 font-mono text-[11px] font-semibold text-[#c6faf3] transition-colors hover:bg-[#12343b] focus-visible:outline-2 focus-visible:outline-[#7ae6db]"
               >
                 <Radio className="h-3.5 w-3.5" />
-                Open Pocket Radio [R]
+                Tune Pocket Radio [R]
               </button>
             )}
             {isCassette && onOpenCassette && (
@@ -861,7 +888,7 @@ export function HotspotInspectionCloseUp({
                   onClose();
                   onOpenCassette();
                 }}
-                className="inline-flex min-h-[40px] items-center gap-1.5 whitespace-nowrap border border-[#eab867] bg-[#1e170b] px-3.5 py-2 font-mono text-[11px] font-semibold text-[#f7dfad] hover:bg-[#2b200e]"
+                className="inline-flex min-h-[40px] items-center gap-1.5 whitespace-nowrap border border-[#f2cb7e] bg-[#1e170b] px-3.5 py-2 font-mono text-[11px] font-semibold text-[#fff0cf] transition-colors hover:bg-[#2b200e] focus-visible:outline-2 focus-visible:outline-[#f2cb7e]"
               >
                 <Disc className="h-3.5 w-3.5" />
                 Open Cassette Deck
@@ -873,7 +900,7 @@ export function HotspotInspectionCloseUp({
                 soundEngine.playClick();
                 onClose();
               }}
-              className="inline-flex min-h-[40px] items-center gap-1.5 whitespace-nowrap bg-[#d99b43] px-4 py-2 font-mono text-[11px] font-semibold text-[#07090d] hover:bg-[#eab867]"
+              className="inline-flex min-h-[40px] items-center gap-1.5 whitespace-nowrap bg-[#d99b43] px-4 py-2 font-mono text-[11px] font-semibold tracking-wide text-[#070a0f] transition-colors hover:bg-[#f2cb7e] focus-visible:outline-2 focus-visible:outline-[#f2cb7e]"
             >
               Return to Scene [E]
             </button>
@@ -896,22 +923,22 @@ export function EvidenceToast({ toast, onDismiss }: EvidenceToastProps) {
       data-stage-ui="true"
       role="status"
       aria-live="polite"
-      className="pointer-events-none flex items-center justify-between gap-3 border border-[#d99b43]/65 bg-[#090e15]/96 px-3.5 py-2 shadow-xl"
+      className="pointer-events-none flex items-center justify-between gap-3 border-l-2 border-[#f2cb7e] bg-[#080d14]/94 px-3.5 py-2 shadow-2xl"
     >
       <div className="flex items-center gap-2 min-w-0">
-        <Sparkles className="h-3.5 w-3.5 shrink-0 text-[#eab867]" />
+        <Sparkles className="h-3.5 w-3.5 shrink-0 text-[#f2cb7e]" />
         <div className="min-w-0">
-          <span className="block font-mono text-[9px] tracking-[0.18em] text-[#eab867]">
-            {toast.category} LOGGED TO CASE FILE
+          <span className="block font-mono text-[9px] tracking-[0.18em] text-[#f2cb7e]">
+            {toast.category} LOGGED
           </span>
-          <strong className="block truncate text-xs text-[#f0f4f8]">{toast.title}</strong>
+          <strong className="block truncate text-xs text-[#f2f6fa]">{toast.title}</strong>
         </div>
       </div>
       <button
         type="button"
         onClick={onDismiss}
         aria-label="Dismiss notification"
-        className="pointer-events-auto shrink-0 p-1 text-[#8fa0b3] hover:text-[#f0f4f8]"
+        className="pointer-events-auto shrink-0 p-1 text-[#8fa0b3] hover:text-[#f5f8fc]"
       >
         <X className="h-3.5 w-3.5" />
       </button>
@@ -938,14 +965,14 @@ export function CarrierSolvedPrompt({
       data-stage-ui="true"
       role="region"
       aria-label="86.6 FM carrier locked"
-      className="pointer-events-auto border border-[#5ba4a4]/75 bg-[#071115]/96 px-4 py-3 shadow-2xl space-y-2.5"
+      className="pointer-events-auto border border-[#7ae6db]/60 border-l-2 border-l-[#7ae6db] bg-[#071117]/95 px-4 py-3 shadow-[0_20px_50px_rgba(0,0,0,0.8)] space-y-2.5"
     >
       <div className="flex items-start justify-between gap-3">
         <div>
-          <span className="block font-mono text-[10px] tracking-[0.2em] text-[#70c7c4]">
+          <span className="block font-mono text-[10px] tracking-[0.2em] text-[#7ae6db]">
             86.6 FM LOCKED · SIGNAL STEADY
           </span>
-          <strong className="block text-sm text-[#f0f4f8]">
+          <strong className="mt-0.5 block font-display text-lg font-medium leading-snug text-[#f5f8fc]">
             The streetlight dims as Daniel’s micro-loop rises through the static.
           </strong>
         </div>
@@ -953,7 +980,7 @@ export function CarrierSolvedPrompt({
           type="button"
           onClick={onDismiss}
           aria-label="Dismiss carrier prompt"
-          className="p-1 text-[#8fa0b3] hover:text-[#f0f4f8]"
+          className="p-1 text-[#9fb2c2] hover:text-[#f5f8fc]"
         >
           <X className="h-4 w-4" />
         </button>
@@ -965,9 +992,9 @@ export function CarrierSolvedPrompt({
             soundEngine.playClick();
             onPlayTape();
           }}
-          className="inline-flex min-h-[38px] items-center gap-1.5 whitespace-nowrap border border-[#eab867] bg-[#1e170b] px-3.5 py-1.5 font-mono text-[11px] font-semibold text-[#f7dfad] hover:bg-[#2b200e]"
+          className="inline-flex min-h-[38px] items-center gap-1.5 whitespace-nowrap border border-[#f2cb7e]/80 bg-[#1a140a] px-3.5 py-1.5 font-mono text-[11px] font-semibold text-[#fff0cf] transition-colors hover:bg-[#281f0e] focus-visible:outline-2 focus-visible:outline-[#f2cb7e]"
         >
-          <Disc className="h-3.5 w-3.5 text-[#eab867]" />
+          <Disc className="h-3.5 w-3.5 text-[#f2cb7e]" />
           Play Recovered Loop (Tape A)
         </button>
         <button
@@ -976,7 +1003,7 @@ export function CarrierSolvedPrompt({
             soundEngine.playClick();
             onOpenDecision();
           }}
-          className="inline-flex min-h-[38px] items-center gap-1.5 whitespace-nowrap bg-[#d99b43] px-3.5 py-1.5 font-mono text-[11px] font-semibold text-[#07090d] hover:bg-[#eab867]"
+          className="inline-flex min-h-[38px] items-center gap-1.5 whitespace-nowrap bg-[#d99b43] px-3.5 py-1.5 font-mono text-[11px] font-semibold text-[#070a0f] transition-colors hover:bg-[#f2cb7e] focus-visible:outline-2 focus-visible:outline-[#f2cb7e]"
         >
           Decide Next Move →
         </button>

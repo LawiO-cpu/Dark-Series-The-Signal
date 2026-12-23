@@ -8,6 +8,8 @@ import menuHeroS1Portrait from '../../assets/images/menu_hero_s1_portrait.webp';
 import menuHeroS2Desktop from '../../assets/images/menu_hero_s2_desktop.webp';
 import menuHeroS3Desktop from '../../assets/images/menu_hero_s3_desktop.webp';
 import menuHeroCycle2Desktop from '../../assets/images/menu_hero_cycle2_desktop.webp';
+import { DiegeticOutpostBezelOverlay } from '../menu/DiegeticOutpostLayer';
+import { MENU_COMPOSITION_MANIFEST } from '../../data/menuCompositionManifest';
 
 // Lazy-loaded ONLY when player selects Cinematic real-time 3D mode (saves ~684 KB vendor-three parse on default Balanced/Performance!)
 const BlackwoodRealtime3D = lazy(() =>
@@ -57,10 +59,10 @@ export const MENU_THEME_SPECS: Record<MenuEnvironmentTheme, MenuThemeSpec> = {
     era: 1986,
     desktopArt: menuHeroS1Desktop,
     portraitArt: menuHeroS1Portrait,
-    objectPositionDesktop: '74% 52%',
-    objectPositionPortrait: '50% 42%',
-    beaconDesktop: { x: 75.5, y: 18.8 },
-    beaconPortrait: { x: 66.0, y: 17.6 },
+    objectPositionDesktop: '90% 52%',
+    objectPositionPortrait: '50% 45%',
+    beaconDesktop: { x: 49.7, y: 18.0 },
+    beaconPortrait: { x: 81.4, y: 16.0 },
     fogTintCss: 'rgba(130, 186, 208, 0.16)',
     beaconGlowCss: 'rgba(248, 168, 96, 0.85)',
     ringColorCss: 'rgba(118, 214, 210, 0.5)',
@@ -91,14 +93,14 @@ export const MENU_THEME_SPECS: Record<MenuEnvironmentTheme, MenuThemeSpec> = {
     era: 1986,
     desktopArt: menuHeroS2Desktop,
     portraitArt: menuHeroS1Portrait,
-    objectPositionDesktop: '68% 52%',
-    objectPositionPortrait: '50% 42%',
-    beaconDesktop: { x: 66.2, y: 13.5 },
-    beaconPortrait: { x: 66.0, y: 17.6 },
+    objectPositionDesktop: '90% 52%',
+    objectPositionPortrait: '50% 45%',
+    beaconDesktop: { x: 42.8, y: 9.0 },
+    beaconPortrait: { x: 81.4, y: 16.0 },
     fogTintCss: 'rgba(182, 166, 132, 0.14)',
     beaconGlowCss: 'rgba(244, 174, 84, 0.82)',
     ringColorCss: 'rgba(242, 181, 99, 0.45)',
-    seamlessLeftFeather: true,
+    seamlessLeftFeather: false,
     skyZenith: 0x0c1320,
     skyMid: 0x1f2836,
     skyHorizon: 0x423a32,
@@ -125,10 +127,10 @@ export const MENU_THEME_SPECS: Record<MenuEnvironmentTheme, MenuThemeSpec> = {
     era: 2019,
     desktopArt: menuHeroS3Desktop,
     portraitArt: menuHeroS1Portrait,
-    objectPositionDesktop: '70% 50%',
-    objectPositionPortrait: '50% 42%',
-    beaconDesktop: { x: 84.5, y: 14.5 },
-    beaconPortrait: { x: 66.0, y: 17.6 },
+    objectPositionDesktop: '90% 50%',
+    objectPositionPortrait: '50% 45%',
+    beaconDesktop: { x: 50.1, y: 30.2 },
+    beaconPortrait: { x: 81.4, y: 16.0 },
     fogTintCss: 'rgba(122, 224, 214, 0.16)',
     beaconGlowCss: 'rgba(247, 207, 128, 0.88)',
     ringColorCss: 'rgba(122, 230, 219, 0.5)',
@@ -159,14 +161,14 @@ export const MENU_THEME_SPECS: Record<MenuEnvironmentTheme, MenuThemeSpec> = {
     era: 1986,
     desktopArt: menuHeroCycle2Desktop,
     portraitArt: menuHeroS1Portrait,
-    objectPositionDesktop: '72% 52%',
-    objectPositionPortrait: '50% 42%',
-    beaconDesktop: { x: 83.6, y: 14.2 },
-    beaconPortrait: { x: 66.0, y: 17.6 },
+    objectPositionDesktop: '90% 52%',
+    objectPositionPortrait: '50% 45%',
+    beaconDesktop: { x: 49.9, y: 25.4 },
+    beaconPortrait: { x: 81.4, y: 16.0 },
     fogTintCss: 'rgba(232, 188, 120, 0.15)',
     beaconGlowCss: 'rgba(247, 207, 128, 0.88)',
     ringColorCss: 'rgba(247, 207, 128, 0.52)',
-    seamlessLeftFeather: true,
+    seamlessLeftFeather: false,
     skyZenith: 0x0a1322,
     skyMid: 0x212c3c,
     skyHorizon: 0x493b2e,
@@ -212,16 +214,27 @@ export interface BlackwoodMenuSceneProps {
   flashSensitivity?: boolean;
   /** External boost when the interactive 86.6 FM tuner is locked onto a signal. */
   signalLocked?: boolean;
+  /** Live radio frequency shown inside the physical shelter receiver dial. */
+  frequencyMhz?: number;
+  /** Honest signal strength bar count (0–5) from live relay telemetry or active tuner. */
+  signalBars?: number;
+  /** True when the relay network fetch failed (keeps LEDs unlit rather than fabricating activity). */
+  relayOffline?: boolean;
+  /** Highlights the physical shelter arcade cabinet marquee & CRT on keyboard/pointer focus. */
+  arcadeFocused?: boolean;
+  /** Highlights the physical shelter analog radio receiver on keyboard/pointer focus. */
+  networkFocused?: boolean;
+  /** Optional opt-in for the lazy real-time 3D scene (disabled by default on diegetic shelter homepage for zero WebGL overhead). */
+  enableRealtime3D?: boolean;
   className?: string;
 }
 
 /**
- * Cinematic Hybrid Title-Screen Renderer (v1.53.0 Final Art-Direction Pass)
- * - Performance: crisp static WebP key artwork (~49 KB), zero WebGL, instant paint
- * - Balanced (default): layered pre-rendered artwork + compositor-only pointer parallax,
- *   slow mist drift, radio tower beacon glow, and reactive 86.6 FM spire waves (0 WebGL draw calls!)
- * - Cinematic: instant hybrid paint + lazy-loaded optimized real-time 3D scene (`BlackwoodRealtime3D`)
- *   with automatic fallback if WebGL is unavailable or context is lost
+ * Diegetic Hybrid Title-Screen Renderer (v1.54.0 — Physical Outpost Edition)
+ * - Performance: crisp static WebP key artwork (~41–59 KB), zero WebGL, static CRT preview
+ * - Balanced / Cinematic: baked-lighting diegetic shelter artwork + pixel-locked marquee,
+ *   rotating CRT attract previews, live 86.6 FM radio dial needle, slow valley mist, rain sheen,
+ *   and gentle compositor-only pointer parallax (0 extra WebGL contexts!)
  * - Automatically pauses all animations when tab is hidden or user is idle
  */
 export function BlackwoodMenuScene({
@@ -233,6 +246,12 @@ export function BlackwoodMenuScene({
   reducedMotion = false,
   flashSensitivity = false,
   signalLocked = false,
+  frequencyMhz = 86.6,
+  signalBars = 0,
+  relayOffline = false,
+  arcadeFocused = false,
+  networkFocused = false,
+  enableRealtime3D = false,
   className = '',
 }: BlackwoodMenuSceneProps) {
   const layerRef = useRef<HTMLDivElement | null>(null);
@@ -249,9 +268,14 @@ export function BlackwoodMenuScene({
   });
 
   const spec = useMemo(() => MENU_THEME_SPECS[theme] ?? MENU_THEME_SPECS.s1, [theme]);
+  const compSpec = useMemo(
+    () => MENU_COMPOSITION_MANIFEST[theme] ?? MENU_COMPOSITION_MANIFEST.s1,
+    [theme]
+  );
   const isOriginalArt = themePreference === 'original';
   const isPortrait = viewportMode === 'portrait';
   const allowRealtime3D =
+    enableRealtime3D &&
     graphicsPreset === 'cinematic' &&
     !isOriginalArt &&
     !realtimeFailed &&
@@ -304,9 +328,10 @@ export function BlackwoodMenuScene({
   }, []);
 
   // Subtle GPU-composited pointer parallax (transform only — zero React re-renders!)
+  // Kept ultra-restrained on diegetic shelter scenes so clickable cabinet/radio hitboxes stay aligned.
   useEffect(() => {
     if (graphicsPreset === 'performance' || reducedMotion || allowRealtime3D || paused) {
-      if (layerRef.current) layerRef.current.style.transform = 'translate3d(0,0,0) scale(1.03)';
+      if (layerRef.current) layerRef.current.style.transform = 'translate3d(0,0,0) scale(1)';
       return;
     }
     let raf = 0;
@@ -314,12 +339,15 @@ export function BlackwoodMenuScene({
     let ty = 0;
     let cx = 0;
     let cy = 0;
+    const ampX = isOriginalArt ? -10 : -4.5;
+    const ampY = isOriginalArt ? -6 : -3;
+    const restScale = isOriginalArt ? 1.045 : 1.012;
 
     const tick = () => {
       cx += (tx - cx) * 0.06;
       cy += (ty - cy) * 0.06;
       if (layerRef.current) {
-        layerRef.current.style.transform = `translate3d(${(cx * -10).toFixed(2)}px, ${(cy * -6).toFixed(2)}px, 0) scale(1.045)`;
+        layerRef.current.style.transform = `translate3d(${(cx * ampX).toFixed(2)}px, ${(cy * ampY).toFixed(2)}px, 0) scale(${restScale})`;
       }
       if (Math.abs(tx - cx) > 0.002 || Math.abs(ty - cy) > 0.002) {
         raf = window.requestAnimationFrame(tick);
@@ -338,7 +366,7 @@ export function BlackwoodMenuScene({
       window.cancelAnimationFrame(raf);
       window.removeEventListener('pointermove', onMove);
     };
-  }, [graphicsPreset, reducedMotion, allowRealtime3D, paused]);
+  }, [graphicsPreset, reducedMotion, allowRealtime3D, paused, isOriginalArt]);
 
   const artSrc = isOriginalArt
     ? isPortrait
@@ -353,26 +381,28 @@ export function BlackwoodMenuScene({
       ? '50% 42%'
       : '62% 50%'
     : isPortrait
-    ? spec.objectPositionPortrait
+    ? `${compSpec.objectPosition.portrait.x * 100}% ${compSpec.objectPosition.portrait.y * 100}%`
     : viewportMode === 'landscape-short'
-    ? '74% 46%'
-    : spec.objectPositionDesktop;
+    ? `${compSpec.objectPosition.landscapeShort.x * 100}% ${compSpec.objectPosition.landscapeShort.y * 100}%`
+    : `${compSpec.objectPosition.desktop.x * 100}% ${compSpec.objectPosition.desktop.y * 100}%`;
 
-  const beaconPos = isPortrait ? spec.beaconPortrait : spec.beaconDesktop;
+  const beaconPos = isPortrait ? compSpec.focalPoints.beaconPortrait : compSpec.focalPoints.beaconDesktop;
   const showHybridFX = graphicsPreset !== 'performance' && !reducedMotion && !(allowRealtime3D && realtimeReady);
 
   return (
     <div
       className={`pointer-events-none absolute inset-0 overflow-hidden bg-[#07101c] ${className}`}
       data-paused={paused ? 'true' : 'false'}
+      data-menu-scene={theme}
+      data-outpost-shelter={compSpec.shelterLabel}
       aria-hidden="true"
     >
-      {/* Layer 1: Pre-rendered baked-lighting artwork (instant paint on every profile) */}
+      {/* Layer 1: Pre-rendered baked-lighting diegetic shelter artwork + pixel-locked bezel overlays */}
       <div
         ref={layerRef}
         className="absolute inset-0 transition-opacity duration-700"
         style={{
-          transform: 'translate3d(0,0,0) scale(1.03)',
+          transform: 'translate3d(0,0,0) scale(1)',
           willChange: graphicsPreset === 'performance' ? 'auto' : 'transform',
           opacity: allowRealtime3D && realtimeReady ? 0 : 1,
         }}
@@ -383,12 +413,45 @@ export function BlackwoodMenuScene({
           decoding="async"
           fetchPriority="high"
           className={`h-full w-full object-cover ${
-            reducedMotion || graphicsPreset === 'performance' ? '' : 'title-living-drift'
+            isOriginalArt && !reducedMotion && graphicsPreset !== 'performance'
+              ? 'title-living-drift'
+              : ''
           }`}
           style={{ objectPosition: objPos }}
         />
 
-        {/* Layer 2: Seamless left atmospheric blend (especially softens s2/cycle2 seam & anchors menu typography) */}
+        {/* Layer 1b: Pixel-locked marquee, CRT attract previews, 86.6 FM dial & honest VU signal meter */}
+        {!isOriginalArt && (
+          <DiegeticOutpostBezelOverlay
+            containerRef={layerRef}
+            theme={theme}
+            isPortrait={isPortrait}
+            isShortLandscape={viewportMode === 'landscape-short'}
+            graphicsPreset={graphicsPreset}
+            reducedMotion={reducedMotion}
+            flashSensitivity={flashSensitivity}
+            frequencyMhz={frequencyMhz}
+            signalLocked={signalLocked}
+            signalBars={signalBars}
+            relayOffline={relayOffline}
+            arcadeFocused={arcadeFocused}
+            networkFocused={networkFocused}
+            paused={paused}
+          />
+        )}
+
+        {/* Layer 1c: Restrained static warm shelter glow vs cool exterior (zero extra WebGL/particles) */}
+        {!isOriginalArt && !isPortrait && (
+          <div
+            className="pointer-events-none absolute inset-0"
+            style={{
+              background:
+                'radial-gradient(ellipse 28% 42% at 84% 58%, rgba(242, 194, 115, 0.08) 0%, rgba(242, 194, 115, 0) 72%)',
+            }}
+          />
+        )}
+
+        {/* Layer 2: Optional seamless left atmospheric feather (when requested) */}
         {spec.seamlessLeftFeather && !isPortrait && !isOriginalArt && (
           <div
             className="absolute inset-0"
