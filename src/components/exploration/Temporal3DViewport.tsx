@@ -18,6 +18,12 @@ import {
   type NoirLightingProfile,
 } from '../../assets/3d/lighting/lightingDirector3D';
 import { createAAAPostPipeline, type AAAPostPipeline } from '../../assets/3d/lighting/aaaPostPipeline';
+import {
+  captureLocalReflectionProbe,
+  createPracticalRectLight,
+  ensureRectAreaLightInit,
+  type LocalReflectionProbe,
+} from '../../assets/3d/core/threeTypes';
 import { buildCharacterRig3D, type CharacterArchetypeId } from '../../assets/3d/characters/characterRig';
 import {
   applyMotionTargetsToRig,
@@ -610,7 +616,31 @@ export const Temporal3DViewport = forwardRef<Temporal3DViewportHandle, Temporal3
     charRimLight.castShadow = false;
     scene.add(charRimLight);
 
-    // Shared AAA HDR Post-Processing Pipeline (HalfFloat HDR + MSAA + selective bloom + ACES + SMAA + velocity motion blur)
+    // Optional practical RectAreaLight for Orbit Arcade CRT screens (real-GPU Balanced/Cinematic only)
+    const practicalRectLights: THREE.RectAreaLight[] = [];
+    if (!isSoftwareGl && renderer.capabilities.isWebGL2 && activePreset !== 'performance') {
+      ensureRectAreaLightInit();
+      scene3D.root.traverse((obj) => {
+        if (practicalRectLights.length >= 2) return;
+        if (obj.name.startsWith('arcade_cab')) {
+          const wp = new THREE.Vector3();
+          obj.getWorldPosition(wp);
+          const crtLight = createPracticalRectLight({
+            color: 0x7ae6db,
+            intensity: activePreset === 'cinematic' ? 2.4 : 1.6,
+            width: 0.72,
+            height: 0.54,
+            position: new THREE.Vector3(wp.x, wp.y + 1.38, wp.z + 0.42),
+            lookAt: new THREE.Vector3(wp.x, wp.y + 0.9, wp.z + 2.8),
+            name: `${obj.name}_crt_area_light`,
+          });
+          scene.add(crtLight);
+          practicalRectLights.push(crtLight);
+        }
+      });
+    }
+
+    // Shared AAA HDR Post-Processing Pipeline (HalfFloat HDR + MSAA + optional GTAO + selective bloom + ACES + velocity motion blur)
     const postPipeline = createAAAPostPipeline(renderer, scene, camera, {
       width,
       height,
@@ -618,6 +648,7 @@ export const Temporal3DViewport = forwardRef<Temporal3DViewportHandle, Temporal3
       renderSpec,
       reducedMotion: latestPropsRef.current.reducedMotion,
       flashSensitivity: latestPropsRef.current.flashSensitivity,
+      isSoftwareWebGL: isSoftwareGl,
     });
 
     // Build Investigator Rig
@@ -735,6 +766,20 @@ export const Temporal3DViewport = forwardRef<Temporal3DViewportHandle, Temporal3
     camera.position.set(startCamX, baseCamY, baseZDist);
     camera.lookAt(startCamX, baseLookY, -0.35);
 
+    // One-shot localized CubeCamera reflection probe on real-GPU WebGL2 Cinematic mode (zero per-frame cost)
+    let localReflectionProbe: LocalReflectionProbe | null = null;
+    if (!isSoftwareGl && renderer.capabilities.isWebGL2 && activePreset === 'cinematic') {
+      localReflectionProbe = captureLocalReflectionProbe(
+        renderer,
+        scene,
+        new THREE.Vector3(startCamX, 1.55, 0.25),
+        { resolution: 128, near: 0.3, far: 85, exclude: [playerRig.root] }
+      );
+      if (localReflectionProbe) {
+        scene.environment = localReflectionProbe.texture;
+      }
+    }
+
     // Pre-compile scene shaders before first tick so transitions never hitch on GPU compile
     if (!isSoftwareGl) {
       try {
@@ -796,7 +841,6 @@ export const Temporal3DViewport = forwardRef<Temporal3DViewportHandle, Temporal3
 
     let rafId = 0;
     let softwareTimerId: number | null = null;
-    let lastNow = performance.now();
     let elapsed = 0;
     let morphWeight = 0;
     let prevPlayerSpeed = 0;
@@ -833,11 +877,15 @@ export const Temporal3DViewport = forwardRef<Temporal3DViewportHandle, Temporal3
       softwareTimerId = window.setTimeout(cb, 24);
     };
 
+    const frameTimer = new THREE.Timer();
+    if (typeof document !== 'undefined') {
+      frameTimer.connect(document);
+    }
+
     const tick = () => {
       if (disposed) return;
-      const now = performance.now();
-      const dt = Math.min(0.05, Math.max(0.001, (now - lastNow) / 1000));
-      lastNow = now;
+      frameTimer.update();
+      const dt = Math.min(0.05, Math.max(0.001, frameTimer.getDelta()));
 
       const p = latestPropsRef.current;
       const photoActive = Boolean(p.photoMode?.active);
@@ -1321,6 +1369,7 @@ export const Temporal3DViewport = forwardRef<Temporal3DViewportHandle, Temporal3
       postPipeline.render();
 
       // 6. Authoritative Anchor Projection (throttled ~22Hz to prevent 60fps full-tree React reconciliation)
+      const now = performance.now();
       const camShifted = Math.abs(camera.position.x - lastProjCamX) > 0.045;
       const playerShifted = Math.abs(playerRig.root.position.x - lastProjPlayerX) > 0.045;
       const anchorIntervalElapsed = now - lastAnchorTimeMs >= 45;
@@ -1421,6 +1470,9 @@ export const Temporal3DViewport = forwardRef<Temporal3DViewportHandle, Temporal3
       torchGroundGeo.dispose();
       torchGroundMat.dispose();
       if (torchGlowTex) torchGlowTex.dispose();
+      frameTimer.dispose();
+      practicalRectLights.forEach((l) => scene.remove(l));
+      localReflectionProbe?.dispose();
       scene3D.dispose();
       mats.dispose();
       postPipeline.dispose();

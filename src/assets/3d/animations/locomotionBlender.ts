@@ -1261,6 +1261,33 @@ export function applyMotionTargetsToRig(
     safeDt
   );
 
+  // Drive GPU facial morph targets on Balanced & Cinematic sculpted head meshes
+  const morphMesh = rig.headMorphMesh;
+  if (morphMesh?.morphTargetDictionary && morphMesh.morphTargetInfluences) {
+    const dict = morphMesh.morphTargetDictionary;
+    const inf = morphMesh.morphTargetInfluences;
+    const dampMorph = (name: string, target: number, lambda: number) => {
+      const idx = dict[name];
+      if (idx === undefined || idx < 0 || idx >= inf.length) return;
+      const clamped = THREE.MathUtils.clamp(target, 0, 1);
+      inf[idx] = THREE.MathUtils.damp(inf[idx], clamped, lambda, safeDt);
+    };
+
+    dampMorph('brow_raise', (targets.leftBrowY + targets.rightBrowY) * 45, lambdaFace);
+    dampMorph(
+      'brow_furrow',
+      Math.max(0, targets.leftBrowTilt * -2.2, targets.rightBrowTilt * 2.2) + targets.eyeSquint * 0.45,
+      lambdaFace
+    );
+    dampMorph(
+      'cheek_squint',
+      targets.eyeSquint * 0.75 + Math.max(0, targets.mouthCurve) * 0.55,
+      lambdaFace
+    );
+    dampMorph('jaw_open', targets.mouthOpen, 16);
+    dampMorph('mouth_frown', Math.max(0, -targets.mouthCurve) * 0.85, 12);
+  }
+
   // Dynamic world-space orientation compensation for every hand-socketed prop
   // so equipment physically points forward / upright regardless of arm swing or crouch pitch.
   const rightChainX = rig.torso.rotation.x + rig.rightShoulder.rotation.x + rig.rightElbow.rotation.x;

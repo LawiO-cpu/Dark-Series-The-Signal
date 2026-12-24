@@ -4,19 +4,22 @@ import type { NoirMaterialLibrary } from '../materials/noirMaterials';
 import type { ProceduralAsset3D } from '../equipment/investigationEquipment3D';
 import { createBeveledBoxGeometry } from '../geometry/chamferedGeometry';
 
+import { TypedDisposableRegistry } from '../core/threeTypes';
+
 export class SceneBuilderTracker {
-  geos: THREE.BufferGeometry[] = [];
-  mats: THREE.Material[] = [];
-  assets: ProceduralAsset3D[] = [];
+  private readonly registry = new TypedDisposableRegistry();
+  readonly assets: ProceduralAsset3D[] = [];
 
   geo<T extends THREE.BufferGeometry>(g: T): T {
-    this.geos.push(g);
-    return g;
+    return this.registry.geo(g);
   }
 
   mat<T extends THREE.Material>(m: T): T {
-    this.mats.push(m);
-    return m;
+    return this.registry.mat(m);
+  }
+
+  tex<T extends THREE.Texture>(t: T): T {
+    return this.registry.tex(t);
   }
 
   asset<T extends ProceduralAsset3D>(a: T): T {
@@ -26,8 +29,8 @@ export class SceneBuilderTracker {
 
   dispose(): void {
     this.assets.forEach((a) => a.dispose());
-    this.geos.forEach((g) => g.dispose());
-    this.mats.forEach((m) => m.dispose());
+    this.assets.length = 0;
+    this.registry.dispose();
   }
 }
 

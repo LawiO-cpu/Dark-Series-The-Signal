@@ -9,6 +9,8 @@ import {
   createBeveledBoxGeometry,
   createIrregularPuddleGeometry,
 } from '../src/assets/3d/geometry/chamferedGeometry';
+import { buildFacetedPineTree } from '../src/assets/3d/vegetation/facetedForest';
+import { TypedDisposableRegistry, createTypedShaderMaterial } from '../src/assets/3d/core/threeTypes';
 import { DREAM_BLUEPRINTS, getDreamBlueprint } from '../src/data/dreamSequences';
 import {
   applyDreamChoice,
@@ -185,6 +187,7 @@ import {
   getCharacterBodyProportions,
   type CharacterArchetypeId,
 } from '../src/assets/3d/characters/characterRig';
+import { CHARACTER_MORPH_TARGET_NAMES } from '../src/assets/3d/characters/stylizedCharacterGeometry';
 import {
   FIELD_REFLECTION_CANON_NOTICE,
   getInvestigatorFieldReflection,
@@ -5665,6 +5668,374 @@ test('Suite 71: Cross-platform input glyphs, disconnected nav-graph guard, seman
       appSrc.includes('flashSensitivity={!(settings.glitchEffects ?? true)}'),
     'CinematicTransitionOverlay must suppress flicker/scan/chromatic effects under reducedMotion or flashSensitivity'
   );
+});
+
+test('Suite 72: Three.js r187 merged forest draw calls, typed uniforms/disposal, AA dedupe, GTAO, Timer, RectAreaLight & CubeCamera probe', () => {
+  // 1. Pine trees merge static bark & canopy sub-parts into <= 3 meshes total (down from 8-10)
+  const barkMat = new THREE.MeshStandardMaterial({ flatShading: true });
+  const darkMat = new THREE.MeshStandardMaterial({ flatShading: true });
+  const midMat = new THREE.MeshStandardMaterial({ flatShading: true });
+  const stubMats = {
+    pineBark: barkMat,
+    pineFoliageDark: darkMat,
+    pineFoliageMid: midMat,
+  } as unknown as NoirMaterialLibrary;
+  const pine = buildFacetedPineTree(42, 1.1, stubMats, false);
+  let meshCount = 0;
+  let canopyMeshes = 0;
+  pine.group.traverse((obj) => {
+    if ((obj as THREE.Mesh).isMesh) {
+      meshCount += 1;
+      (obj as THREE.Mesh).geometry.dispose();
+    }
+  });
+  pine.canopyGroup.traverse((obj) => {
+    if ((obj as THREE.Mesh).isMesh) canopyMeshes += 1;
+  });
+  assert.ok(meshCount >= 2 && meshCount <= 3, `Expected 2-3 merged meshes per pine tree, got ${meshCount}`);
+  assert.ok(canopyMeshes >= 1 && canopyMeshes <= 2, `Expected 1-2 merged foliage meshes per canopy, got ${canopyMeshes}`);
+
+  // 2. TypedDisposableRegistry deduplicates shared resources (exact single dispose per resource)
+  const reg = new TypedDisposableRegistry();
+  const g = new THREE.BoxGeometry(1, 1, 1);
+  let gDisposed = 0;
+  const origGDispose = g.dispose.bind(g);
+  g.dispose = () => {
+    gDisposed += 1;
+    origGDispose();
+  };
+  let mDisposed = 0;
+  const origMDispose = barkMat.dispose.bind(barkMat);
+  barkMat.dispose = () => {
+    mDisposed += 1;
+    origMDispose();
+  };
+  reg.geo(g);
+  reg.geo(g);
+  reg.mat(barkMat);
+  reg.mat(barkMat);
+  reg.dispose();
+  assert.equal(gDisposed, 1, 'Shared geometry must be disposed exactly once');
+  assert.equal(mDisposed, 1, 'Shared material must be disposed exactly once');
+  darkMat.dispose();
+  midMat.dispose();
+
+  // 3. Typed ShaderMaterial factory preserves strongly-typed uniforms
+  const typedMat = createTypedShaderMaterial({
+    uniforms: {
+      uStrength: { value: 0.75 },
+      uOffset: { value: new THREE.Vector2(1, 2) },
+    },
+    vertexShader: 'void main() { gl_Position = vec4(position, 1.0); }',
+    fragmentShader: 'void main() { gl_FragColor = vec4(1.0); }',
+  });
+  assert.equal(typedMat.uniforms.uStrength.value, 0.75);
+  assert.equal(typedMat.uniforms.uOffset.value.x, 1);
+  typedMat.dispose();
+
+  // 4. Pipeline AA deduplication, optional GTAOPass, SceneBuilderTracker, Timer, RectAreaLight & CubeCamera probe
+  const root = process.cwd();
+  const postSrc = fs.readFileSync(path.join(root, 'src/assets/3d/lighting/aaaPostPipeline.ts'), 'utf8');
+  const vpSrc = fs.readFileSync(path.join(root, 'src/components/exploration/Temporal3DViewport.tsx'), 'utf8');
+  const propsSrc = fs.readFileSync(path.join(root, 'src/assets/3d/environments/roomProps3D.ts'), 'utf8');
+
+  assert.ok(
+    postSrc.includes('AAACinematicsUniforms') &&
+      postSrc.includes('if (isCinematic && actualSamples === 0)') &&
+      postSrc.includes('new GTAOPass(') &&
+      postSrc.includes('gtaoPass?.dispose();'),
+    'aaaPostPipeline must use typed uniforms, eliminate double AA, and gate/dispose GTAOPass cleanly'
+  );
+  assert.ok(
+    propsSrc.includes('new TypedDisposableRegistry()') && propsSrc.includes('tex<T extends THREE.Texture>'),
+    'SceneBuilderTracker must deduplicate geometries, materials, and textures'
+  );
+  assert.ok(
+    vpSrc.includes('new THREE.Timer()') &&
+      vpSrc.includes('frameTimer.dispose()') &&
+      vpSrc.includes('ensureRectAreaLightInit()') &&
+      vpSrc.includes('captureLocalReflectionProbe(') &&
+      vpSrc.includes('localReflectionProbe?.dispose()'),
+    'Temporal3DViewport must use THREE.Timer, practical RectAreaLights, and one-shot CubeCamera reflection probe with cleanup'
+  );
+});
+
+test('Suite 73: Cinematic Stylized Realism character overhaul — smooth PBR, mid-poly tiers, 5 GPU morph targets & all 9 cast', () => {
+  const stdMat = new THREE.MeshStandardMaterial({ color: 0x334455, flatShading: true });
+  const basicMat = new THREE.MeshBasicMaterial({ color: 0x99aabb });
+  const stubShadowTex = new THREE.Texture();
+  const stubMats = {
+    paper: stdMat,
+    brass: stdMat,
+    glass: stdMat,
+    rustedMetal: stdMat,
+    paintedSteelDark: stdMat,
+    paintedSteelCruiser: stdMat,
+    paintedSteelBike: stdMat,
+    analogueElectronics: stdMat,
+    radioCyanGlow: basicMat,
+    temporalCorruption: stdMat,
+    eraAccent: stdMat,
+  } as unknown as NoirMaterialLibrary;
+
+  const allCast: CharacterArchetypeId[] = [
+    'investigator',
+    'voss',
+    'maren',
+    'emil',
+    'hannah',
+    'daniel',
+    'lukas',
+    'jonas',
+    'operator',
+  ];
+  const tiers = ['performance', 'balanced', 'cinematic'] as const;
+
+  // 1. All character PBR materials use smooth shading (flatShading === false) contrasting low-poly worlds
+  const invSpec = resolveCharacterArtSpec('investigator', 1986);
+  const invMats = createCharacterPbrMaterials(invSpec, { quality: 'cinematic' });
+  assert.equal(invMats.skinMat.flatShading, false, 'Character skin must be smooth-shaded');
+  assert.equal(invMats.hairMat.flatShading, false, 'Character hair must be smooth-shaded');
+  assert.equal(invMats.coatMat.flatShading, false, 'Character coat must be smooth-shaded');
+  assert.equal(invMats.trousersMat.flatShading, false, 'Character trousers must be smooth-shaded');
+  assert.equal(invMats.leatherMat.flatShading, false, 'Character leather must be smooth-shaded');
+  assert.equal(invMats.lipMat.flatShading, false, 'Character lips must be smooth-shaded');
+  assert.equal(invMats.scleraMat.flatShading, false, 'Character sclera must be smooth-shaded');
+  assert.equal(invMats.irisMat.flatShading, false, 'Character iris must be smooth-shaded');
+  assert.ok(invMats.irisMat.clearcoat >= 0.9, 'Corneal eye clearcoat should remain crisp');
+  invMats.materialsToDispose.forEach((m) => m.dispose());
+
+  // 2. Vertex budget & morph targets scale cleanly across Performance / Balanced / Cinematic
+  const vertexCounts: Record<(typeof tiers)[number], number> = {
+    performance: 0,
+    balanced: 0,
+    cinematic: 0,
+  };
+  for (const tier of tiers) {
+    const rig = buildCharacterRig3D('investigator', 1986, stubMats, stubShadowTex, { quality: tier });
+    assert.ok(rig.headMorphMesh, `Investigator (${tier}) must expose headMorphMesh`);
+    const posAttr = rig.headMorphMesh!.geometry.attributes.position;
+    vertexCounts[tier] = posAttr.count;
+    if (tier === 'performance') {
+      assert.equal(rig.headMorphMesh!.geometry.morphAttributes.position, undefined, 'Performance tier skips morph buffers for lower memory');
+    } else {
+      assert.ok(rig.headMorphMesh!.morphTargetDictionary, `${tier} head mesh must populate morphTargetDictionary`);
+      assert.ok(rig.headMorphMesh!.morphTargetInfluences, `${tier} head mesh must populate morphTargetInfluences`);
+      for (const name of CHARACTER_MORPH_TARGET_NAMES) {
+        assert.ok(
+          name in rig.headMorphMesh!.morphTargetDictionary!,
+          `${tier} head mesh missing morph target: ${name}`
+        );
+      }
+    }
+    rig.geometriesToDispose.forEach((g) => g.dispose());
+    rig.materialsToDispose.forEach((m) => m.dispose());
+  }
+  assert.ok(
+    vertexCounts.cinematic > vertexCounts.balanced && vertexCounts.balanced > vertexCounts.performance,
+    `Mid-poly head resolution must scale (perf=${vertexCounts.performance}, bal=${vertexCounts.balanced}, cin=${vertexCounts.cinematic})`
+  );
+
+  // 3. All 9 canonical characters + era variants build cleanly across Balanced/Cinematic/Performance
+  const variants: Array<[CharacterArchetypeId, 1920 | 1953 | 1986 | 2019]> = [
+    ...allCast.map((id): [CharacterArchetypeId, 1986] => [id, 1986]),
+    ['voss', 1953],
+    ['maren', 1953],
+    ['maren', 2019],
+    ['investigator', 1920],
+    ['investigator', 1953],
+    ['investigator', 2019],
+  ];
+  for (const [id, yr] of variants) {
+    const rig = buildCharacterRig3D(id, yr, stubMats, stubShadowTex, { quality: 'balanced' });
+    assert.ok(rig.headMorphMesh && rig.headMorphMesh.morphTargetInfluences?.length === 5, `${id} (${yr}) missing 5 facial morph targets`);
+    assert.equal(rig.contactShadow.parent, rig.root);
+    rig.geometriesToDispose.forEach((g) => g.dispose());
+    rig.materialsToDispose.forEach((m) => m.dispose());
+  }
+
+  // 4. applyMotionTargetsToRig drives non-NaN GPU morph target influences across dialogue emotions
+  const testRig = buildCharacterRig3D('voss', 1986, stubMats, stubShadowTex, { quality: 'cinematic' });
+  const testEmotions = ['fear', 'suspicion', 'grief', 'recognition', 'curiosity'] as const;
+  for (const emotion of testEmotions) {
+    const expr = computeFacialExpressionTargets({
+      expression: emotion,
+      timeSec: 1.2,
+      isTalking: true,
+      archetype: 'voss',
+      reducedMotion: false,
+    });
+    const targets = {
+      ...computeNpcTargets({
+        emote: 'tense',
+        breathPhase: 0.4,
+        isTalking: true,
+        archetype: 'voss',
+        expression: emotion,
+        timeSec: 1.2,
+        reducedMotion: false,
+      }),
+      ...expr,
+    };
+    for (let i = 0; i < 20; i += 1) {
+      applyMotionTargetsToRig(testRig, targets, 1 / 60, 'right', {
+        showFlashlight: false,
+        flashlightOn: false,
+        showRadio: false,
+      });
+    }
+    for (const val of testRig.headMorphMesh!.morphTargetInfluences!) {
+      assert.ok(Number.isFinite(val) && val >= 0 && val <= 1, `Emotion ${emotion} yielded out-of-range morph weight ${val}`);
+    }
+  }
+  const fearDict = testRig.headMorphMesh!.morphTargetDictionary!;
+  assert.ok(
+    testRig.headMorphMesh!.morphTargetInfluences![fearDict.brow_raise] > 0 ||
+      testRig.headMorphMesh!.morphTargetInfluences![fearDict.jaw_open] > 0 ||
+      testRig.headMorphMesh!.morphTargetInfluences![fearDict.brow_furrow] > 0,
+    'Facial morph targets should respond visibly to dialogue expressions'
+  );
+  testRig.geometriesToDispose.forEach((g) => g.dispose());
+  testRig.materialsToDispose.forEach((m) => m.dispose());
+
+  // 5. Source wiring checks
+  const root = process.cwd();
+  const rigSrc = fs.readFileSync(path.join(root, 'src/assets/3d/characters/characterRig.ts'), 'utf8');
+  const blendSrc = fs.readFileSync(path.join(root, 'src/assets/3d/animations/locomotionBlender.ts'), 'utf8');
+  assert.ok(rigSrc.includes('stylizedCharacterGeometry') && rigSrc.includes('headMorphMesh'), 'characterRig must integrate stylizedCharacterGeometry and headMorphMesh');
+  assert.ok(blendSrc.includes('morphTargetInfluences') && blendSrc.includes("dampMorph('brow_raise'"), 'locomotionBlender must drive GPU morph targets');
+
+  stdMat.dispose();
+  basicMat.dispose();
+  stubShadowTex.dispose();
+});
+
+import * as studioMod from '../src/logic/mediaStudioEngine';
+import { validatePngBytes as validateStudioPngBytes } from '../src/logic/shareStudioEngine';
+
+// Suite 74: Promotional Asset Creation Suite (Character Studio, Environment Studio, Export Formats & Spoiler Safety)
+test('Promotional Asset Studio — export formats, spoiler gates, flythroughs, optics, templates & wiring', () => {
+  const studio = studioMod;
+  const validatePngBytes = validateStudioPngBytes;
+
+  // 1. Verify all required export resolutions & alpha cutouts
+  const expectedFormats: Array<[string, number, number, boolean]> = [
+    ['landscape_16x9', 1920, 1080, false],
+    ['portrait_4x5', 1080, 1350, false],
+    ['square_1x1', 1080, 1080, false],
+    ['vertical_9x16', 1080, 1920, false],
+    ['desktop_wallpaper_2k', 2560, 1440, false],
+    ['desktop_wallpaper_4k', 3840, 2160, false],
+    ['mobile_wallpaper', 1170, 2532, false],
+    ['transparent_character_1600', 1600, 2000, true],
+    ['transparent_character_square', 2048, 2048, true],
+  ];
+  for (const [id, w, h, alpha] of expectedFormats) {
+    const spec = studio.resolveStudioExportFormat(id as any);
+    assert.equal(spec.width, w, `${id} width mismatch`);
+    assert.equal(spec.height, h, `${id} height mismatch`);
+    assert.equal(spec.supportsAlpha, alpha, `${id} alpha flag mismatch`);
+  }
+
+  // 2. Verify spoiler gating defaults ON for protected late-campaign characters & episodes
+  const freshState = {
+    currentEpisodeIndex: 0,
+    highestEpisodeIndex: 0,
+    completedEpisodes: [],
+    unlockedEndings: [],
+  } as any;
+  const lockedChars = studio.getAvailableStudioCharacters(freshState, false);
+  const byId = Object.fromEntries(lockedChars.map((c) => [c.id, c]));
+  assert.equal(byId.investigator.unlocked, true, 'Investigator should always be unlocked');
+  assert.equal(byId.voss.unlocked, true, 'Voss should be unlocked early');
+  assert.equal(byId.lukas.unlocked, false, 'Lukas must remain spoiler-locked on fresh save');
+  assert.equal(byId.jonas.unlocked, false, 'Jonas must remain spoiler-locked on fresh save');
+  assert.equal(byId.operator.unlocked, false, 'Operator must remain spoiler-locked on fresh save');
+
+  const creatorChars = studio.getAvailableStudioCharacters(freshState, true);
+  assert.ok(creatorChars.every((c) => c.unlocked), 'Creator override unlocks all characters');
+
+  const lockedEnvs = studio.getAvailableStudioEnvironments(freshState, false);
+  assert.equal(lockedEnvs[0].unlocked, true, 'S1E1 location unlocked at start');
+  assert.equal(lockedEnvs[lockedEnvs.length - 1].unlocked, false, 'Late episode remains locked');
+  const creatorEnvs = studio.getAvailableStudioEnvironments(freshState, true);
+  assert.ok(creatorEnvs.every((e) => e.unlocked), 'Creator override unlocks all environments');
+
+  // 3. Verify lighting presets, camera presets, and independent shadow resolutions
+  assert.ok(studio.STUDIO_LIGHTING_PRESETS.length >= 6, 'Expected at least 6 studio lighting presets');
+  assert.ok(studio.CHARACTER_CAMERA_PRESETS.length >= 6, 'Expected at least 6 character camera presets');
+  assert.equal(studio.resolveShadowMapSize('off'), 0);
+  assert.equal(studio.resolveShadowMapSize('standard'), 1024);
+  assert.equal(studio.resolveShadowMapSize('high'), 2048);
+  assert.equal(studio.resolveShadowMapSize('ultra'), 4096);
+
+  // 4. Verify flythrough paths yield finite bounded camera coordinates
+  for (const pathSpec of studio.ENVIRONMENT_FLYTHROUGH_PATHS) {
+    for (const t of [0, 0.5, 1]) {
+      const sample = studio.evaluateFlythroughPath(pathSpec.id, t);
+      for (const v of [...sample.position, ...sample.target]) {
+        assert.ok(Number.isFinite(v), `${pathSpec.id}@${t} produced non-finite coordinate`);
+      }
+    }
+  }
+
+  // 5. Verify focal length optics (18mm -> 100mm monotonically decreases vertical FOV)
+  const f18 = studio.focalLengthToFovDeg(18);
+  const f35 = studio.focalLengthToFovDeg(35);
+  const f50 = studio.focalLengthToFovDeg(50);
+  const f100 = studio.focalLengthToFovDeg(100);
+  assert.ok(f18 > f35 && f35 > f50 && f50 > f100, `Expected monotonic FOV decrease: ${f18}, ${f35}, ${f50}, ${f100}`);
+
+  // 6. Verify all 8 requested promotional templates exist with honest provenance labels
+  const expectedTemplates = [
+    'character_reveal',
+    'environment_reveal',
+    'before_after',
+    'episode_announcement',
+    'development_progress',
+    'behind_the_scenes',
+    'gameplay_feature',
+    'wallpaper_release',
+  ];
+  const tplIds = new Set(studio.SHOWCASE_TEMPLATES.map((t) => t.id));
+  for (const id of expectedTemplates) {
+    assert.ok(tplIds.has(id as any), `Missing showcase template: ${id}`);
+  }
+  for (const tpl of studio.SHOWCASE_TEMPLATES) {
+    assert.ok(tpl.provenanceLabel.length >= 8, `Template ${tpl.id} must declare honest provenance`);
+  }
+
+  // 7. Node-safe video capability detection fallback & PNG magic header check
+  const caps = studio.detectVideoCaptureSupport();
+  assert.equal(caps.supported, false, 'Node runtime should cleanly report MediaRecorder unavailable');
+  assert.ok(caps.limitationNote.length > 10, 'Limitation note must be informative');
+
+  const pngBytes = new Uint8Array(32);
+  pngBytes.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52], 0);
+  const pngDv = new DataView(pngBytes.buffer);
+  pngDv.setUint32(16, 1600, false);
+  pngDv.setUint32(20, 2000, false);
+  const pngCheck = validatePngBytes(pngBytes);
+  assert.equal(pngCheck.valid, true, 'PNG header validator accepts valid magic bytes & IHDR dimensions');
+  assert.equal(pngCheck.width, 1600);
+  assert.equal(pngCheck.height, 2000);
+  assert.equal(validatePngBytes(new Uint8Array([1, 2, 3, 4])).valid, false, 'PNG header validator rejects invalid bytes');
+
+  // 8. Source wiring checks across Character Studio, Environment Studio, Export, Modal & lazy App mount
+  const root = process.cwd();
+  const charVp = fs.readFileSync(path.join(root, 'src/components/studio/CharacterStudioViewport.tsx'), 'utf8');
+  const envVp = fs.readFileSync(path.join(root, 'src/components/studio/EnvironmentStudioViewport.tsx'), 'utf8');
+  const panels = fs.readFileSync(path.join(root, 'src/components/studio/PromotionalStudioPanels.tsx'), 'utf8');
+  const exportUtil = fs.readFileSync(path.join(root, 'src/utils/studioExport.ts'), 'utf8');
+  const modal = fs.readFileSync(path.join(root, 'src/components/modals/DeveloperMediaStudioModal.tsx'), 'utf8');
+  const app = fs.readFileSync(path.join(root, 'src/App.tsx'), 'utf8');
+
+  assert.ok(charVp.includes('buildCharacterRig3D') && charVp.includes('OrbitControls'), 'CharacterStudioViewport reuses gameplay rigs and OrbitControls');
+  assert.ok(envVp.includes('buildEpisodeScene3D') && envVp.includes('evaluateFlythroughPath'), 'EnvironmentStudioViewport reuses gameplay scenes and flythroughs');
+  assert.ok(panels.includes('composeBeforeAfterPng') && panels.includes('startCanvasVideoRecording'), 'PromotionalStudioPanels integrates comparisons and video capture');
+  assert.ok(exportUtil.includes('captureThreeSnapshotCanvas') && exportUtil.includes('validatePngBytes'), 'studioExport handles temporary high-res capture and PNG verification');
+  assert.ok(modal.includes('PromotionalStudioPanels') && modal.includes('BRAND_LOGOS'), 'DeveloperMediaStudioModal keeps all legacy tabs alongside new 3D studios');
+  assert.ok(app.includes('DeveloperMediaStudioModal') && app.includes('Suspense') && app.includes('isDevCreator'), 'App lazy-loads Media Studio with creator flag');
 });
 
 console.log(`\nAll ${passed} integrity & logic suites passed.`);

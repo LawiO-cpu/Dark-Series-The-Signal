@@ -4895,6 +4895,10 @@ export default function App() {
             <DeveloperMediaStudioModal
               isOpen={mediaStudioOpen}
               onClose={() => setMediaStudioOpen(false)}
+              gameState={state}
+              currentEpisode={episode}
+              currentRoomId={state.currentRoomByEpisode?.[episode.id]}
+              isDevCreator={Boolean(import.meta.env.DEV)}
             />
           </Suspense>
         </SectionErrorBoundary>

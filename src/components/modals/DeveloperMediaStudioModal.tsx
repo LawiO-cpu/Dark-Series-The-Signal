@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import {
+  Box,
   Check,
   Copy,
   Download,
@@ -7,11 +8,19 @@ import {
   FileText,
   Image as ImageIcon,
   Layers,
+  Lock,
   Megaphone,
   Palette,
   Sparkles,
+  Unlock,
+  User,
   X,
 } from 'lucide-react';
+import type { EpisodeDef, GameState } from '../../types/game';
+import {
+  PromotionalStudioPanels,
+  type PromotionalTabId,
+} from '../studio/PromotionalStudioPanels';
 import {
   ASSET_MANIFEST,
   BRAND_ICONOGRAPHY,
@@ -39,11 +48,22 @@ import {
 } from '../../utils/brandExport';
 import { downloadCardPng, type RenderedShareCard } from '../../utils/episodeShareCard';
 
-type StudioTab = 'brand' | 'covers' | 'social' | 'campaigns' | 'press';
+type StudioTab =
+  | PromotionalTabId
+  | 'brand'
+  | 'covers'
+  | 'social'
+  | 'campaigns'
+  | 'press';
 
 interface DeveloperMediaStudioModalProps {
   isOpen: boolean;
   onClose: () => void;
+  gameState?: GameState | null;
+  currentEpisode?: EpisodeDef | null;
+  currentRoomId?: string;
+  isDevCreator?: boolean;
+  onOpenPhotoMode?: () => void;
 }
 
 const KEY_ART_MAP: Record<string, string> = {
@@ -56,8 +76,14 @@ const KEY_ART_MAP: Record<string, string> = {
 export const DeveloperMediaStudioModal: React.FC<DeveloperMediaStudioModalProps> = ({
   isOpen,
   onClose,
+  gameState,
+  currentEpisode,
+  currentRoomId,
+  isDevCreator = false,
+  onOpenPhotoMode,
 }) => {
-  const [tab, setTab] = useState<StudioTab>('brand');
+  const [tab, setTab] = useState<StudioTab>('character');
+  const [creatorUnlockAll, setCreatorUnlockAll] = useState(false);
   const [selectedFormat, setSelectedFormat] = useState<ShareFormatId>('landscape_1200x675');
   const [selectedTemplateId, setSelectedTemplateId] = useState<SocialTemplateCategory>('game_intro');
   const [customSubline, setCustomSubline] = useState('');
@@ -214,6 +240,9 @@ export const DeveloperMediaStudioModal: React.FC<DeveloperMediaStudioModalProps>
   };
 
   const tabs: { id: StudioTab; label: string; icon: React.ReactNode }[] = [
+    { id: 'character', label: 'Character Studio', icon: <User className="h-3.5 w-3.5" /> },
+    { id: 'environment', label: 'Environment Studio', icon: <Box className="h-3.5 w-3.5" /> },
+    { id: 'showcase', label: 'Showcase & Compare', icon: <Sparkles className="h-3.5 w-3.5" /> },
     { id: 'brand', label: 'Brand Kit', icon: <Palette className="h-3.5 w-3.5" /> },
     { id: 'covers', label: 'Key Art & Covers', icon: <ImageIcon className="h-3.5 w-3.5" /> },
     { id: 'social', label: 'Social Library', icon: <Layers className="h-3.5 w-3.5" /> },
@@ -221,36 +250,52 @@ export const DeveloperMediaStudioModal: React.FC<DeveloperMediaStudioModalProps>
     { id: 'press', label: 'Press Kit & Manifest', icon: <FileText className="h-3.5 w-3.5" /> },
   ];
 
+  const isPromoTab = tab === 'character' || tab === 'environment' || tab === 'showcase';
+
   return (
     <div
-      className="fixed inset-0 z-[var(--z-media-studio)] flex items-center justify-center bg-black/90 p-3 sm:p-5"
+      className="fixed inset-0 z-[var(--z-media-studio)] flex items-center justify-center bg-black/92 p-2 sm:p-4"
       role="dialog"
       aria-modal="true"
-      aria-label="Developer Media Studio"
+      aria-label="Promotional Asset & Media Studio"
     >
-      <div className="flex max-h-[92vh] w-full max-w-6xl flex-col overflow-hidden border border-amber-500/25 bg-[#070c14] text-slate-100 shadow-2xl">
+      <div className="flex max-h-[95vh] w-full max-w-[1440px] flex-col overflow-hidden border border-amber-500/25 bg-[#070c14] text-slate-100 shadow-2xl">
         {/* Header */}
-        <header className="flex items-center justify-between border-b border-white/10 bg-[#0b1320] px-5 py-3.5">
-          <div className="flex items-center gap-3">
-            <Sparkles className="h-4 w-4 text-amber-400" />
-            <div>
-              <p className="font-mono text-[10px] tracking-[0.26em] text-teal-300/90 uppercase">
-                Dev-Only Workspace · v1.45.0 Beyond the Signal
+        <header className="flex items-center justify-between gap-3 border-b border-white/10 bg-[#0b1320] px-4 py-3 sm:px-5">
+          <div className="flex items-center gap-3 min-w-0">
+            <Sparkles className="h-4 w-4 shrink-0 text-amber-400" />
+            <div className="min-w-0">
+              <p className="truncate font-mono text-[10px] tracking-[0.22em] text-teal-300/90 uppercase">
+                Promotional Asset Suite · Hybrid 3D Pipeline
               </p>
-              <h2 className="font-serif text-xl font-semibold tracking-wide text-slate-50">
-                Developer Media Studio
+              <h2 className="truncate font-serif text-lg sm:text-xl font-semibold tracking-wide text-slate-50">
+                Media Studio
               </h2>
             </div>
           </div>
-          <div className="flex items-center gap-3">
-            <span className="hidden font-mono text-[10px] tracking-[0.18em] text-amber-300/80 uppercase sm:inline">
-              Hidden in production builds
-            </span>
+          <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+            {isDevCreator && (
+              <button
+                type="button"
+                onClick={() => setCreatorUnlockAll((v) => !v)}
+                className={`flex items-center gap-1.5 whitespace-nowrap border px-2.5 py-1.5 font-mono text-[10px] tracking-[0.14em] uppercase transition ${
+                  creatorUnlockAll
+                    ? 'border-amber-400 bg-amber-500/20 text-amber-200'
+                    : 'border-white/15 bg-[#0d1522] text-slate-300 hover:border-amber-400/50'
+                }`}
+                title="Creator Override: reveal spoiler-locked characters and environments"
+              >
+                {creatorUnlockAll ? <Unlock className="h-3 w-3" /> : <Lock className="h-3 w-3" />}
+                <span className="hidden sm:inline">
+                  {creatorUnlockAll ? 'Spoilers Unlocked' : 'Spoiler Safe'}
+                </span>
+              </button>
+            )}
             <button
               type="button"
               onClick={onClose}
               className="border border-white/15 p-2 text-slate-300 transition hover:border-amber-400/50 hover:text-white"
-              aria-label="Close Developer Media Studio"
+              aria-label="Close Media Studio"
             >
               <X className="h-4 w-4" />
             </button>
@@ -284,7 +329,18 @@ export const DeveloperMediaStudioModal: React.FC<DeveloperMediaStudioModalProps>
         )}
 
         {/* Body */}
-        <div className="flex-1 overflow-y-auto p-5">
+        <div className="flex-1 overflow-y-auto p-3.5 sm:p-5">
+          {isPromoTab && (
+            <PromotionalStudioPanels
+              activeTab={tab}
+              gameState={gameState}
+              currentEpisode={currentEpisode}
+              currentRoomId={currentRoomId}
+              creatorUnlockAll={isDevCreator && creatorUnlockAll}
+              onStatus={setStatusMsg}
+              onOpenPhotoMode={onOpenPhotoMode}
+            />
+          )}
           {tab === 'brand' && (
             <div className="space-y-8">
               {/* Logos */}

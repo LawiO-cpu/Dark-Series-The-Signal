@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { createSeededRng } from '../../atmosphere/painterlyBackdrops';
 import type { NoirMaterialLibrary } from '../materials/noirMaterials';
+import { mergeGeometriesByTransform, type TransformGeometryEntry } from '../core/threeTypes';
 
 export interface SwayingPineHandle {
   group: THREE.Group;
@@ -9,9 +10,16 @@ export interface SwayingPineHandle {
   amplitude: number;
 }
 
+const _tmpMatrix = new THREE.Matrix4();
+const _tmpPos = new THREE.Vector3();
+const _tmpEuler = new THREE.Euler();
+const _tmpQuat = new THREE.Quaternion();
+const _tmpScale = new THREE.Vector3(1, 1, 1);
+
 /**
- * Builds an asymmetrical faceted low-poly conifer with a slightly crooked trunk
- * and 4-5 overlapping, subtly tilted bough tiers.
+ * Builds an asymmetrical faceted low-poly conifer with a slightly crooked trunk,
+ * root buttress, deadwood stubs, and 4-5 overlapping, subtly tilted bough tiers.
+ * Static sub-parts are merged per material (2-3 draw calls total per tree instead of 8-10).
  */
 export function buildFacetedPineTree(
   seed: number,
@@ -29,47 +37,55 @@ export function buildFacetedPineTree(
   const trunkBottomR = (0.14 + rand() * 0.05) * heightScale;
   const trunkTopR = trunkBottomR * 0.56;
 
-  // Faceted slightly crooked timber trunk
-  const trunkGeo = new THREE.CylinderGeometry(trunkTopR, trunkBottomR, trunkH, 6, 1);
-  const trunk = new THREE.Mesh(trunkGeo, mats.pineBark);
-  trunk.position.y = trunkH * 0.5;
-  trunk.rotation.z = (rand() - 0.5) * 0.05;
-  trunk.rotation.y = rand() * Math.PI;
-  trunk.castShadow = castShadow;
-  trunk.receiveShadow = true;
-  group.add(trunk);
+  // Merge trunk, exposed root buttresses, and deadwood stubs into 1 bark draw call
+  const barkParts: TransformGeometryEntry[] = [];
 
-  // Subtle exposed root buttresses for bottom-center ground anchoring
+  const trunkGeo = new THREE.CylinderGeometry(trunkTopR, trunkBottomR, trunkH, 6, 1);
+  _tmpPos.set(0, trunkH * 0.5, 0);
+  _tmpEuler.set(0, rand() * Math.PI, (rand() - 0.5) * 0.05);
+  _tmpQuat.setFromEuler(_tmpEuler);
+  _tmpMatrix.compose(_tmpPos, _tmpQuat, _tmpScale);
+  barkParts.push({ geometry: trunkGeo, matrix: _tmpMatrix.clone() });
+
   const rootGeo = new THREE.ConeGeometry(trunkBottomR * 1.72, 0.26 * heightScale, 5);
-  const root = new THREE.Mesh(rootGeo, mats.pineBark);
-  root.position.y = 0.12 * heightScale;
-  root.rotation.y = rand() * Math.PI;
-  root.receiveShadow = true;
-  group.add(root);
+  _tmpPos.set(0, 0.12 * heightScale, 0);
+  _tmpEuler.set(0, rand() * Math.PI, 0);
+  _tmpQuat.setFromEuler(_tmpEuler);
+  _tmpMatrix.compose(_tmpPos, _tmpQuat, _tmpScale);
+  barkParts.push({ geometry: rootGeo, matrix: _tmpMatrix.clone() });
 
   // Exposed lower deadwood stub branches break the straight cylinder silhouette
   const stubCount = 1 + (seed % 2);
   for (let s = 0; s < stubCount; s++) {
     const stubH = (0.28 + rand() * 0.22) * heightScale;
     const stubGeo = new THREE.CylinderGeometry(0.012 * heightScale, 0.032 * heightScale, stubH, 4);
-    const stub = new THREE.Mesh(stubGeo, mats.pineBark);
     const ang = rand() * Math.PI * 2;
     const sy = trunkH * (0.36 + s * 0.2 + rand() * 0.08);
-    stub.position.set(
+    _tmpPos.set(
       Math.cos(ang) * trunkBottomR * 0.9,
       sy,
       Math.sin(ang) * trunkBottomR * 0.9
     );
-    stub.rotation.z = (rand() > 0.5 ? 1 : -1) * (0.85 + rand() * 0.28);
-    stub.rotation.y = ang;
-    stub.castShadow = castShadow;
-    group.add(stub);
+    _tmpEuler.set(0, ang, (rand() > 0.5 ? 1 : -1) * (0.85 + rand() * 0.28));
+    _tmpQuat.setFromEuler(_tmpEuler);
+    _tmpMatrix.compose(_tmpPos, _tmpQuat, _tmpScale);
+    barkParts.push({ geometry: stubGeo, matrix: _tmpMatrix.clone() });
+  }
+
+  const mergedBark = mergeGeometriesByTransform(barkParts);
+  if (mergedBark) {
+    const barkMesh = new THREE.Mesh(mergedBark, mats.pineBark);
+    barkMesh.castShadow = castShadow;
+    barkMesh.receiveShadow = true;
+    group.add(barkMesh);
   }
 
   canopyGroup.position.y = trunkH * 0.72;
   group.add(canopyGroup);
 
   const foliageMat = rand() > 0.45 ? mats.pineFoliageDark : mats.pineFoliageMid;
+  const darkFoliageParts: TransformGeometryEntry[] = [];
+  const midFoliageParts: TransformGeometryEntry[] = [];
   let currentY = 0;
 
   for (let i = 0; i < tierCount; i++) {
@@ -92,20 +108,44 @@ export function buildFacetedPineTree(
     }
     coneGeo.computeVertexNormals();
 
+    _tmpPos.set(
+      (rand() - 0.5) * 0.08 * heightScale,
+      currentY + tierH * 0.38,
+      (rand() - 0.5) * 0.08 * heightScale
+    );
+    _tmpEuler.set(
+      (rand() - 0.5) * 0.06,
+      rand() * Math.PI * 2,
+      (rand() - 0.5) * 0.07
+    );
+    _tmpQuat.setFromEuler(_tmpEuler);
+    _tmpMatrix.compose(_tmpPos, _tmpQuat, _tmpScale);
+
     // Base-to-crown tonal layering: darker lower shade, brighter upper tiers catching moonlight
     const tierMat = i >= tierCount - 2 ? mats.pineFoliageMid : i % 2 === 0 ? foliageMat : mats.pineFoliageDark;
-    const cone = new THREE.Mesh(coneGeo, tierMat);
-    cone.position.y = currentY + tierH * 0.38;
-    cone.position.x = (rand() - 0.5) * 0.08 * heightScale;
-    cone.position.z = (rand() - 0.5) * 0.08 * heightScale;
-    cone.rotation.y = rand() * Math.PI * 2;
-    cone.rotation.x = (rand() - 0.5) * 0.06;
-    cone.rotation.z = (rand() - 0.5) * 0.07;
-    cone.castShadow = castShadow;
-    cone.receiveShadow = true;
-    canopyGroup.add(cone);
+    const entry: TransformGeometryEntry = { geometry: coneGeo, matrix: _tmpMatrix.clone() };
+    if (tierMat === mats.pineFoliageMid) {
+      midFoliageParts.push(entry);
+    } else {
+      darkFoliageParts.push(entry);
+    }
 
     currentY += tierH * 0.56;
+  }
+
+  const mergedDark = mergeGeometriesByTransform(darkFoliageParts);
+  if (mergedDark) {
+    const darkMesh = new THREE.Mesh(mergedDark, mats.pineFoliageDark);
+    darkMesh.castShadow = castShadow;
+    darkMesh.receiveShadow = true;
+    canopyGroup.add(darkMesh);
+  }
+  const mergedMid = mergeGeometriesByTransform(midFoliageParts);
+  if (mergedMid) {
+    const midMesh = new THREE.Mesh(mergedMid, mats.pineFoliageMid);
+    midMesh.castShadow = castShadow;
+    midMesh.receiveShadow = true;
+    canopyGroup.add(midMesh);
   }
 
   return {

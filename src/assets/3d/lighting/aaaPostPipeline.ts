@@ -5,7 +5,9 @@ import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPa
 import { SMAAPass } from 'three/examples/jsm/postprocessing/SMAAPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
+import { GTAOPass } from 'three/examples/jsm/postprocessing/GTAOPass.js';
 import type { ColorGradeSpec, GraphicsRenderSpec } from './lightingDirector3D';
+import type { AAACinematicsUniforms } from '../core/threeTypes';
 
 export interface AAACinematicsOptions {
   /** Initial viewport width in CSS pixels. */
@@ -20,11 +22,17 @@ export interface AAACinematicsOptions {
   reducedMotion?: boolean;
   /** Softens bloom ceiling when true to prevent photic strain. */
   flashSensitivity?: boolean;
+  /** Disables heavy screen-space AO on software WebGL renderers (SwiftShader/llvmpipe). */
+  isSoftwareWebGL?: boolean;
 }
 
 export interface AAAPostPipeline {
   /** True when the multi-pass HalfFloat HDR EffectComposer is active. */
   readonly active: boolean;
+  /** Active anti-aliasing strategy (avoids redundant MSAA + SMAA overlap). */
+  readonly aaMode: 'msaa4' | 'msaa2' | 'smaa' | 'none';
+  /** True when half-resolution GTAO screen-space ambient occlusion is active. */
+  readonly gtaoActive: boolean;
   /** Underlying EffectComposer (null on Performance / software WebGL). */
   readonly composer: EffectComposer | null;
   /** Updates resolution safely on container resize without leaking render targets. */
@@ -59,21 +67,22 @@ function createAAACinematicsShader(
   grade: ColorGradeSpec,
   grainEnabled: boolean,
   edgeFringeStrength: number
-) {
+): { uniforms: AAACinematicsUniforms; vertexShader: string; fragmentShader: string } {
+  const uniforms: AAACinematicsUniforms = {
+    tDiffuse: { value: null },
+    uContrast: { value: grade.contrast },
+    uSaturation: { value: grade.saturation },
+    uLift: { value: new THREE.Vector3(grade.lift[0], grade.lift[1], grade.lift[2]) },
+    uGamma: { value: new THREE.Vector3(grade.gamma[0], grade.gamma[1], grade.gamma[2]) },
+    uGain: { value: new THREE.Vector3(grade.gain[0], grade.gain[1], grade.gain[2]) },
+    uVignette: { value: grade.vignette },
+    uGrain: { value: grainEnabled ? grade.grain : 0.0 },
+    uVelocity: { value: new THREE.Vector2(0.0, 0.0) },
+    uChromatic: { value: edgeFringeStrength },
+    uTime: { value: 0.0 },
+  };
   return {
-    uniforms: {
-      tDiffuse: { value: null },
-      uContrast: { value: grade.contrast },
-      uSaturation: { value: grade.saturation },
-      uLift: { value: new THREE.Vector3(grade.lift[0], grade.lift[1], grade.lift[2]) },
-      uGamma: { value: new THREE.Vector3(grade.gamma[0], grade.gamma[1], grade.gamma[2]) },
-      uGain: { value: new THREE.Vector3(grade.gain[0], grade.gain[1], grade.gain[2]) },
-      uVignette: { value: grade.vignette },
-      uGrain: { value: grainEnabled ? grade.grain : 0.0 },
-      uVelocity: { value: new THREE.Vector2(0.0, 0.0) },
-      uChromatic: { value: edgeFringeStrength },
-      uTime: { value: 0.0 },
-    },
+    uniforms,
     vertexShader: `
       varying vec2 vUv;
       void main() {
@@ -192,6 +201,8 @@ export function createAAAPostPipeline(
   if (!renderSpec.allowPostProcessing) {
     return {
       active: false,
+      aaMode: 'none',
+      gtaoActive: false,
       composer: null,
       resize: () => {},
       updateFrame: () => {},
@@ -207,12 +218,14 @@ export function createAAAPostPipeline(
   const isCinematic = renderSpec.preset === 'cinematic';
 
   // HalfFloat linear HDR render target preserves >1.0 emissive radiance for authentic ACES rolloff & bloom.
-  // Hardware MSAA samples eliminate specular & silhouette aliasing cleanly without TAA smear.
+  // Hardware MSAA eliminates specular & silhouette aliasing cleanly without running a duplicate SMAAPass.
+  const desiredSamples = isWebGL2 ? (isCinematic ? 4 : 2) : 0;
+  let actualSamples = desiredSamples;
   const rtParams: THREE.RenderTargetOptions = {
     type: THREE.HalfFloatType,
     format: THREE.RGBAFormat,
     colorSpace: THREE.LinearSRGBColorSpace,
-    samples: isWebGL2 ? (isCinematic ? 4 : 2) : 0,
+    samples: desiredSamples,
   };
   let renderTarget: THREE.WebGLRenderTarget | null = null;
   let composer: EffectComposer;
@@ -224,6 +237,7 @@ export function createAAAPostPipeline(
     );
     composer = new EffectComposer(renderer, renderTarget);
   } catch {
+    actualSamples = 0;
     renderTarget?.dispose();
     renderTarget = null;
     composer = new EffectComposer(renderer);
@@ -234,6 +248,37 @@ export function createAAAPostPipeline(
 
   const renderPass = new RenderPass(scene, camera);
   composer.addPass(renderPass);
+
+  // Subtle half-resolution Ground-Truth Ambient Occlusion on real-GPU WebGL2 Cinematic tier only
+  let gtaoPass: GTAOPass | null = null;
+  if (isCinematic && isWebGL2 && !options.isSoftwareWebGL) {
+    try {
+      gtaoPass = new GTAOPass(
+        scene,
+        camera,
+        Math.max(1, Math.floor(safeW * 0.5)),
+        Math.max(1, Math.floor(safeH * 0.5))
+      );
+      gtaoPass.output = GTAOPass.OUTPUT.Default;
+      gtaoPass.blendIntensity = 0.34;
+      gtaoPass.updateGtaoMaterial({
+        radius: 0.48,
+        distanceExponent: 1.8,
+        thickness: 1.2,
+        scale: 1.0,
+        samples: 8,
+      });
+      gtaoPass.updatePdMaterial({
+        rings: 2,
+        samples: 8,
+        radius: 4,
+      });
+      composer.addPass(gtaoPass);
+    } catch {
+      gtaoPass?.dispose();
+      gtaoPass = null;
+    }
+  }
 
   let bloomPass: UnrealBloomPass | null = null;
   if (renderSpec.allowBloom) {
@@ -253,9 +298,9 @@ export function createAAAPostPipeline(
   const outputPass = new OutputPass();
   composer.addPass(outputPass);
 
-  // Sub-pixel Morphological Anti-Aliasing on Cinematic tier (sharp low-poly silhouettes!)
+  // Run SMAAPass only as a fallback when hardware MSAA samples are unavailable (eliminates double-AA fill-rate cost)
   let smaaPass: SMAAPass | null = null;
-  if (isCinematic) {
+  if (isCinematic && actualSamples === 0) {
     try {
       smaaPass = new SMAAPass();
       smaaPass.setSize(
@@ -267,6 +312,9 @@ export function createAAAPostPipeline(
       smaaPass = null;
     }
   }
+
+  const aaMode: AAAPostPipeline['aaMode'] =
+    actualSamples >= 4 ? 'msaa4' : actualSamples >= 2 ? 'msaa2' : smaaPass ? 'smaa' : 'none';
 
   // Single-pass velocity motion blur + subtle chromatic fringe + Lift/Gamma/Gain + vignette + film grain
   const baseChromatic = isCinematic && !options.reducedMotion ? 0.0022 : 0.0;
@@ -281,6 +329,8 @@ export function createAAAPostPipeline(
 
   return {
     active: true,
+    aaMode,
+    gtaoActive: gtaoPass !== null,
     composer,
     resize: (nextW: number, nextH: number) => {
       const rw = Math.max(1, Math.floor(nextW));
@@ -288,6 +338,9 @@ export function createAAAPostPipeline(
       const pr = renderer.getPixelRatio();
       composer.setPixelRatio(pr);
       composer.setSize(rw, rh);
+      if (gtaoPass) {
+        gtaoPass.setSize(Math.max(1, Math.floor(rw * 0.5)), Math.max(1, Math.floor(rh * 0.5)));
+      }
       if (bloomPass) {
         bloomPass.resolution.set(Math.max(1, Math.floor(rw / 2)), Math.max(1, Math.floor(rh / 2)));
       }
@@ -304,7 +357,7 @@ export function createAAAPostPipeline(
       flashSensitivity = false,
       anomalyIntensity = 0,
     }) => {
-      const u = gradingPass.uniforms;
+      const u = gradingPass.uniforms as AAACinematicsUniforms;
       u.uTime.value = timeSec;
 
       // Restrained velocity-based motion blur (zero under reducedMotion or Performance)
@@ -348,6 +401,7 @@ export function createAAAPostPipeline(
       smaaPass?.dispose();
       outputPass.dispose();
       bloomPass?.dispose();
+      gtaoPass?.dispose();
       renderPass.dispose();
       composer.dispose();
       renderTarget?.dispose();
