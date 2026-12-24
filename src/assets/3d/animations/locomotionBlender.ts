@@ -1331,4 +1331,9 @@ export function applyMotionTargetsToRig(
   rig.cassetteProp.visible = Boolean(options.showCassette);
   rig.compassProp.visible = Boolean(options.showCompass);
   rig.toolProp.visible = Boolean(options.showTool);
+
+  // Drive continuous GPU Linear Blend Skinning skeleton bones on flagship rigs (Investigator & Voss)
+  if (rig.skinnedHandle) {
+    rig.skinnedHandle.syncFromRigTransforms(rig);
+  }
 }

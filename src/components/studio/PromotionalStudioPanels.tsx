@@ -674,7 +674,17 @@ export const PromotionalStudioPanels: React.FC<PromotionalStudioPanelsProps> = (
               <span className="text-slate-500">·</span>
               <span>{charYear}</span>
               <span className="text-slate-500">·</span>
-              <span className="text-teal-300">Live 3D Rig</span>
+              <span
+                className={
+                  characterId === 'investigator' || characterId === 'voss'
+                    ? 'text-teal-300'
+                    : 'text-slate-400'
+                }
+              >
+                {characterId === 'investigator' || characterId === 'voss'
+                  ? 'Skinned 17-Bone Mesh'
+                  : 'Procedural Fallback'}
+              </span>
             </div>
           )}
           <div className="absolute right-3 top-3 flex items-center gap-1.5">

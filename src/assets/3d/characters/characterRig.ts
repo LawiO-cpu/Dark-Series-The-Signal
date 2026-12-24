@@ -20,6 +20,11 @@ import {
   createSculptedNoseGeometry,
   createSculptedPalmGeometry,
 } from './stylizedCharacterGeometry';
+import {
+  buildArticulatedHandGroup,
+  buildFlagshipSkinnedBody,
+  type SkinnedCharacterHandle,
+} from './skinnedCharacterBuilder';
 
 export type CharacterArchetypeId =
   | 'investigator'
@@ -94,6 +99,10 @@ export interface CharacterRig3D {
   shinLength: number;
   ankleToSole: number;
   bodyScale: number;
+  /** Indicates whether this rig uses real 17-bone GPU SkinnedMesh deformation or segmented fallback. */
+  rigMode: 'skinned_skeleton' | 'segmented_procedural';
+  /** Active 17-bone SkinnedMesh skeleton handle on flagship rigs (Investigator & Voss). */
+  skinnedHandle?: SkinnedCharacterHandle;
   headAnchorWorld: THREE.Object3D;
   contactShadow: THREE.Mesh;
   materialsToDispose: THREE.Material[];
@@ -211,6 +220,19 @@ export function buildCharacterRig3D(
   contactShadow.position.y = 0.012;
   root.add(contactShadow);
 
+  const useSkinnedFlagship = archetype === 'investigator' || archetype === 'voss';
+  const rigMode: CharacterRig3D['rigMode'] = useSkinnedFlagship
+    ? 'skinned_skeleton'
+    : 'segmented_procedural';
+  const skinnedHandle: SkinnedCharacterHandle | undefined = useSkinnedFlagship
+    ? buildFlagshipSkinnedBody(spec, charMats, quality, castShadow)
+    : undefined;
+  if (skinnedHandle) {
+    geometriesToDispose.push(...skinnedHandle.geometriesToDispose);
+    materialsToDispose.push(...skinnedHandle.materialsToDispose);
+    root.add(skinnedHandle.rootGroup);
+  }
+
   // Pelvis pivot sits exactly at standing hip height (0.72m -> sole bottom at 0.00m)
   const pelvis = new THREE.Group();
   pelvis.name = 'pelvis';
@@ -237,7 +259,9 @@ export function buildCharacterRig3D(
   );
   pelvisMesh.castShadow = castShadow;
   pelvisMesh.receiveShadow = true;
-  pelvis.add(pelvisMesh);
+  if (!useSkinnedFlagship) {
+    pelvis.add(pelvisMesh);
+  }
 
   // Legs: Hip -> Anatomical Thigh -> Knee -> Anatomical Shin -> Cuff -> Welted Rounded Boot
   const makeLeg = (side: 'left' | 'right', xOffset: number) => {
@@ -265,10 +289,12 @@ export function buildCharacterRig3D(
     );
     thigh.castShadow = castShadow;
     thigh.receiveShadow = true;
-    hip.add(thigh);
+    if (!useSkinnedFlagship) {
+      hip.add(thigh);
+    }
 
     // Subtle tailored trouser front crease
-    if (isHighDetail) {
+    if (isHighDetail && !useSkinnedFlagship) {
       const crease = new THREE.Mesh(
         trackGeo(createBeveledBoxGeometry(0.014, THIGH_LENGTH * 0.76, 0.012, 0.005, 1)),
         coatAccentMat
@@ -277,14 +303,16 @@ export function buildCharacterRig3D(
       hip.add(crease);
     }
 
-    // Smooth rounded knee joint capsule (eliminates hard hinge break during crouching/walking)
+    // Smooth rounded knee joint capsule (eliminates hard hinge break on segmented fallback rigs)
     const kneeCap = new THREE.Mesh(
       trackGeo(new THREE.SphereGeometry(0.049, limbSegs, Math.max(8, Math.round(limbSegs * 0.6)))),
       trousersMat
     );
     kneeCap.scale.set(0.95, 0.9, 1.05);
     kneeCap.position.set(0, -THIGH_LENGTH + 0.006, 0.006);
-    hip.add(kneeCap);
+    if (!useSkinnedFlagship) {
+      hip.add(kneeCap);
+    }
 
     const knee = new THREE.Group();
     knee.name = `${side}_knee`;
@@ -310,7 +338,9 @@ export function buildCharacterRig3D(
     );
     shin.castShadow = castShadow;
     shin.receiveShadow = true;
-    knee.add(shin);
+    if (!useSkinnedFlagship) {
+      knee.add(shin);
+    }
 
     // Turned trouser hem cuff softly overlapping boot top
     const hemCuff = new THREE.Mesh(
@@ -426,7 +456,9 @@ export function buildCharacterRig3D(
   );
   torsoBody.castShadow = castShadow;
   torsoBody.receiveShadow = true;
-  torso.add(torsoBody);
+  if (!useSkinnedFlagship) {
+    torso.add(torsoBody);
+  }
 
   // Smooth rounded shoulder yoke / rain flap for tailored noir trench drape
   const yoke = new THREE.Mesh(
@@ -436,7 +468,9 @@ export function buildCharacterRig3D(
   yoke.position.set(0, 0.388, -0.005);
   yoke.castShadow = castShadow;
   yoke.receiveShadow = true;
-  torso.add(yoke);
+  if (!useSkinnedFlagship) {
+    torso.add(yoke);
+  }
 
   // High turned tailored collar stand wrapping smoothly behind neck
   const collarStand = new THREE.Mesh(
@@ -492,7 +526,9 @@ export function buildCharacterRig3D(
   coatSkirt.position.y = -skirtH * 0.5 + 0.02;
   coatSkirt.castShadow = castShadow;
   coatSkirt.receiveShadow = true;
-  coatHem.add(coatSkirt);
+  if (!useSkinnedFlagship) {
+    coatHem.add(coatSkirt);
+  }
 
   // Subtle damp/weathered lower hem band adds visual grounding and garment weight
   if (isHighDetail) {
@@ -982,7 +1018,9 @@ export function buildCharacterRig3D(
     ),
     skinShadowMat
   );
-  headGroup.add(neck);
+  if (!useSkinnedFlagship) {
+    headGroup.add(neck);
+  }
 
   // Sculpted mid-poly human head with 5 GPU morph targets on Balanced & Cinematic
   const headMorphMesh = new THREE.Mesh(
@@ -999,7 +1037,7 @@ export function buildCharacterRig3D(
 
   // Subtle integrated brow & chin contour accents kept flush to sculpted facial planes
   // (maintains crisp side-lighting readability and preserves Suite 70 semantic checks)
-  if (isHighDetail) {
+  if (isHighDetail && !useSkinnedFlagship) {
     const chinBevel = new THREE.Mesh(
       trackGeo(new THREE.SphereGeometry(0.022, limbSegs, Math.max(8, Math.round(limbSegs * 0.55)))),
       skinMat
@@ -1405,7 +1443,9 @@ export function buildCharacterRig3D(
     deltoid.scale.set(0.92, 1.0, 1.02);
     deltoid.position.set(0, -0.014, 0);
     deltoid.castShadow = castShadow;
-    shoulder.add(deltoid);
+    if (!useSkinnedFlagship) {
+      shoulder.add(deltoid);
+    }
 
     const upper = new THREE.Mesh(
       trackGeo(
@@ -1423,19 +1463,23 @@ export function buildCharacterRig3D(
     );
     upper.castShadow = castShadow;
     upper.receiveShadow = true;
-    shoulder.add(upper);
+    if (!useSkinnedFlagship) {
+      shoulder.add(upper);
+    }
 
     const elbow = new THREE.Group();
     elbow.name = `${side}_elbow`;
     elbow.position.y = -0.23;
     shoulder.add(elbow);
 
-    // Subtle elbow joint sphere avoids sharp crease gaps during raised flashlight/radio poses
+    // Subtle elbow joint sphere avoids sharp crease gaps on segmented fallback rigs
     const elbowCap = new THREE.Mesh(
       trackGeo(new THREE.SphereGeometry(0.043, limbSegs, Math.max(8, Math.round(limbSegs * 0.55)))),
       sleeveMat
     );
-    elbow.add(elbowCap);
+    if (!useSkinnedFlagship) {
+      elbow.add(elbowCap);
+    }
 
     const forearm = new THREE.Mesh(
       trackGeo(
@@ -1453,7 +1497,9 @@ export function buildCharacterRig3D(
     );
     forearm.castShadow = castShadow;
     forearm.receiveShadow = true;
-    elbow.add(forearm);
+    if (!useSkinnedFlagship) {
+      elbow.add(forearm);
+    }
 
     const cuff = new THREE.Mesh(
       trackGeo(new THREE.CylinderGeometry(0.045, 0.041, 0.038, limbSegs)),
@@ -1472,32 +1518,39 @@ export function buildCharacterRig3D(
       elbow.add(cuffTab);
     }
 
-    // Smooth sculpted palm & tapered rounded fingers/thumb aligned to prop socket
-    const hand = new THREE.Mesh(
-      trackGeo(createSculptedPalmGeometry(quality)),
-      skinMat
-    );
-    hand.position.set(0, -0.232, 0.005);
-    hand.castShadow = castShadow;
-    elbow.add(hand);
+    if (useSkinnedFlagship) {
+      // Articulated 5-digit stylized realistic hand (palm arch + 4 curled tapered fingers + thumb)
+      const artHand = buildArticulatedHandGroup(side, skinMat, quality, castShadow, trackGeo);
+      artHand.position.set(0, -0.204, 0.004);
+      elbow.add(artHand);
+    } else {
+      // Smooth sculpted palm & tapered rounded fingers/thumb aligned to prop socket (fallback)
+      const hand = new THREE.Mesh(
+        trackGeo(createSculptedPalmGeometry(quality)),
+        skinMat
+      );
+      hand.position.set(0, -0.232, 0.005);
+      hand.castShadow = castShadow;
+      elbow.add(hand);
 
-    const fingers = new THREE.Mesh(
-      trackGeo(new THREE.SphereGeometry(0.025, Math.max(8, Math.round(limbSegs * 0.65)), 8)),
-      skinMat
-    );
-    fingers.scale.set(1.06, 0.72, 0.76);
-    fingers.position.set(0, -0.262, 0.015);
-    fingers.rotation.x = 0.28;
-    elbow.add(fingers);
+      const fingers = new THREE.Mesh(
+        trackGeo(new THREE.SphereGeometry(0.025, Math.max(8, Math.round(limbSegs * 0.65)), 8)),
+        skinMat
+      );
+      fingers.scale.set(1.06, 0.72, 0.76);
+      fingers.position.set(0, -0.262, 0.015);
+      fingers.rotation.x = 0.28;
+      elbow.add(fingers);
 
-    const thumb = new THREE.Mesh(
-      trackGeo(new THREE.CapsuleGeometry(0.0095, 0.018, 4, 8)),
-      skinMat
-    );
-    thumb.name = 'thumb';
-    thumb.position.set(xOffset < 0 ? 0.028 : -0.028, -0.226, 0.021);
-    thumb.rotation.z = xOffset < 0 ? -0.35 : 0.35;
-    elbow.add(thumb);
+      const thumb = new THREE.Mesh(
+        trackGeo(new THREE.CapsuleGeometry(0.0095, 0.018, 4, 8)),
+        skinMat
+      );
+      thumb.name = 'thumb';
+      thumb.position.set(xOffset < 0 ? 0.028 : -0.028, -0.226, 0.021);
+      thumb.rotation.z = xOffset < 0 ? -0.35 : 0.35;
+      elbow.add(thumb);
+    }
 
     const handSocket = new THREE.Group();
     handSocket.name = `${side}_hand_socket`;
@@ -1783,6 +1836,8 @@ export function buildCharacterRig3D(
     shinLength: SHIN_LENGTH,
     ankleToSole: ANKLE_TO_SOLE,
     bodyScale: heightMult,
+    rigMode,
+    skinnedHandle,
     headAnchorWorld,
     contactShadow,
     materialsToDispose,

@@ -6038,4 +6038,118 @@ test('Promotional Asset Studio — export formats, spoiler gates, flythroughs, o
   assert.ok(app.includes('DeveloperMediaStudioModal') && app.includes('Suspense') && app.includes('isDevCreator'), 'App lazy-loads Media Studio with creator flag');
 });
 
+// Suite 75: Flagship Continuous SkinnedMesh Skeleton (Investigator & Voss) + Articulated 5-Digit Hands
+test('Flagship Skinned Character Rig — 17-bone skeleton, normalized weights, 5-digit hands & live sync', () => {
+  const stdMat = new THREE.MeshStandardMaterial();
+  const basicMat = new THREE.MeshBasicMaterial();
+  const stubShadowTex = new THREE.Texture();
+  const stubMats = {
+    brass: stdMat,
+    glass: stdMat,
+    paper: stdMat,
+    paintedSteelCruiser: stdMat,
+    radioCyanGlow: basicMat,
+    lampGlow: basicMat,
+    chrome: stdMat,
+    steel: stdMat,
+    rubberTire: stdMat,
+    wood: stdMat,
+    darkLeather: stdMat,
+  } as unknown as Parameters<typeof buildCharacterRig3D>[2];
+
+  // 1. Flagship benchmarks (Investigator & Voss) use genuine 17-bone GPU SkinnedMesh continuous bodies
+  for (const id of ['investigator', 'voss'] as const) {
+    for (const quality of ['performance', 'balanced', 'cinematic'] as const) {
+      const rig = buildCharacterRig3D(id, 1986, stubMats, stubShadowTex, { quality });
+      assert.equal(rig.rigMode, 'skinned_skeleton', `${id} (${quality}) must use skinned_skeleton`);
+      assert.ok(rig.skinnedHandle, `${id} (${quality}) must expose skinnedHandle`);
+      assert.equal(rig.skinnedHandle!.skeleton.bones.length, 17, 'Expected 17 canonical anatomical bones');
+      assert.equal(
+        rig.skinnedHandle!.skinnedMeshes.length,
+        7,
+        'Expected 7 continuous SkinnedMeshes (torso_shoulders, neck, coat_skirt, left/right arm, left/right leg)'
+      );
+      assert.ok(rig.skinnedHandle!.vertexCount > 600, `${id} (${quality}) should have high-fidelity vertex count`);
+
+      // Verify EVERY vertex skinWeight sums to 1.0 ± 1e-3 and zero NaNs in positions/normals/weights
+      for (const sm of rig.skinnedHandle!.skinnedMeshes) {
+        const pos = sm.geometry.attributes.position as THREE.BufferAttribute;
+        const w = sm.geometry.attributes.skinWeight as THREE.BufferAttribute;
+        const idx = sm.geometry.attributes.skinIndex as THREE.BufferAttribute;
+        assert.ok(pos && w && idx, `${sm.name} missing skinning attributes`);
+        for (let i = 0; i < pos.count; i += 1) {
+          assert.ok(
+            Number.isFinite(pos.getX(i)) && Number.isFinite(pos.getY(i)) && Number.isFinite(pos.getZ(i)),
+            `${sm.name} vertex ${i} position NaN`
+          );
+          const sum = w.getX(i) + w.getY(i) + w.getZ(i) + w.getW(i);
+          assert.ok(
+            Math.abs(sum - 1) < 0.001,
+            `${sm.name} vertex ${i} skinWeight sum ${sum} !== 1`
+          );
+          assert.ok(
+            idx.getX(i) < 17 && idx.getY(i) < 17 && idx.getZ(i) < 17 && idx.getW(i) < 17,
+            `${sm.name} vertex ${i} skinIndex out of bounds`
+          );
+        }
+      }
+
+      // Verify articulated 5-digit hands (4 individual fingers + opposed thumb per side)
+      assert.ok(rig.leftElbow.getObjectByName('left_articulated_hand'), 'Missing left 5-digit articulated hand');
+      assert.ok(rig.rightElbow.getObjectByName('right_articulated_hand'), 'Missing right 5-digit articulated hand');
+      assert.ok(rig.leftElbow.getObjectByName('left_finger_index'), 'Missing left index finger');
+      assert.ok(rig.rightElbow.getObjectByName('right_finger_pinky'), 'Missing right pinky finger');
+      assert.ok(rig.rightElbow.getObjectByName('right_thumb_pivot'), 'Missing right opposed thumb');
+
+      rig.skinnedHandle!.dispose();
+      rig.geometriesToDispose.forEach((g) => g.dispose());
+      rig.materialsToDispose.forEach((m) => m.dispose());
+    }
+  }
+
+  // 2. Non-migrated cast honestly retains segmented_procedural fallback pending Investigator/Voss sign-off
+  const marenRig = buildCharacterRig3D('maren', 1986, stubMats, stubShadowTex, { quality: 'balanced' });
+  assert.equal(marenRig.rigMode, 'segmented_procedural', 'Non-migrated cast must retain procedural fallback');
+  assert.equal(marenRig.skinnedHandle, undefined);
+  marenRig.geometriesToDispose.forEach((g) => g.dispose());
+  marenRig.materialsToDispose.forEach((m) => m.dispose());
+
+  // 3. Live animation sync drives actual 17-bone Skeleton transforms during walk, crouch & flashlight aim
+  const invRig = buildCharacterRig3D('investigator', 1986, stubMats, stubShadowTex, { quality: 'cinematic' });
+  const initialKneeRot = invRig.skinnedHandle!.bones.left_knee.rotation.x;
+  const targets = computeInvestigatorTargets({
+    pose: 'walk',
+    stridePhase: 1.4,
+    breathPhase: 0.6,
+    flashlightOn: true,
+    archetype: 'investigator',
+    expression: 'determination',
+    timeSec: 1.0,
+  });
+  for (let i = 0; i < 18; i += 1) {
+    applyMotionTargetsToRig(invRig, targets, 1 / 60, 'right', {
+      showFlashlight: true,
+      flashlightOn: true,
+      showRadio: false,
+    });
+  }
+  assert.notEqual(
+    invRig.skinnedHandle!.bones.left_knee.rotation.x,
+    initialKneeRot,
+    'Live walk animation must drive left_knee SkinnedMesh bone rotation'
+  );
+  assert.ok(
+    Math.abs(invRig.skinnedHandle!.bones.right_shoulder.rotation.x) > 0.05 ||
+      Math.abs(invRig.skinnedHandle!.bones.right_elbow.rotation.x) > 0.05,
+    'Flashlight aim must drive right arm SkinnedMesh bones'
+  );
+  invRig.skinnedHandle!.dispose();
+  invRig.geometriesToDispose.forEach((g) => g.dispose());
+  invRig.materialsToDispose.forEach((m) => m.dispose());
+
+  stdMat.dispose();
+  basicMat.dispose();
+  stubShadowTex.dispose();
+});
+
 console.log(`\nAll ${passed} integrity & logic suites passed.`);
