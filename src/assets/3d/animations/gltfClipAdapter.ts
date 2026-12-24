@@ -1,6 +1,14 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
-import type { CharacterArchetypeId } from '../characters/characterRig';
+import type { GraphicsPreset, YearKey } from '../../../types/game';
+import type { NoirMaterialLibrary } from '../materials/noirMaterials';
+import type { CharacterProportionProfile } from '../characters/characterArtBible';
+import { CHARACTER_MORPH_TARGET_NAMES } from '../characters/stylizedCharacterGeometry';
+import {
+  buildCharacterRig3D,
+  type CharacterArchetypeId,
+  type CharacterRig3D,
+} from '../characters/characterRig';
 import type { LocomotionStateId } from './locomotionBlender';
 
 /**
@@ -182,3 +190,200 @@ export async function loadOptionalGltfCharacter(
     return null;
   }
 }
+
+// ============================================================================
+// v1.54.0 — Unified Procedural & GLB Hybrid Character Asset Provider
+// Single shared contract consumed by BOTH gameplay (`Temporal3DViewport`) and
+// Media Studio (`CharacterStudioViewport`) with guaranteed procedural fallback.
+// ============================================================================
+
+export type CharacterAssetSource = 'procedural_skinned' | 'procedural_legacy' | 'gltf';
+
+export interface CharacterEquipmentSockets {
+  rightHand: THREE.Object3D;
+  leftHand: THREE.Object3D;
+  head: THREE.Object3D;
+  pelvis: THREE.Object3D;
+  back: THREE.Object3D;
+}
+
+export interface CharacterAssetRequest {
+  archetype: CharacterArchetypeId;
+  year: YearKey;
+  mats: NoirMaterialLibrary;
+  contactShadowTex: THREE.Texture;
+  quality?: GraphicsPreset;
+  isEcho?: boolean;
+  castShadow?: boolean;
+  /** Strictly for before/after QA comparison against legacy segmented rigs. */
+  forceProcedural?: boolean;
+  /** Optional runtime overrides for age, physique, limbLength, posture & shoulder slope. */
+  proportionOverrides?: Partial<CharacterProportionProfile>;
+}
+
+export interface UnifiedCharacterAssetHandle {
+  archetype: CharacterArchetypeId;
+  eraYear: YearKey;
+  quality: GraphicsPreset;
+  /** Instant live procedural rig (always available even while optional GLB loads or if it fails). */
+  rig: CharacterRig3D;
+  /** Active asset backend currently driving rendered geometry. */
+  source: CharacterAssetSource;
+  /** Optional loaded GLB/glTF runtime override when verified external asset is registered. */
+  gltfInstance: GltfCharacterInstance | null;
+  /** Active canonical skeleton (17 bones on procedural skinned rigs). */
+  skeleton: THREE.Skeleton | null;
+  /** Active facial morph target names (empty on `performance` tier). */
+  morphTargetNames: readonly string[];
+  /** Unified equipment attachment sockets preserved across procedural and GLB backends. */
+  sockets: CharacterEquipmentSockets;
+  /** Material profile metadata for studio & gameplay parity. */
+  materialProfile: {
+    tier: GraphicsPreset;
+    isEcho: boolean;
+    usesPbrMaps: boolean;
+    anatomyProfile: 'sculptural_v2' | 'baseline_skinned' | 'legacy_procedural';
+  };
+  /** Updates optional glTF mixer when active (procedural motion remains driven by locomotionBlender). */
+  updateGltf: (stateId: LocomotionStateId, dt: number, speedScale?: number) => void;
+  /** Safely disposes both procedural rig GPU resources, skeleton, and any attached glTF instance. */
+  dispose: () => void;
+}
+
+const gltfAttachHooks = new WeakMap<
+  UnifiedCharacterAssetHandle,
+  (inst: GltfCharacterInstance) => boolean
+>();
+
+/**
+ * Synchronously instantiates the authoritative unified character asset using the
+ * procedural 17-bone SkinnedMesh pipeline as an instant, zero-404 baseline/fallback.
+ */
+export function createUnifiedCharacterAsset(
+  req: CharacterAssetRequest
+): UnifiedCharacterAssetHandle {
+  const quality: GraphicsPreset = req.quality ?? 'balanced';
+  const isEcho = req.isEcho ?? req.archetype === 'operator';
+  const rig = buildCharacterRig3D(req.archetype, req.year, req.mats, req.contactShadowTex, {
+    isEcho,
+    castShadow: req.castShadow ?? true,
+    quality,
+    forceProcedural: req.forceProcedural,
+    proportionOverrides: req.proportionOverrides,
+  });
+
+  const baseSource: CharacterAssetSource =
+    rig.rigMode === 'skinned_skeleton' ? 'procedural_skinned' : 'procedural_legacy';
+
+  const anatomyProfile: UnifiedCharacterAssetHandle['materialProfile']['anatomyProfile'] =
+    rig.skinnedHandle?.anatomyProfile ?? 'legacy_procedural';
+
+  const sockets: CharacterEquipmentSockets = {
+    rightHand: rig.rightHandSocket,
+    leftHand: rig.leftHandSocket,
+    head: rig.headGroup,
+    pelvis: rig.pelvis,
+    back: rig.torso,
+  };
+
+  let gltfInstance: GltfCharacterInstance | null = null;
+  let source: CharacterAssetSource = baseSource;
+  let disposed = false;
+
+  const handle: UnifiedCharacterAssetHandle = {
+    archetype: req.archetype,
+    eraYear: req.year,
+    quality,
+    rig,
+    get source() {
+      return source;
+    },
+    get gltfInstance() {
+      return gltfInstance;
+    },
+    skeleton: rig.skinnedHandle?.skeleton ?? null,
+    morphTargetNames: quality === 'performance' ? [] : [...CHARACTER_MORPH_TARGET_NAMES],
+    sockets,
+    materialProfile: {
+      tier: quality,
+      isEcho,
+      usesPbrMaps: quality !== 'performance',
+      anatomyProfile,
+    },
+    updateGltf: (stateId, dt, speedScale = 1) => {
+      if (disposed || !gltfInstance) return;
+      gltfInstance.update(stateId, dt, speedScale);
+    },
+    dispose: () => {
+      if (disposed) return;
+      disposed = true;
+      if (gltfInstance) {
+        gltfInstance.dispose();
+        gltfInstance = null;
+      }
+      rig.skinnedHandle?.dispose();
+      rig.geometriesToDispose.forEach((g) => {
+        try {
+          g.dispose();
+        } catch {
+          // ignore double dispose
+        }
+      });
+      rig.materialsToDispose.forEach((m) => {
+        try {
+          m.dispose();
+        } catch {
+          // ignore double dispose
+        }
+      });
+    },
+  };
+
+  gltfAttachHooks.set(handle, (inst: GltfCharacterInstance) => {
+    if (disposed) {
+      inst.dispose();
+      return false;
+    }
+    if (gltfInstance) gltfInstance.dispose();
+    gltfInstance = inst;
+    source = 'gltf';
+    rig.root.visible = false;
+    return true;
+  });
+
+  return handle;
+}
+
+/**
+ * Attempts to upgrade an existing unified procedural character asset to a verified
+ * hosted GLB/glTF model via the single `loadOptionalGltfCharacter` loader.
+ *
+ * Guarantees reliable procedural fallback: returns `false` (leaving the procedural rig
+ * live and untouched) when the asset registry is empty, the URL fails, or the handle
+ * was disposed before loading completed.
+ */
+export async function tryUpgradeCharacterAssetWithGltf(
+  handle: UnifiedCharacterAssetHandle,
+  options: {
+    assetMap?: Partial<Record<CharacterArchetypeId, string>>;
+    castShadow?: boolean;
+    onAttached?: (inst: GltfCharacterInstance) => void;
+    isCancelled?: () => boolean;
+  } = {}
+): Promise<boolean> {
+  if (options.isCancelled?.()) return false;
+  const inst = await loadOptionalGltfCharacter(handle.archetype, {
+    assetMap: options.assetMap,
+    castShadow: options.castShadow,
+  });
+  if (!inst) return false;
+  if (options.isCancelled?.()) {
+    inst.dispose();
+    return false;
+  }
+  const attach = gltfAttachHooks.get(handle);
+  if (attach && !attach(inst)) return false;
+  options.onAttached?.(inst);
+  return true;
+}
+

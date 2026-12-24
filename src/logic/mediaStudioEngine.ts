@@ -398,6 +398,8 @@ export const CHARACTER_EXPRESSION_OPTIONS: Array<{ id: CharacterExpressionId; la
   { id: 'grief', label: 'Grief' },
   { id: 'determination', label: 'Determination' },
   { id: 'temporal_disorientation', label: 'Disoriented' },
+  { id: 'fatigue', label: 'Fatigue' },
+  { id: 'conversational', label: 'Conversational' },
 ];
 
 export type StudioLightingPresetId =

@@ -18,6 +18,8 @@ export interface CharacterPbrMaterials {
   irisMat: THREE.MeshPhysicalMaterial;
   catchlightMat: THREE.MeshBasicMaterial;
   eyelidMat: THREE.MeshStandardMaterial;
+  mouthCreaseMat: THREE.MeshStandardMaterial;
+  facialHairMat: THREE.MeshStandardMaterial;
   materialsToDispose: THREE.Material[];
 }
 
@@ -494,8 +496,8 @@ export function createCharacterPbrMaterials(
       flatShading: false,
       transparent: isEcho,
       opacity: isEcho ? 0.88 : 1,
-      emissive: isEcho ? 0x2f6c74 : new THREE.Color(spec.skinUndertoneHex).multiplyScalar(0.18),
-      emissiveIntensity: isEcho ? 0.28 : 0.46,
+      emissive: isEcho ? 0x2f6c74 : new THREE.Color(spec.skinUndertoneHex).multiplyScalar(0.14),
+      emissiveIntensity: isEcho ? 0.24 : 0.1,
     })
   );
 
@@ -507,14 +509,14 @@ export function createCharacterPbrMaterials(
       flatShading: false,
       transparent: isEcho,
       opacity: isEcho ? 0.86 : 1,
-      emissive: isEcho ? 0x1e4e54 : new THREE.Color(spec.skinUndertoneHex).multiplyScalar(0.12),
-      emissiveIntensity: isEcho ? 0.22 : 0.36,
+      emissive: isEcho ? 0x1e4e54 : new THREE.Color(spec.skinUndertoneHex).multiplyScalar(0.1),
+      emissiveIntensity: isEcho ? 0.18 : 0.08,
     })
   );
 
   const eyelidMat = track(
     new THREE.MeshStandardMaterial({
-      color: skinShadowColor.clone().lerp(skinColor, 0.48),
+      color: skinShadowColor.clone().lerp(skinColor, 0.35),
       roughness: 0.68,
       metalness: 0.0,
       flatShading: false,
@@ -523,12 +525,42 @@ export function createCharacterPbrMaterials(
 
   const lipMat = track(
     new THREE.MeshStandardMaterial({
-      color: spec.lipHex,
-      roughness: 0.48,
+      color: new THREE.Color(spec.lipHex).multiplyScalar(0.86),
+      roughness: 0.44,
       metalness: 0.0,
       flatShading: false,
       transparent: isEcho,
       opacity: isEcho ? 0.82 : 1,
+    })
+  );
+
+  const mouthCreaseMat = track(
+    new THREE.MeshStandardMaterial({
+      color: new THREE.Color(spec.lipHex).multiplyScalar(0.32),
+      roughness: 0.86,
+      metalness: 0.0,
+      flatShading: false,
+      transparent: isEcho,
+      opacity: isEcho ? 0.72 : 0.92,
+    })
+  );
+
+  const facialHairMat = track(
+    new THREE.MeshStandardMaterial({
+      color:
+        spec.face.facialHair === 'stubble' || spec.face.facialHair === 'weathered_stubble'
+          ? skinShadowColor.clone().lerp(hairBase, spec.face.facialHair === 'weathered_stubble' ? 0.48 : 0.34)
+          : hairBase.clone(),
+      roughness: 0.88,
+      metalness: 0.02,
+      flatShading: false,
+      transparent: spec.face.facialHair === 'stubble' || spec.face.facialHair === 'weathered_stubble',
+      opacity:
+        spec.face.facialHair === 'stubble'
+          ? 0.48
+          : spec.face.facialHair === 'weathered_stubble'
+          ? 0.62
+          : 1,
     })
   );
 
@@ -605,6 +637,8 @@ export function createCharacterPbrMaterials(
     irisMat,
     catchlightMat,
     eyelidMat,
+    mouthCreaseMat,
+    facialHairMat,
     materialsToDispose,
   };
 }

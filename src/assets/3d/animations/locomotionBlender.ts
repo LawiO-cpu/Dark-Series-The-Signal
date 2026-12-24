@@ -6,6 +6,11 @@ import {
   resolveCharacterExpression,
   type CharacterExpressionId,
 } from './facialExpressions';
+import {
+  solveArmAimIK,
+  solveEquipmentGripIK,
+  solveTerrainFootPlantIK,
+} from './characterIK';
 
 export type LocomotionStateId =
   | 'idle'
@@ -306,9 +311,16 @@ export interface CharacterMotionTargets {
   leftShoulderX: number;
   leftShoulderZ: number;
   leftElbowX: number;
+  leftWristX?: number;
+  leftWristZ?: number;
   rightShoulderX: number;
   rightShoulderZ: number;
   rightElbowX: number;
+  rightWristX?: number;
+  rightWristZ?: number;
+  /** Optional 5-digit finger/thumb grip curl overrides [0..1]. */
+  leftGripAlpha?: number;
+  rightGripAlpha?: number;
   scarf1X: number;
   scarf2X: number;
   leftBrowY: number;
@@ -319,6 +331,12 @@ export interface CharacterMotionTargets {
   mouthOpen: number;
   mouthCurve: number;
   eyeSquint: number;
+  browInnerLift?: number;
+  browFurrow?: number;
+  lidDrop?: number;
+  noseSneer?: number;
+  lipPress?: number;
+  mouthSmile?: number;
   hairSwayX: number;
 }
 
@@ -343,9 +361,15 @@ const DEFAULT_TARGETS: CharacterMotionTargets = {
   leftShoulderX: 0.05,
   leftShoulderZ: -0.07,
   leftElbowX: -0.18,
+  leftWristX: 0.02,
+  leftWristZ: 0,
   rightShoulderX: 0.04,
   rightShoulderZ: 0.07,
   rightElbowX: -0.22,
+  rightWristX: 0.03,
+  rightWristZ: 0,
+  leftGripAlpha: 0,
+  rightGripAlpha: 0,
   scarf1X: 0.12,
   scarf2X: 0.18,
   leftBrowY: 0,
@@ -356,6 +380,12 @@ const DEFAULT_TARGETS: CharacterMotionTargets = {
   mouthOpen: 0,
   mouthCurve: 0,
   eyeSquint: 0,
+  browInnerLift: 0,
+  browFurrow: 0,
+  lidDrop: 0,
+  noseSneer: 0,
+  lipPress: 0,
+  mouthSmile: 0,
   hairSwayX: 0,
 };
 
@@ -404,6 +434,9 @@ export function computeInvestigatorTargets(params: {
   breathPhase: number;
   flashlightOn: boolean;
   aimPitchRad?: number;
+  aimYawRad?: number;
+  /** Actual ground speed (m/s) used to prevent low-speed foot sliding & blend walk <-> brisk smoothly. */
+  actualSpeedMps?: number;
   reducedMotion?: boolean;
   anomalyShake?: number;
   tensionLevel?: number;
@@ -412,6 +445,17 @@ export function computeInvestigatorTargets(params: {
   expression?: CharacterExpressionId;
   timeSec?: number;
   anomalyIntensity?: number;
+  /** Optional world-space terrain sample context for left/right foot-plant slope IK. */
+  terrain?: {
+    worldX: number;
+    worldZ: number;
+    groundY: number;
+    facing: 'left' | 'right';
+    roomId: string;
+    weight?: number;
+  };
+  /** Optional bounded local interaction reach target [x, y, z] relative to shoulder center. */
+  interactionTargetLocal?: [number, number, number] | null;
 }): CharacterMotionTargets {
   const {
     pose,
@@ -419,6 +463,8 @@ export function computeInvestigatorTargets(params: {
     breathPhase,
     flashlightOn,
     aimPitchRad = 0,
+    aimYawRad = 0,
+    actualSpeedMps,
     reducedMotion = false,
     anomalyShake = 0,
     tensionLevel = 0,
@@ -427,6 +473,8 @@ export function computeInvestigatorTargets(params: {
     expression,
     timeSec,
     anomalyIntensity = 0,
+    terrain,
+    interactionTargetLocal = null,
   } = params;
 
   const prof = getCharacterPerformanceProfile(archetype);
@@ -454,6 +502,14 @@ export function computeInvestigatorTargets(params: {
   t.mouthOpen = expr.mouthOpen;
   t.mouthCurve = expr.mouthCurve;
   t.eyeSquint = expr.eyeSquint;
+  t.browInnerLift = expr.browInnerLift;
+  t.browFurrow = expr.browFurrow;
+  t.lidDrop = expr.lidDrop;
+  t.noseSneer = expr.noseSneer;
+  t.lipPress = expr.lipPress;
+  t.mouthSmile = expr.mouthSmile;
+  t.eyeYaw = THREE.MathUtils.clamp(t.eyeYaw + expr.gazeYawOffset, -0.28, 0.28);
+  t.eyePitch = THREE.MathUtils.clamp(t.eyePitch + expr.gazePitchOffset, -0.16, 0.16);
   t.hairSwayX = reducedMotion
     ? 0
     : pose === 'brisk'
@@ -467,88 +523,152 @@ export function computeInvestigatorTargets(params: {
   const shift = reducedMotion ? 0 : Math.sin(breathPhase * 0.42) * prof.weightShiftScale;
   const tensionShoulders = clampedTension * 0.045;
 
+  const applyTerrainIK = (defaultWeight = 1.0) => {
+    if (!terrain) return;
+    const ik = solveTerrainFootPlantIK({
+      worldX: terrain.worldX,
+      worldZ: terrain.worldZ,
+      groundY: terrain.groundY,
+      facing: terrain.facing,
+      roomId: terrain.roomId,
+      leftHipX: t.leftHipX,
+      leftKneeX: t.leftKneeX,
+      leftAnkleX: t.leftAnkleX,
+      rightHipX: t.rightHipX,
+      rightKneeX: t.rightKneeX,
+      rightAnkleX: t.rightAnkleX,
+      basePelvisY: t.pelvisY,
+      weight: terrain.weight ?? defaultWeight,
+    });
+    t.pelvisY = THREE.MathUtils.clamp(t.pelvisY + ik.pelvisYOffset, 0.38, 0.8);
+    t.leftHipX = ik.leftHipX;
+    t.leftKneeX = ik.leftKneeX;
+    t.leftAnkleX = ik.leftAnkleX;
+    t.rightHipX = ik.rightHipX;
+    t.rightKneeX = ik.rightKneeX;
+    t.rightAnkleX = ik.rightAnkleX;
+  };
+
   // Map machine state to active target if present (keeps legacy pose-only callers 100% compatible)
   const activeState = locomotionState?.currentState;
   const isAnticipating = activeState === 'anticipate' && !reducedMotion;
 
   if (pose === 'walk' || pose === 'brisk') {
-    const isBrisk = pose === 'brisk';
-    const swingAmp = (isBrisk ? 0.62 : 0.44) * prof.strideAmpScale;
-    const armAmp = (isBrisk ? 0.54 : 0.36) * prof.strideAmpScale;
+    const resolvedSpeed =
+      typeof actualSpeedMps === 'number'
+        ? Math.max(0, actualSpeedMps)
+        : pose === 'brisk'
+        ? 4.6
+        : 2.6;
+    // Continuous walk<->brisk blend prevents abrupt pose popping at speed threshold
+    const briskBlend =
+      pose === 'brisk'
+        ? Math.max(0.65, THREE.MathUtils.clamp((resolvedSpeed - 2.6) / 1.8, 0, 1))
+        : THREE.MathUtils.clamp((resolvedSpeed - 2.8) / 1.8, 0, 0.65);
+    // Low-speed amplitude taper eliminates foot sliding during accel / decel stops
+    const speedT = THREE.MathUtils.clamp((resolvedSpeed - 0.08) / 1.35, 0.25, 1.0);
+    const smoothSpeedAmp = speedT * speedT * (3 - 2 * speedT);
+
+    const swingAmp = THREE.MathUtils.lerp(0.44, 0.62, briskBlend) * prof.strideAmpScale * smoothSpeedAmp;
+    const armAmp = THREE.MathUtils.lerp(0.36, 0.54, briskBlend) * prof.strideAmpScale * smoothSpeedAmp;
+    const kneeAmp = THREE.MathUtils.lerp(0.38, 0.56, briskBlend) * smoothSpeedAmp;
     const s = Math.sin(stridePhase);
     const c = Math.cos(stridePhase);
+    const strideBounce = Math.abs(s) * THREE.MathUtils.lerp(0.012, 0.022, briskBlend) * smoothSpeedAmp;
 
     // Opposite pelvis yaw vs torso twist for natural human contrapposto
-    t.pelvisYaw = s * (isBrisk ? 0.1 : 0.065);
-    t.torsoYaw = -s * (isBrisk ? 0.12 : 0.075);
-    t.pelvisX = s * (isBrisk ? 0.018 : 0.012);
+    t.pelvisYaw = s * THREE.MathUtils.lerp(0.065, 0.1, briskBlend) * smoothSpeedAmp;
+    t.torsoYaw = -s * THREE.MathUtils.lerp(0.075, 0.12, briskBlend) * smoothSpeedAmp;
+    t.pelvisX = s * THREE.MathUtils.lerp(0.012, 0.018, briskBlend) * smoothSpeedAmp;
 
     t.torsoPitch =
-      (isBrisk ? 0.16 : 0.08) + prof.postureLean + (isAnticipating ? 0.075 : 0);
-    t.torsoRoll = s * (isBrisk ? 0.045 : 0.028);
-    t.coatHemX = (isBrisk ? 0.24 : 0.13) + Math.abs(c) * 0.08 * prof.coatFlareScale;
+      THREE.MathUtils.lerp(0.08, 0.16, briskBlend) * (0.65 + 0.35 * smoothSpeedAmp) +
+      prof.postureLean +
+      (isAnticipating ? 0.075 : 0);
+    t.torsoRoll = s * THREE.MathUtils.lerp(0.028, 0.045, briskBlend) * smoothSpeedAmp;
+    t.coatHemX =
+      THREE.MathUtils.lerp(0.13, 0.24, briskBlend) * smoothSpeedAmp +
+      Math.abs(c) * 0.08 * prof.coatFlareScale * smoothSpeedAmp;
 
-    t.headPitch = -0.035 + prof.headTilt + breath * 0.018;
-    t.headYaw = s * -0.04;
-    t.eyeYaw = THREE.MathUtils.clamp(t.headYaw * -0.5, -0.22, 0.22);
+    t.headPitch = -0.035 + prof.headTilt + breath * 0.018 - briskBlend * 0.02;
+    t.headYaw = s * -0.04 * smoothSpeedAmp;
+    t.eyeYaw = THREE.MathUtils.clamp(t.headYaw * -0.5 + aimYawRad * 0.22, -0.22, 0.22);
 
     t.leftHipX = -s * swingAmp;
     t.rightHipX = s * swingAmp;
     // Knee lifts cleanly during swing phase; near-straightened during stance phase
-    t.leftKneeX = Math.max(0.05, -c * (isBrisk ? 0.56 : 0.38) + (s > 0 ? 0.05 : 0));
-    t.rightKneeX = Math.max(0.05, c * (isBrisk ? 0.56 : 0.38) + (s < 0 ? 0.05 : 0));
+    t.leftKneeX = Math.max(0.045, -c * kneeAmp + (s > 0 ? 0.05 : 0));
+    t.rightKneeX = Math.max(0.045, c * kneeAmp + (s < 0 ? 0.05 : 0));
 
     // Believable ankle heel-strike (dorsiflex) & toe-off (plantarflex) compensation
-    t.leftAnkleX = THREE.MathUtils.clamp(-(t.leftHipX + t.leftKneeX * 0.65) + Math.max(0, c) * 0.18, -0.45, 0.42);
-    t.rightAnkleX = THREE.MathUtils.clamp(-(t.rightHipX + t.rightKneeX * 0.65) + Math.max(0, -c) * 0.18, -0.45, 0.42);
+    t.leftAnkleX = THREE.MathUtils.clamp(-(t.leftHipX + t.leftKneeX * 0.65) + Math.max(0, c) * 0.18 * smoothSpeedAmp, -0.45, 0.42);
+    t.rightAnkleX = THREE.MathUtils.clamp(-(t.rightHipX + t.rightKneeX * 0.65) + Math.max(0, -c) * 0.18 * smoothSpeedAmp, -0.45, 0.42);
 
-    // Compute exact ground-planted pelvis height (eliminates float & sink!)
-    t.pelvisY = computeFootPlantPelvisY(t) + (isAnticipating ? -0.018 : 0);
+    // Compute exact ground-planted pelvis height + subtle double-frequency stride bounce
+    t.pelvisY = computeFootPlantPelvisY(t) + strideBounce * 0.45 + (isAnticipating ? -0.018 : 0);
+    applyTerrainIK(0.65);
 
     t.leftShoulderX = s * armAmp;
     t.leftShoulderZ = -prof.shoulderGuard * 0.85;
-    t.leftElbowX = -0.32 - Math.max(0, s) * 0.25;
+    t.leftElbowX = -0.28 - Math.max(0, s) * 0.25 * smoothSpeedAmp;
+    t.leftWristX = THREE.MathUtils.clamp(-t.leftElbowX * 0.14, -0.22, 0.22);
 
     if (flashlightOn) {
-      const clampedAim = THREE.MathUtils.clamp(aimPitchRad, -0.58, 0.52);
-      // Natural bent-elbow detective grip aimed along forward horizon + aim pitch
-      t.rightShoulderX = -0.66 - clampedAim * 0.62 + s * 0.045;
-      t.rightShoulderZ = -0.06;
-      t.rightElbowX = -0.82 - clampedAim * 0.32 + Math.abs(c) * 0.03;
+      const aim = solveArmAimIK({
+        aimPitchRad,
+        aimYawRad,
+        torsoPitchRad: t.torsoPitch,
+        strideBob: c * smoothSpeedAmp,
+      });
+      t.rightShoulderX = aim.shoulderX;
+      t.rightShoulderZ = aim.shoulderZ;
+      t.rightElbowX = aim.elbowX;
+      t.rightWristX = aim.wristX;
+      t.rightGripAlpha = 0.98;
     } else {
       t.rightShoulderX = -s * armAmp;
       t.rightShoulderZ = prof.shoulderGuard * 0.85;
-      t.rightElbowX = -0.3 - Math.max(0, -s) * 0.25;
+      t.rightElbowX = -0.26 - Math.max(0, -s) * 0.25 * smoothSpeedAmp;
+      t.rightWristX = THREE.MathUtils.clamp(-t.rightElbowX * 0.14, -0.22, 0.22);
     }
 
-    t.scarf1X = (isBrisk ? 0.62 : 0.38) + Math.abs(c) * 0.16;
-    t.scarf2X = (isBrisk ? 0.55 : 0.32) + Math.sin(stridePhase * 1.4) * 0.18;
+    t.scarf1X = THREE.MathUtils.lerp(0.38, 0.62, briskBlend) * smoothSpeedAmp + Math.abs(c) * 0.16;
+    t.scarf2X = THREE.MathUtils.lerp(0.32, 0.55, briskBlend) * smoothSpeedAmp + Math.sin(stridePhase * 1.4) * 0.18;
     return t;
   }
 
   if (pose === 'turn') {
+    const turnWave = reducedMotion ? 0 : Math.sin((locomotionState?.stateTime ?? 0.06) * Math.PI * 6.5);
     t.torsoPitch = 0.06;
-    t.torsoRoll = 0.075;
+    t.torsoRoll = 0.075 * (0.7 + 0.3 * Math.abs(turnWave));
     t.torsoYaw = 0.16;
-    t.pelvisYaw = 0.06;
-    t.coatHemX = 0.18 * prof.coatFlareScale;
-    t.headYaw = 0.22;
-    t.eyeYaw = 0.16;
-    t.leftHipX = -0.14;
-    t.leftKneeX = 0.22;
-    t.leftAnkleX = -0.08;
-    t.rightHipX = 0.14;
-    t.rightKneeX = 0.14;
+    t.pelvisYaw = 0.08;
+    t.pelvisX = turnWave * 0.014;
+    t.coatHemX = 0.2 * prof.coatFlareScale;
+    t.headYaw = 0.24;
+    t.eyeYaw = 0.18;
+    // Pivot weight transfer & slight heel lift during in-place turn
+    t.leftHipX = -0.14 - turnWave * 0.05;
+    t.leftKneeX = 0.24 + Math.max(0, turnWave) * 0.1;
+    t.leftAnkleX = -0.09;
+    t.rightHipX = 0.12 + turnWave * 0.05;
+    t.rightKneeX = 0.16 + Math.max(0, -turnWave) * 0.1;
     t.rightAnkleX = -0.12;
     t.pelvisY = computeFootPlantPelvisY(t);
+    applyTerrainIK(0.85);
     if (flashlightOn) {
-      const clampedAim = THREE.MathUtils.clamp(aimPitchRad, -0.58, 0.52);
-      t.rightShoulderX = -0.68 - clampedAim * 0.6;
-      t.rightShoulderZ = -0.06;
-      t.rightElbowX = -0.82 - clampedAim * 0.3;
+      const aim = solveArmAimIK({ aimPitchRad, aimYawRad, torsoPitchRad: t.torsoPitch });
+      t.rightShoulderX = aim.shoulderX;
+      t.rightShoulderZ = aim.shoulderZ;
+      t.rightElbowX = aim.elbowX;
+      t.rightWristX = aim.wristX;
+      t.rightGripAlpha = 0.96;
     } else {
       t.rightShoulderX = -0.18;
+      t.rightElbowX = -0.34;
     }
+    t.leftShoulderX = 0.12;
+    t.leftElbowX = -0.36;
     t.scarf1X = 0.28;
     t.scarf2X = 0.32;
     return t;
@@ -565,12 +685,20 @@ export function computeInvestigatorTargets(params: {
     t.rightKneeX = 1.18;
     t.rightAnkleX = -0.35;
     t.pelvisY = Math.min(0.47, computeFootPlantPelvisY(t));
+    applyTerrainIK(0.5);
     t.leftShoulderX = 0.22;
     t.leftElbowX = -0.48;
-    const crouchAim = THREE.MathUtils.clamp(aimPitchRad, -0.62, 0.38);
-    t.rightShoulderX = -0.64 - crouchAim * 0.48;
-    t.rightShoulderZ = -0.05;
-    t.rightElbowX = -0.78 - crouchAim * 0.25;
+    const aim = solveArmAimIK({
+      aimPitchRad: THREE.MathUtils.clamp(aimPitchRad, -0.62, 0.38),
+      aimYawRad,
+      torsoPitchRad: t.torsoPitch,
+      isCrouching: true,
+    });
+    t.rightShoulderX = aim.shoulderX;
+    t.rightShoulderZ = aim.shoulderZ;
+    t.rightElbowX = aim.elbowX;
+    t.rightWristX = aim.wristX;
+    t.rightGripAlpha = flashlightOn ? 0.96 : 0.2;
     t.scarf1X = 0.45;
     t.scarf2X = 0.35;
     return t;
@@ -589,10 +717,14 @@ export function computeInvestigatorTargets(params: {
     t.rightKneeX = 0.72;
     t.rightAnkleX = -0.22;
     t.pelvisY = computeFootPlantPelvisY(t);
-    t.rightShoulderX = -1.08;
-    t.rightElbowX = -0.18;
-    t.leftShoulderX = 0.24;
-    t.leftElbowX = -0.25;
+    applyTerrainIK(0.7);
+    const grip = solveEquipmentGripIK({
+      equipment: 'pickup',
+      breathPhase,
+      reducedMotion,
+      interactionTargetLocal,
+    });
+    Object.assign(t, grip);
     return t;
   }
 
@@ -608,17 +740,24 @@ export function computeInvestigatorTargets(params: {
     t.rightKneeX = 0.12;
     t.rightAnkleX = -0.14;
     t.pelvisY = computeFootPlantPelvisY(t);
-    const inspectAim = THREE.MathUtils.clamp(aimPitchRad, -0.58, 0.4);
-    t.rightShoulderX = -0.72 - inspectAim * 0.42;
-    t.rightShoulderZ = -0.06;
-    t.rightElbowX = -0.74 - inspectAim * 0.22;
+    applyTerrainIK(1.0);
+    const aim = solveArmAimIK({
+      aimPitchRad: THREE.MathUtils.clamp(aimPitchRad, -0.58, 0.4),
+      aimYawRad,
+      torsoPitchRad: t.torsoPitch,
+    });
+    t.rightShoulderX = aim.shoulderX - 0.04;
+    t.rightShoulderZ = aim.shoulderZ;
+    t.rightElbowX = aim.elbowX + 0.08;
+    t.rightWristX = aim.wristX;
     t.leftShoulderX = -0.18;
     t.leftElbowX = -0.48;
+    t.rightGripAlpha = flashlightOn ? 0.96 : 0.4;
     return t;
   }
 
   if (pose === 'operate') {
-    // Alternating two-handed console/machinery dial & switch operation
+    // Alternating two-handed console/machinery dial & switch operation with optional reach target
     const opWave = reducedMotion ? 0 : Math.sin(breathPhase * 2.2);
     t.torsoPitch = 0.14;
     t.torsoYaw = opWave * 0.06;
@@ -632,26 +771,25 @@ export function computeInvestigatorTargets(params: {
     t.rightKneeX = 0.1;
     t.rightAnkleX = -0.12;
     t.pelvisY = computeFootPlantPelvisY(t);
-    t.rightShoulderX = -0.98 + opWave * 0.12;
-    t.rightShoulderZ = -0.12;
-    t.rightElbowX = -0.58 - opWave * 0.16;
-    t.leftShoulderX = -0.78 - opWave * 0.1;
-    t.leftShoulderZ = 0.12;
-    t.leftElbowX = -0.72 + opWave * 0.14;
+    applyTerrainIK(1.0);
+    const grip = solveEquipmentGripIK({
+      equipment: 'operate',
+      breathPhase,
+      reducedMotion,
+      interactionTargetLocal,
+    });
+    Object.assign(t, grip);
     return t;
   }
 
   if (pose === 'present_evidence') {
     t.pelvisY = 0.715 + breath * 0.005;
+    applyTerrainIK(1.0);
     t.torsoPitch = 0.08;
     t.torsoYaw = -0.08;
     t.headPitch = 0.05;
     t.headYaw = 0.04;
-    t.rightShoulderX = -1.16;
-    t.rightShoulderZ = -0.12;
-    t.rightElbowX = -0.34;
-    t.leftShoulderX = -0.22;
-    t.leftElbowX = -0.58;
+    Object.assign(t, solveEquipmentGripIK({ equipment: 'evidence', breathPhase, reducedMotion }));
     return t;
   }
 
@@ -666,8 +804,10 @@ export function computeInvestigatorTargets(params: {
     t.leftShoulderX = -0.52;
     t.leftShoulderZ = 0.16;
     t.leftElbowX = -0.95;
+    t.leftWristX = 0.12;
     t.rightShoulderX = 0.04;
     t.rightElbowX = -0.28;
+    applyTerrainIK(1.0);
     return t;
   }
 
@@ -677,13 +817,8 @@ export function computeInvestigatorTargets(params: {
     t.headPitch = 0.12;
     t.headYaw = 0.12;
     t.eyePitch = 0.08;
-    t.rightShoulderX = -1.24;
-    t.rightShoulderZ = -0.18;
-    t.rightElbowX = -1.18;
-    // Left hand poised at tuning knob
-    t.leftShoulderX = -0.68;
-    t.leftShoulderZ = 0.24;
-    t.leftElbowX = -1.04;
+    Object.assign(t, solveEquipmentGripIK({ equipment: 'radio', breathPhase, reducedMotion }));
+    applyTerrainIK(1.0);
     return t;
   }
 
@@ -692,28 +827,53 @@ export function computeInvestigatorTargets(params: {
     t.torsoPitch = 0.04;
     t.headPitch = 0.05 + THREE.MathUtils.clamp(aimPitchRad * 0.45, -0.25, 0.25);
     t.headYaw = 0.06;
-    t.rightShoulderX = -1.26 + THREE.MathUtils.clamp(aimPitchRad * 0.5, -0.35, 0.35);
-    t.rightShoulderZ = -0.16;
-    t.rightElbowX = -1.15;
-    t.leftShoulderX = -1.12;
-    t.leftShoulderZ = 0.18;
-    t.leftElbowX = -1.08;
+    Object.assign(t, solveEquipmentGripIK({ equipment: 'camera', aimPitchRad, breathPhase, reducedMotion }));
+    applyTerrainIK(1.0);
     return t;
   }
 
   if (pose === 'notebook') {
-    const write = reducedMotion ? 0 : Math.sin(breathPhase * 3.1) * 0.05;
     t.pelvisY = 0.715 + breath * 0.005;
     t.torsoPitch = 0.09;
     t.headPitch = 0.24;
     t.headYaw = 0.04;
     t.eyePitch = 0.12;
-    t.rightShoulderX = -0.82 + write;
-    t.rightShoulderZ = -0.14;
-    t.rightElbowX = -0.96 - write * 0.8;
-    t.leftShoulderX = -0.74;
-    t.leftShoulderZ = 0.14;
-    t.leftElbowX = -0.88;
+    Object.assign(t, solveEquipmentGripIK({ equipment: 'notebook', breathPhase, reducedMotion }));
+    applyTerrainIK(1.0);
+    return t;
+  }
+
+  // Dedicated calm conversational player stance when dialogue overlay is open
+  if (activeState === 'converse') {
+    const convWave = reducedMotion ? 0 : Math.sin(breathPhase * 1.15);
+    t.pelvisX = shift * 0.014;
+    t.pelvisYaw = shift * 0.025;
+    t.torsoRoll = -shift * 0.015;
+    t.torsoPitch = prof.postureLean + breath * 0.012;
+    t.headPitch = prof.headTilt + convWave * 0.028;
+    t.headYaw = convWave * 0.05;
+    t.leftKneeX = 0.05 + Math.max(0, shift) * 0.06;
+    t.rightKneeX = 0.05 + Math.max(0, -shift) * 0.06;
+    t.leftAnkleX = -t.leftKneeX * 0.5;
+    t.rightAnkleX = -t.rightKneeX * 0.5;
+    t.pelvisY = computeFootPlantPelvisY(t) + breath * 0.006;
+    applyTerrainIK(1.0);
+    t.leftShoulderX = -0.26 + convWave * 0.04;
+    t.leftShoulderZ = -0.06;
+    t.leftElbowX = -0.56;
+    t.leftWristX = 0.08;
+    if (flashlightOn) {
+      const aim = solveArmAimIK({ aimPitchRad, aimYawRad, torsoPitchRad: t.torsoPitch });
+      t.rightShoulderX = aim.shoulderX;
+      t.rightShoulderZ = aim.shoulderZ;
+      t.rightElbowX = aim.elbowX;
+      t.rightWristX = aim.wristX;
+      t.rightGripAlpha = 0.96;
+    } else {
+      t.rightShoulderX = -0.22 - convWave * 0.05;
+      t.rightElbowX = -0.52;
+      t.rightWristX = 0.06;
+    }
     return t;
   }
 
@@ -738,6 +898,7 @@ export function computeInvestigatorTargets(params: {
   t.leftAnkleX = -t.leftKneeX * 0.5;
   t.rightAnkleX = -t.rightKneeX * 0.5;
   t.pelvisY = computeFootPlantPelvisY(t) + breath * 0.008 - stopWave * 0.018;
+  applyTerrainIK(1.0);
 
   const idleAimClamped = THREE.MathUtils.clamp(aimPitchRad, -0.58, 0.52);
   t.headPitch =
@@ -750,7 +911,7 @@ export function computeInvestigatorTargets(params: {
       ? 0
       : anomalyShake * 0.22 +
         (isNervous ? Math.sin(breathPhase * 1.35) * 0.1 : Math.sin(breathPhase * 0.34) * 0.045);
-  t.eyeYaw = reducedMotion ? 0 : THREE.MathUtils.clamp(Math.sin(breathPhase * 0.52) * 0.08, -0.22, 0.22);
+  t.eyeYaw = reducedMotion ? 0 : THREE.MathUtils.clamp(Math.sin(breathPhase * 0.52) * 0.08 + aimYawRad * 0.28, -0.22, 0.22);
   if (flashlightOn) {
     t.eyePitch = THREE.MathUtils.clamp(-idleAimClamped * 0.28, -0.14, 0.14);
   }
@@ -758,14 +919,24 @@ export function computeInvestigatorTargets(params: {
   t.leftShoulderX = 0.06 + breath * 0.028 - tensionShoulders * 1.6;
   t.leftShoulderZ = -prof.shoulderGuard - tensionShoulders * 0.4;
   t.leftElbowX = -0.2 - tensionShoulders * 3.8;
+  t.leftWristX = THREE.MathUtils.clamp(-t.leftElbowX * 0.12, -0.2, 0.2);
 
   if (flashlightOn) {
-    t.rightShoulderX = -0.68 - idleAimClamped * 0.62 + breath * 0.012;
-    t.rightShoulderZ = -0.06;
-    t.rightElbowX = -0.84 - idleAimClamped * 0.32 - breath * 0.01;
+    const aim = solveArmAimIK({
+      aimPitchRad: idleAimClamped,
+      aimYawRad,
+      torsoPitchRad: t.torsoPitch,
+      strideBob: breath * 0.25,
+    });
+    t.rightShoulderX = aim.shoulderX;
+    t.rightShoulderZ = aim.shoulderZ;
+    t.rightElbowX = aim.elbowX;
+    t.rightWristX = aim.wristX;
+    t.rightGripAlpha = 0.98;
   } else {
     t.rightShoulderX = 0.05 - breath * 0.02 - tensionShoulders * 1.2;
     t.rightElbowX = -0.22 - tensionShoulders * 3.2;
+    t.rightWristX = THREE.MathUtils.clamp(-t.rightElbowX * 0.12, -0.2, 0.2);
   }
 
   t.scarf1X = 0.14 + (reducedMotion ? 0 : Math.sin(breathPhase * 0.85) * 0.06) + stopWave * 0.14;
@@ -906,6 +1077,9 @@ export function computeNpcTargets(params: {
   expression?: CharacterExpressionId;
   timeSec?: number;
   anomalyIntensity?: number;
+  /** Optional: raises forearm naturally when NPC is carrying or aiming a held studio/scene prop. */
+  holdingProp?: boolean;
+  flashlightOn?: boolean;
 }): CharacterMotionTargets {
   const {
     emote,
@@ -924,6 +1098,8 @@ export function computeNpcTargets(params: {
     expression,
     timeSec,
     anomalyIntensity = 0,
+    holdingProp = false,
+    flashlightOn = false,
   } = params;
   const prof = getCharacterPerformanceProfile(archetype);
   const t: CharacterMotionTargets = { ...DEFAULT_TARGETS };
@@ -952,6 +1128,12 @@ export function computeNpcTargets(params: {
   t.mouthOpen = expr.mouthOpen;
   t.mouthCurve = expr.mouthCurve;
   t.eyeSquint = expr.eyeSquint;
+  t.browInnerLift = expr.browInnerLift;
+  t.browFurrow = expr.browFurrow;
+  t.lidDrop = expr.lidDrop;
+  t.noseSneer = expr.noseSneer;
+  t.lipPress = expr.lipPress;
+  t.mouthSmile = expr.mouthSmile;
   t.hairSwayX = reducedMotion ? 0 : Math.sin((timeSec ?? breathPhase) * 0.9) * (isEcho ? 0.032 : 0.01);
 
   const breath = reducedMotion ? 0 : Math.sin(breathPhase);
@@ -967,8 +1149,8 @@ export function computeNpcTargets(params: {
   t.torsoPitch = prof.postureLean + expr.torsoPitchBias + breath * 0.012;
   t.headYaw = clampedYaw;
   t.headPitch = prof.headTilt + expr.headPitchBias + clampedPitch;
-  t.eyeYaw = THREE.MathUtils.clamp(clampedYaw * 0.55, -0.28, 0.28);
-  t.eyePitch = THREE.MathUtils.clamp(clampedPitch * 0.65, -0.16, 0.16);
+  t.eyeYaw = THREE.MathUtils.clamp(clampedYaw * 0.55 + expr.gazeYawOffset, -0.28, 0.28);
+  t.eyePitch = THREE.MathUtils.clamp(clampedPitch * 0.65 + expr.gazePitchOffset, -0.16, 0.16);
   t.leftKneeX = 0.04 + Math.max(0, shift) * 0.06;
   t.rightKneeX = 0.04 + Math.max(0, -shift) * 0.06;
   t.leftAnkleX = -t.leftKneeX * 0.5;
@@ -1084,6 +1266,18 @@ export function computeNpcTargets(params: {
     }
   }
 
+  if (holdingProp && !isTalking && evidenceReaction === null && emote === 'idle') {
+    if (flashlightOn) {
+      t.rightShoulderX = -0.58 + breath * 0.015;
+      t.rightShoulderZ = -0.04;
+      t.rightElbowX = -0.84;
+    } else {
+      t.rightShoulderX = -0.34 + breath * 0.012;
+      t.rightShoulderZ = -0.02;
+      t.rightElbowX = -0.78;
+    }
+  }
+
   if (secondCycleActive && !isTalking && evidenceReaction === null) {
     t.headYaw = THREE.MathUtils.clamp(t.headYaw + 0.08, -0.48, 0.48);
   }
@@ -1195,10 +1389,22 @@ export function applyMotionTargetsToRig(
   rig.leftShoulder.rotation.x = THREE.MathUtils.damp(rig.leftShoulder.rotation.x, targets.leftShoulderX, lambdaBody, safeDt);
   rig.leftShoulder.rotation.z = THREE.MathUtils.damp(rig.leftShoulder.rotation.z, targets.leftShoulderZ, lambdaBody, safeDt);
   rig.leftElbow.rotation.x = THREE.MathUtils.damp(rig.leftElbow.rotation.x, targets.leftElbowX, lambdaBody, safeDt);
+  if (rig.leftWrist) {
+    const lwx = THREE.MathUtils.clamp(targets.leftWristX ?? -targets.leftElbowX * 0.14, -0.36, 0.38);
+    const lwz = THREE.MathUtils.clamp(targets.leftWristZ ?? 0, -0.28, 0.28);
+    rig.leftWrist.rotation.x = THREE.MathUtils.damp(rig.leftWrist.rotation.x, lwx, lambdaLimbs, safeDt);
+    rig.leftWrist.rotation.z = THREE.MathUtils.damp(rig.leftWrist.rotation.z, lwz, lambdaLimbs, safeDt);
+  }
 
   rig.rightShoulder.rotation.x = THREE.MathUtils.damp(rig.rightShoulder.rotation.x, targets.rightShoulderX, lambdaBody, safeDt);
   rig.rightShoulder.rotation.z = THREE.MathUtils.damp(rig.rightShoulder.rotation.z, targets.rightShoulderZ, lambdaBody, safeDt);
   rig.rightElbow.rotation.x = THREE.MathUtils.damp(rig.rightElbow.rotation.x, targets.rightElbowX, lambdaBody, safeDt);
+  if (rig.rightWrist) {
+    const rwx = THREE.MathUtils.clamp(targets.rightWristX ?? -targets.rightElbowX * 0.14, -0.36, 0.38);
+    const rwz = THREE.MathUtils.clamp(targets.rightWristZ ?? 0, -0.28, 0.28);
+    rig.rightWrist.rotation.x = THREE.MathUtils.damp(rig.rightWrist.rotation.x, rwx, lambdaLimbs, safeDt);
+    rig.rightWrist.rotation.z = THREE.MathUtils.damp(rig.rightWrist.rotation.z, rwz, lambdaLimbs, safeDt);
+  }
 
   rig.scarfSeg1.rotation.x = THREE.MathUtils.damp(rig.scarfSeg1.rotation.x, targets.scarf1X, 8.2, safeDt);
   rig.scarfSeg2.rotation.x = THREE.MathUtils.damp(rig.scarfSeg2.rotation.x, targets.scarf2X, 6.8, safeDt);
@@ -1231,26 +1437,32 @@ export function applyMotionTargetsToRig(
     safeDt
   );
 
-  const lidScale = THREE.MathUtils.clamp(
-    Math.max(targets.blinkClose, targets.eyeSquint * 0.32),
-    0.08,
-    1.08
-  );
-  const lidY = 0.16 - (lidScale - 0.08) * 0.011;
+  const lidBase = Math.max(targets.blinkClose, (targets.lidDrop ?? 0) * 0.72, targets.eyeSquint * 0.34);
+  const lidScale = THREE.MathUtils.clamp(0.2 + lidBase * 0.92, 0.2, 1.12);
+  const lidY = 0.159 - (lidScale - 0.2) * 0.011;
   rig.leftEyelid.scale.y = THREE.MathUtils.damp(rig.leftEyelid.scale.y, lidScale, lambdaBlink, safeDt);
   rig.rightEyelid.scale.y = THREE.MathUtils.damp(rig.rightEyelid.scale.y, lidScale, lambdaBlink, safeDt);
   rig.leftEyelid.position.y = THREE.MathUtils.damp(rig.leftEyelid.position.y, lidY, lambdaBlink, safeDt);
   rig.rightEyelid.position.y = THREE.MathUtils.damp(rig.rightEyelid.position.y, lidY, lambdaBlink, safeDt);
 
+  if (rig.leftLowerLid && rig.rightLowerLid) {
+    const lowerScale = THREE.MathUtils.clamp(0.22 + targets.eyeSquint * 0.38 + (targets.mouthSmile ?? 0) * 0.16, 0.22, 0.68);
+    const lowerY = 0.144 + (lowerScale - 0.22) * 0.008;
+    rig.leftLowerLid.scale.y = THREE.MathUtils.damp(rig.leftLowerLid.scale.y, lowerScale, lambdaFace, safeDt);
+    rig.rightLowerLid.scale.y = THREE.MathUtils.damp(rig.rightLowerLid.scale.y, lowerScale, lambdaFace, safeDt);
+    rig.leftLowerLid.position.y = THREE.MathUtils.damp(rig.leftLowerLid.position.y, lowerY, lambdaFace, safeDt);
+    rig.rightLowerLid.position.y = THREE.MathUtils.damp(rig.rightLowerLid.position.y, lowerY, lambdaFace, safeDt);
+  }
+
   rig.mouthLine.scale.y = THREE.MathUtils.damp(
     rig.mouthLine.scale.y,
-    1 + targets.mouthOpen * 1.45,
+    1 + targets.mouthOpen * 1.25 - (targets.lipPress ?? 0) * 0.2,
     16,
     safeDt
   );
   rig.mouthLine.position.y = THREE.MathUtils.damp(
     rig.mouthLine.position.y,
-    rig.baseMouthY + targets.mouthCurve * 0.0035,
+    rig.baseMouthY + targets.mouthCurve * 0.0032,
     12,
     safeDt
   );
@@ -1261,7 +1473,7 @@ export function applyMotionTargetsToRig(
     safeDt
   );
 
-  // Drive GPU facial morph targets on Balanced & Cinematic sculpted head meshes
+  // Drive all 10 GPU facial morph targets on Balanced & Cinematic sculpted head meshes
   const morphMesh = rig.headMorphMesh;
   if (morphMesh?.morphTargetDictionary && morphMesh.morphTargetInfluences) {
     const dict = morphMesh.morphTargetDictionary;
@@ -1276,27 +1488,43 @@ export function applyMotionTargetsToRig(
     dampMorph('brow_raise', (targets.leftBrowY + targets.rightBrowY) * 45, lambdaFace);
     dampMorph(
       'brow_furrow',
-      Math.max(0, targets.leftBrowTilt * -2.2, targets.rightBrowTilt * 2.2) + targets.eyeSquint * 0.45,
+      targets.browFurrow !== undefined
+        ? targets.browFurrow
+        : Math.max(0, targets.leftBrowTilt * -2.2, targets.rightBrowTilt * 2.2) + targets.eyeSquint * 0.45,
       lambdaFace
     );
     dampMorph(
       'cheek_squint',
-      targets.eyeSquint * 0.75 + Math.max(0, targets.mouthCurve) * 0.55,
+      targets.eyeSquint * 0.72 + Math.max(0, targets.mouthCurve) * 0.52,
       lambdaFace
     );
     dampMorph('jaw_open', targets.mouthOpen, 16);
     dampMorph('mouth_frown', Math.max(0, -targets.mouthCurve) * 0.85, 12);
+    dampMorph('mouth_smile', targets.mouthSmile ?? Math.max(0, targets.mouthCurve) * 0.75, 12);
+    dampMorph('brow_concern', targets.browInnerLift ?? 0, lambdaFace);
+    dampMorph('lid_close', Math.max(targets.blinkClose, targets.lidDrop ?? 0), lambdaBlink);
+    dampMorph('nose_sneer', targets.noseSneer ?? 0, lambdaFace);
+    dampMorph('lip_press', targets.lipPress ?? 0, lambdaFace);
   }
 
   // Dynamic world-space orientation compensation for every hand-socketed prop
-  // so equipment physically points forward / upright regardless of arm swing or crouch pitch.
-  const rightChainX = rig.torso.rotation.x + rig.rightShoulder.rotation.x + rig.rightElbow.rotation.x;
-  const leftChainX = rig.torso.rotation.x + rig.leftShoulder.rotation.x + rig.leftElbow.rotation.x;
+  // so equipment physically points forward / upright regardless of arm swing, wrist flex or crouch pitch.
+  const rightChainX =
+    rig.torso.rotation.x +
+    rig.rightShoulder.rotation.x +
+    rig.rightElbow.rotation.x +
+    (rig.rightWrist?.rotation.x ?? 0);
+  const leftChainX =
+    rig.torso.rotation.x +
+    rig.leftShoulder.rotation.x +
+    rig.leftElbow.rotation.x +
+    (rig.leftWrist?.rotation.x ?? 0);
   const aimPitch = THREE.MathUtils.clamp(options.aimPitchRad ?? 0, -0.58, 0.52);
   const lampOn = Boolean(options.flashlightOn);
 
   // Flashlight barrel is along prop local +Y: totalX = PI/2 - aimPitch -> points straight along aim vector
-  const desiredTorchPitch = lampOn ? aimPitch : -0.58;
+  // When switched off, lower naturally alongside forearm rather than protruding sideways from the wrist
+  const desiredTorchPitch = lampOn ? aimPitch : -0.92;
   rig.flashlightProp.rotation.x = Math.PI * 0.5 - desiredTorchPitch - rightChainX;
 
   // Toggle incandescent lens glow cleanly so OFF clearly looks unlit
@@ -1332,7 +1560,48 @@ export function applyMotionTargetsToRig(
   rig.compassProp.visible = Boolean(options.showCompass);
   rig.toolProp.visible = Boolean(options.showTool);
 
-  // Drive continuous GPU Linear Blend Skinning skeleton bones on flagship rigs (Investigator & Voss)
+  // Dynamic 5-digit hand grip closing: prop-specific finger/thumb curl weights
+  const dampHandGrip = (hand: CharacterRig3D['rightHandGrip'], gripAlpha: number) => {
+    if (!hand) return;
+    const g = THREE.MathUtils.clamp(gripAlpha, 0, 1);
+    for (const f of hand.fingers) {
+      const targetBase = THREE.MathUtils.lerp(f.openCurl, f.gripCurl, g);
+      f.basePivot.rotation.x = THREE.MathUtils.damp(f.basePivot.rotation.x, targetBase, 16, safeDt);
+      f.midPivot.rotation.x = THREE.MathUtils.damp(f.midPivot.rotation.x, targetBase * 0.72, 16, safeDt);
+    }
+    const tx = THREE.MathUtils.lerp(hand.openThumbRot[0], hand.gripThumbRot[0], g);
+    const ty = THREE.MathUtils.lerp(hand.openThumbRot[1], hand.gripThumbRot[1], g);
+    const tz = THREE.MathUtils.lerp(hand.openThumbRot[2], hand.gripThumbRot[2], g);
+    hand.thumbPivot.rotation.x = THREE.MathUtils.damp(hand.thumbPivot.rotation.x, tx, 16, safeDt);
+    hand.thumbPivot.rotation.y = THREE.MathUtils.damp(hand.thumbPivot.rotation.y, ty, 16, safeDt);
+    hand.thumbPivot.rotation.z = THREE.MathUtils.damp(hand.thumbPivot.rotation.z, tz, 16, safeDt);
+  };
+
+  const rightHolding =
+    options.showFlashlight ||
+    options.showRadio ||
+    Boolean(options.showEvidenceProp) ||
+    Boolean(options.showCamera) ||
+    Boolean(options.showCassette) ||
+    Boolean(options.showCompass) ||
+    Boolean(options.showTool);
+  const leftHolding = Boolean(options.showNotebook) || Boolean(options.showCamera) || options.showRadio;
+  const targetRightGrip =
+    targets.rightGripAlpha && targets.rightGripAlpha > 0
+      ? targets.rightGripAlpha
+      : rightHolding
+      ? 1
+      : 0;
+  const targetLeftGrip =
+    targets.leftGripAlpha && targets.leftGripAlpha > 0
+      ? targets.leftGripAlpha
+      : leftHolding
+      ? 0.72
+      : 0;
+  dampHandGrip(rig.rightHandGrip, rightHolding ? targetRightGrip : targets.rightGripAlpha ?? 0);
+  dampHandGrip(rig.leftHandGrip, leftHolding ? targetLeftGrip : targets.leftGripAlpha ?? 0);
+
+  // Drive continuous GPU Linear Blend Skinning skeleton bones as the single final authority
   if (rig.skinnedHandle) {
     rig.skinnedHandle.syncFromRigTransforms(rig);
   }

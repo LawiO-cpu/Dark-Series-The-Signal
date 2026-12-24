@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import type { GraphicsPreset } from '../../../types/game';
-import type { CharacterArtSpec } from './characterArtBible';
+import type { CharacterPhysiqueClass, ResolvedCharacterArtSpec } from './characterArtBible';
 import type { CharacterPbrMaterials } from '../materials/characterMaterials3D';
 import type { CharacterRig3D } from './characterRig';
 
@@ -38,6 +38,8 @@ export interface SkinnedCharacterHandle {
   skinnedMeshes: THREE.SkinnedMesh[];
   vertexCount: number;
   triangleCount: number;
+  /** v1.54.0 anatomical tier: flagship benchmark vs baseline continuous skinned body. */
+  anatomyProfile: 'sculptural_v2' | 'baseline_skinned';
   syncFromRigTransforms: (rig: CharacterRig3D) => void;
   geometriesToDispose: THREE.BufferGeometry[];
   materialsToDispose: THREE.Material[];
@@ -216,9 +218,29 @@ function buildSkinnedLoftGeometry(
 }
 
 /**
+ * Shared canonical shoulder X offset (before shoulderWidthScale) so the skinned
+ * arm sleeves and `characterRig.ts` cuff/watch/hand/prop hierarchy align 1:1 with zero gap.
+ */
+export const FLAGSHIP_SHOULDER_BASE_X = 0.195;
+
+export interface ArticulatedHandRig {
+  group: THREE.Group;
+  side: 'left' | 'right';
+  fingers: Array<{
+    basePivot: THREE.Group;
+    midPivot: THREE.Group;
+    openCurl: number;
+    gripCurl: number;
+  }>;
+  thumbPivot: THREE.Group;
+  openThumbRot: [number, number, number];
+  gripThumbRot: [number, number, number];
+}
+
+/**
  * Builds an articulated 5-digit stylized realistic hand (contoured metacarpal palm arch,
  * 4 individually sculpted tapered curled fingers, and opposed sculpted thumb).
- * Replaces the single squashed-sphere mitten on flagship characters.
+ * Returns pivot handles so `locomotionBlender` closes the fingers & thumb around held objects.
  */
 export function buildArticulatedHandGroup(
   side: 'left' | 'right',
@@ -226,7 +248,7 @@ export function buildArticulatedHandGroup(
   quality: GraphicsPreset,
   castShadow: boolean,
   trackGeo: <T extends THREE.BufferGeometry>(g: T) => T
-): THREE.Group {
+): ArticulatedHandRig {
   const handGroup = new THREE.Group();
   handGroup.name = `${side}_articulated_hand`;
   const sign = side === 'left' ? 1 : -1; // thumb points inward toward torso (+X on left hand)
@@ -262,19 +284,29 @@ export function buildArticulatedHandGroup(
   knuckles.position.set(0, -0.052, 0.005);
   handGroup.add(knuckles);
 
-  // 4 individually sculpted, slightly curled, tapered fingers (index, middle, ring, pinky)
-  const fingerSpecs: Array<{ name: string; x: number; proxLen: number; distLen: number; r: number; curl: number }> = [
-    { name: 'index', x: sign * 0.021, proxLen: 0.028, distLen: 0.021, r: 0.0072, curl: 0.34 },
-    { name: 'middle', x: sign * 0.007, proxLen: 0.031, distLen: 0.023, r: 0.0075, curl: 0.38 },
-    { name: 'ring', x: -sign * 0.007, proxLen: 0.028, distLen: 0.021, r: 0.0071, curl: 0.44 },
-    { name: 'pinky', x: -sign * 0.0205, proxLen: 0.022, distLen: 0.017, r: 0.0061, curl: 0.5 },
+  // 4 individually sculpted, tapered fingers (index, middle, ring, pinky)
+  // Negative X rotation curls forward (+Z palmar direction) around held handles/barrels!
+  const fingerSpecs: Array<{
+    name: string;
+    x: number;
+    proxLen: number;
+    distLen: number;
+    r: number;
+    openCurl: number;
+    gripCurl: number;
+  }> = [
+    { name: 'index', x: sign * 0.021, proxLen: 0.029, distLen: 0.022, r: 0.0072, openCurl: -0.22, gripCurl: -1.16 },
+    { name: 'middle', x: sign * 0.007, proxLen: 0.032, distLen: 0.024, r: 0.0075, openCurl: -0.26, gripCurl: -1.24 },
+    { name: 'ring', x: -sign * 0.007, proxLen: 0.029, distLen: 0.022, r: 0.0071, openCurl: -0.32, gripCurl: -1.28 },
+    { name: 'pinky', x: -sign * 0.0205, proxLen: 0.023, distLen: 0.018, r: 0.0061, openCurl: -0.38, gripCurl: -1.34 },
   ];
 
+  const fingers: ArticulatedHandRig['fingers'] = [];
   for (const fs of fingerSpecs) {
     const base = new THREE.Group();
     base.name = `${side}_finger_${fs.name}`;
     base.position.set(fs.x, -0.053, 0.006);
-    base.rotation.x = fs.curl;
+    base.rotation.x = fs.openCurl;
     handGroup.add(base);
 
     const proxGeo = trackGeo(new THREE.CylinderGeometry(fs.r * 0.92, fs.r, fs.proxLen, seg));
@@ -285,20 +317,29 @@ export function buildArticulatedHandGroup(
 
     const midPivot = new THREE.Group();
     midPivot.position.y = -fs.proxLen;
-    midPivot.rotation.x = fs.curl * 0.72;
+    midPivot.rotation.x = fs.openCurl * 0.72;
     base.add(midPivot);
 
     const distGeo = trackGeo(new THREE.CapsuleGeometry(fs.r * 0.78, fs.distLen * 0.65, 3, seg));
     const dist = new THREE.Mesh(distGeo, skinMat);
     dist.position.y = -fs.distLen * 0.45;
     midPivot.add(dist);
+
+    fingers.push({
+      basePivot: base,
+      midPivot,
+      openCurl: fs.openCurl,
+      gripCurl: fs.gripCurl,
+    });
   }
 
   // Opposed articulated thumb (thenar pad + 2 tapered phalanges)
+  const openThumbRot: [number, number, number] = [-0.28, sign * 0.36, sign * -0.44];
+  const gripThumbRot: [number, number, number] = [-0.88, sign * 0.85, sign * 0.34];
   const thumbPivot = new THREE.Group();
   thumbPivot.name = `${side}_thumb_pivot`;
-  thumbPivot.position.set(sign * 0.026, -0.024, 0.013);
-  thumbPivot.rotation.set(0.36, sign * -0.45, sign * -0.52);
+  thumbPivot.position.set(sign * 0.025, -0.024, 0.013);
+  thumbPivot.rotation.set(...openThumbRot);
   handGroup.add(thumbPivot);
 
   const thumbBase = new THREE.Mesh(
@@ -313,30 +354,63 @@ export function buildArticulatedHandGroup(
     trackGeo(new THREE.CapsuleGeometry(0.0076, 0.014, 4, seg)),
     skinMat
   );
-  thumbTip.position.set(0, -0.029, 0.005);
-  thumbTip.rotation.x = 0.34;
+  thumbTip.position.set(0, -0.029, 0.007);
+  thumbTip.rotation.x = -0.42;
   thumbPivot.add(thumbTip);
 
-  return handGroup;
+  return {
+    group: handGroup,
+    side,
+    fingers,
+    thumbPivot,
+    openThumbRot,
+    gripThumbRot,
+  };
 }
 
+const PHYSIQUE_VOLUME: Record<CharacterPhysiqueClass, { torso: number; limb: number; waist: number }> = {
+  slender: { torso: 0.94, limb: 0.92, waist: 0.92 },
+  average: { torso: 1.0, limb: 1.0, waist: 1.0 },
+  broad: { torso: 1.05, limb: 1.06, waist: 1.02 },
+  heavy: { torso: 1.1, limb: 1.12, waist: 1.08 },
+};
+
 /**
- * Builds the continuous-mesh 17-bone GPU `SkinnedMesh` character body for flagship
- * benchmarks (`investigator` & `voss`), replacing disconnected rigid torso/limb spheres
- * and cylindrical hinge gaps with smooth Linear Blend Skinning vertex deformation.
+ * Builds the continuous-mesh 17-bone GPU `SkinnedMesh` character body with
+ * controlled anatomical cross-sections and smooth Linear Blend Skinning.
+ *
+ * v1.54.0 Flagship prototype (`investigator` & `voss`) uses `'sculptural_v2'`:
+ * pectoral/clavicle/scapula/lat contours, sloped trapezius driven by `shoulderSlope`,
+ * flat-oval human wrists, biceps/olecranon elbow taper, and quad/patella/calf/Achilles
+ * lower-limb profiles driven by adjustable `proportions`.
  */
 export function buildFlagshipSkinnedBody(
-  spec: CharacterArtSpec,
+  spec: ResolvedCharacterArtSpec,
   charMats: CharacterPbrMaterials,
   quality: GraphicsPreset,
   castShadow: boolean
 ): SkinnedCharacterHandle {
+  const isFlagshipV2 = spec.id === 'investigator' || spec.id === 'voss';
+  const anatomyProfile: SkinnedCharacterHandle['anatomyProfile'] = isFlagshipV2
+    ? 'sculptural_v2'
+    : 'baseline_skinned';
+
   const radSegs = quality === 'performance' ? 14 : quality === 'cinematic' ? 28 : 22;
   const limbSegs = quality === 'performance' ? 12 : quality === 'cinematic' ? 22 : 16;
 
+  const props = spec.proportions;
+  const phys = PHYSIQUE_VOLUME[props.physique] ?? PHYSIQUE_VOLUME.average;
+  const ageLimbTaper = props.age === 'youth' ? 0.94 : props.age === 'elder' ? 0.96 : 1.0;
+  const limbVol = isFlagshipV2 ? phys.limb * ageLimbTaper : 1.0;
+  const shoulderSlope = isFlagshipV2 ? props.shoulderSlope : 1.0;
+  const postureLean = props.postureForwardLean;
+  const pelvisTilt = props.pelvisTilt;
+  const wristOvalX = isFlagshipV2 ? 0.86 : 1.0; // authentic flat-oval human wrist (narrower X than Z)
+  const wristOvalZ = isFlagshipV2 ? 1.06 : 1.0;
+
   const hipScale = spec.hipWidthScale;
-  const waistScale = spec.waistTaperScale;
-  const chestScale = spec.chestWidthScale;
+  const waistScale = spec.waistTaperScale * (isFlagshipV2 ? phys.waist * 0.98 : 1.0);
+  const chestScale = spec.chestWidthScale * (isFlagshipV2 ? Math.min(1.06, phys.torso) : 1.0);
   const shoulderScale = spec.shoulderWidthScale;
 
   // 1. Construct real 17-bone anatomical skeleton matching `characterRig.ts` exact metrics
@@ -357,7 +431,7 @@ export function buildFlagshipSkinnedBody(
   const neck = makeBone('neck', 0, 0.27, 0, chest); // world y = 1.24
   makeBone('head', 0, 0.06, 0, neck); // world y = 1.30
 
-  const shX = 0.195 * shoulderScale;
+  const shX = FLAGSHIP_SHOULDER_BASE_X * shoulderScale;
   const leftShoulder = makeBone('left_shoulder', -shX, 0.2, 0, chest); // world y = 1.17
   const leftElbow = makeBone('left_elbow', 0, -0.23, 0, leftShoulder); // world y = 0.94
   makeBone('left_wrist', 0, -0.205, 0, leftElbow); // world y = 0.735
@@ -405,66 +479,80 @@ export function buildFlagshipSkinnedBody(
 
   const b = BONE_INDEX;
 
-  // 2. CONTINUOUS TORSO + SHOULDERS + TRAPEZIUS YOKE (seamless waist-to-collar garment)
+  // 2. CONTINUOUS TORSO + SHOULDERS + TRAPEZIUS YOKE (seamless waist-to-collar anatomical loft)
   const torsoGeo = buildSkinnedLoftGeometry(
     [
       {
         y: 0.72,
         rx: 0.148 * hipScale * chestScale,
         rz: 0.112,
-        weights: [[b.pelvis, 0.85], [b.spine, 0.15]],
+        // Subtle gluteal fullness at back (-Z), flatter lower abdomen front (+Z)
+        zOffset: isFlagshipV2 ? (t) => -Math.max(0, -Math.cos(t)) * 0.01 : undefined,
+        weights: [[b.pelvis, 0.84], [b.spine, 0.16]],
       },
       {
         y: 0.78,
-        rx: 0.151 * waistScale * chestScale,
-        rz: 0.112,
-        weights: [[b.pelvis, 0.45], [b.spine, 0.55]],
+        rx: 0.15 * waistScale * chestScale,
+        rz: 0.111,
+        weights: [[b.pelvis, 0.42], [b.spine, 0.52], [b.chest, 0.06]],
       },
       {
         y: 0.85,
-        rx: 0.155 * waistScale * chestScale,
-        rz: 0.116,
-        shape: (t) => 1 + Math.cos(t * 2) * 0.025, // slight tailored front/back flatness
-        weights: [[b.pelvis, 0.12], [b.spine, 0.78], [b.chest, 0.1]],
+        rx: 0.154 * waistScale * chestScale,
+        rz: 0.114,
+        shape: (t) =>
+          1 + Math.cos(t * 2) * (isFlagshipV2 ? 0.032 : 0.025), // natural anatomical oval waist
+        weights: [[b.pelvis, 0.14], [b.spine, 0.7], [b.chest, 0.16]],
       },
       {
         y: 0.94,
         rx: 0.168 * Math.max(waistScale, shoulderScale * 0.92) * chestScale,
-        rz: 0.124,
-        shape: (t) => 1 + Math.max(0, Math.cos(t)) * 0.045, // subtle chest ribcage expansion
-        weights: [[b.spine, 0.42], [b.chest, 0.58]],
+        rz: 0.123,
+        shape: (t) =>
+          1 +
+          Math.max(0, Math.cos(t)) * (isFlagshipV2 ? 0.056 : 0.045) +
+          (isFlagshipV2 ? Math.pow(Math.abs(Math.sin(t)), 2.2) * 0.035 : 0), // latissimus & ribcage flare
+        weights: [[b.spine, 0.36], [b.chest, 0.64]],
       },
       {
         y: 1.03,
         rx: 0.184 * shoulderScale * chestScale,
-        rz: 0.129,
-        shape: (t) => 1 + Math.max(0, Math.cos(t)) * 0.06 - Math.max(0, -Math.cos(t)) * 0.015,
-        weights: [[b.spine, 0.15], [b.chest, 0.85]],
+        rz: 0.128,
+        shape: (t) =>
+          1 +
+          Math.max(0, Math.cos(t)) * (isFlagshipV2 ? 0.072 : 0.06) -
+          Math.max(0, -Math.cos(t)) * (isFlagshipV2 ? 0.02 : 0.015), // pectoral plane + subtle upper-back contour
+        zOffset: isFlagshipV2
+          ? (t) => Math.max(0, Math.cos(t)) * 0.008 - Math.exp(-Math.pow(Math.sin(t) * 3.2, 2)) * Math.max(0, -Math.cos(t)) * 0.006
+          : undefined,
+        weights: [[b.spine, 0.16], [b.chest, 0.84]],
       },
       {
         y: 1.12,
         rx: 0.198 * shoulderScale * chestScale,
-        rz: 0.122,
-        shape: (t) => 1 + Math.pow(Math.abs(Math.sin(t)), 1.6) * 0.065, // broad deltoid/clavicle slope
-        weights: [[b.chest, 0.92], [b.neck, 0.08]],
+        rz: 0.12,
+        shape: (t) =>
+          1 + Math.pow(Math.abs(Math.sin(t)), 1.5) * (isFlagshipV2 ? 0.078 : 0.065), // clavicle & deltoid shelf
+        weights: [[b.chest, 0.88], [b.neck, 0.12]],
       },
       {
-        y: 1.175,
-        rx: 0.174 * shoulderScale * chestScale,
-        rz: 0.106,
-        weights: [[b.chest, 0.75], [b.neck, 0.25]],
+        // Trapezius slope height adapts subtly with `proportions.shoulderSlope`
+        y: 1.175 + (1 - shoulderSlope) * 0.018,
+        rx: 0.172 * shoulderScale * chestScale,
+        rz: 0.104,
+        weights: [[b.chest, 0.68], [b.neck, 0.28], [b.head, 0.04]],
       },
       {
-        y: 1.215,
-        rx: 0.118 * shoulderScale,
-        rz: 0.086,
-        weights: [[b.chest, 0.42], [b.neck, 0.58]],
+        y: 1.215 + (1 - shoulderSlope) * 0.01,
+        rx: 0.114 * shoulderScale,
+        rz: 0.084,
+        weights: [[b.chest, 0.34], [b.neck, 0.56], [b.head, 0.1]],
       },
       {
         y: 1.242,
-        rx: 0.084,
-        rz: 0.072,
-        weights: [[b.chest, 0.18], [b.neck, 0.82]],
+        rx: 0.082,
+        rz: 0.071,
+        weights: [[b.chest, 0.14], [b.neck, 0.72], [b.head, 0.14]],
       },
     ],
     radSegs,
@@ -475,10 +563,10 @@ export function buildFlagshipSkinnedBody(
   // 3. CONTINUOUS SKIN NECK (smoothly anchored inside coat collar to skull base)
   const neckGeo = buildSkinnedLoftGeometry(
     [
-      { y: 1.185, rx: 0.068, rz: 0.068, weights: [[b.chest, 0.45], [b.neck, 0.55]] },
-      { y: 1.23, rx: 0.056, rz: 0.058, weights: [[b.neck, 0.82], [b.head, 0.18]] },
-      { y: 1.275, rx: 0.049, rz: 0.052, weights: [[b.neck, 0.45], [b.head, 0.55]] },
-      { y: 1.325, rx: 0.046, rz: 0.048, weights: [[b.neck, 0.15], [b.head, 0.85]] },
+      { y: 1.185, rx: 0.068, rz: 0.068, weights: [[b.chest, 0.42], [b.neck, 0.54], [b.head, 0.04]] },
+      { y: 1.23, rx: 0.056, rz: 0.058, weights: [[b.chest, 0.12], [b.neck, 0.7], [b.head, 0.18]] },
+      { y: 1.275, rx: 0.049, rz: 0.052, weights: [[b.neck, 0.46], [b.head, 0.54]] },
+      { y: 1.325, rx: 0.046, rz: 0.048, weights: [[b.neck, 0.18], [b.head, 0.82]] },
     ],
     radSegs,
     { capTop: true, vScale: 0.8 }
@@ -516,7 +604,7 @@ export function buildFlagshipSkinnedBody(
   const skirtGeo = buildSkinnedLoftGeometry(skirtRings, radSegs, { vScale: 1.0 });
   makeSkinned('skinned_coat_skirt', skirtGeo, charMats.coatMat);
 
-  // 5. CONTINUOUS LEFT & RIGHT ARMS (deltoid -> biceps -> anatomical elbow bend -> forearm -> cuff)
+  // 5. CONTINUOUS LEFT & RIGHT ARMS (deltoid -> biceps -> smooth cubital/elbow -> forearm -> wrist cuff)
   const buildArm = (side: 'left' | 'right') => {
     const isLeft = side === 'left';
     const xBase = isLeft ? -shX : shX;
@@ -527,46 +615,73 @@ export function buildFlagshipSkinnedBody(
 
     const armGeo = buildSkinnedLoftGeometry(
       [
-        // Wrist cuff end (world y = 0.735)
-        { y: 0.735, cx: xBase, rx: 0.039, rz: 0.041, weights: [[bEl, 0.3], [bWr, 0.7]] },
-        { y: 0.768, cx: xBase, rx: 0.037, rz: 0.039, weights: [[bEl, 0.65], [bWr, 0.35]] },
-        { y: 0.825, cx: xBase, rx: 0.042, rz: 0.044, weights: [[bEl, 0.94], [bWr, 0.06]] },
+        // Flat-oval human wrist cuff end (world y = 0.735)
+        {
+          y: 0.735,
+          cx: xBase,
+          rx: 0.036 * wristOvalX * limbVol,
+          rz: 0.04 * wristOvalZ * limbVol,
+          weights: [[bEl, 0.24], [bWr, 0.76]],
+        },
+        {
+          y: 0.758,
+          cx: xBase,
+          rx: 0.0355 * wristOvalX * limbVol,
+          rz: 0.0395 * wristOvalZ * limbVol,
+          weights: [[bEl, 0.52], [bWr, 0.48]],
+        },
+        {
+          y: 0.785,
+          cx: xBase,
+          rx: 0.037 * wristOvalX * limbVol,
+          rz: 0.041 * wristOvalZ * limbVol,
+          weights: [[bEl, 0.78], [bWr, 0.22]],
+        },
+        { y: 0.832, cx: xBase, rx: 0.041 * limbVol, rz: 0.044 * limbVol, weights: [[bEl, 0.92], [bWr, 0.08]] },
         // Fullness of brachioradialis forearm muscle
-        { y: 0.885, cx: xBase, rx: 0.046, rz: 0.049, weights: [[bEl, 0.9], [bSh, 0.1]] },
-        // Continuous smooth elbow joint blend zone (ZERO ball seam!)
-        { y: 0.922, cx: xBase, rx: 0.044, rz: 0.047, weights: [[bEl, 0.68], [bSh, 0.32]] },
+        { y: 0.885, cx: xBase, rx: 0.046 * limbVol, rz: 0.05 * limbVol, weights: [[bEl, 0.82], [bSh, 0.16], [bWr, 0.02]] },
+        // Continuous 3-bone smooth elbow blend zone (prevents pinching/collapse up to 110 deg bend)
+        { y: 0.918, cx: xBase, rx: 0.044 * limbVol, rz: 0.048 * limbVol, weights: [[bEl, 0.66], [bSh, 0.34]] },
         {
           y: 0.942,
           cx: xBase,
-          rx: 0.043,
-          rz: 0.048,
-          zOffset: (th) => -Math.max(0, -Math.cos(th)) * 0.005, // subtle olecranon elbow tip
-          weights: [[bEl, 0.45], [bSh, 0.55]],
+          rx: 0.043 * limbVol,
+          rz: 0.049 * limbVol,
+          zOffset: (th) => -Math.max(0, -Math.cos(th)) * (isFlagshipV2 ? 0.007 : 0.005), // olecranon elbow tip
+          weights: [[bEl, 0.48], [bSh, 0.52]],
         },
-        { y: 0.968, cx: xBase, rx: 0.045, rz: 0.049, weights: [[bEl, 0.2], [bSh, 0.8]] },
-        // Biceps / triceps contour
-        { y: 1.035, cx: xBase, rx: 0.051, rz: 0.054, weights: [[bSh, 0.94], [b.chest, 0.06]] },
+        { y: 0.968, cx: xBase, rx: 0.045 * limbVol, rz: 0.049 * limbVol, weights: [[bEl, 0.28], [bSh, 0.72]] },
+        { y: 0.998, cx: xBase, rx: 0.048 * limbVol, rz: 0.052 * limbVol, weights: [[bEl, 0.1], [bSh, 0.86], [b.chest, 0.04]] },
+        // Biceps / triceps contour (slightly taller along Z than X)
+        {
+          y: 1.042,
+          cx: xBase,
+          rx: 0.05 * limbVol,
+          rz: 0.055 * limbVol,
+          zOffset: isFlagshipV2 ? (th) => Math.cos(th) * 0.004 : undefined,
+          weights: [[bSh, 0.88], [b.chest, 0.12]],
+        },
         // Rounded deltoid cap tucked cleanly inside coat shoulder yoke!
         {
           y: 1.115,
           cx: xBase - sign * 0.008,
-          rx: 0.056,
-          rz: 0.058,
-          weights: [[bSh, 0.72], [b.chest, 0.28]],
+          rx: 0.056 * limbVol,
+          rz: 0.059 * limbVol,
+          weights: [[bSh, 0.66], [b.chest, 0.34]],
         },
         {
-          y: 1.168,
-          cx: xBase - sign * 0.022,
-          rx: 0.052,
-          rz: 0.054,
-          weights: [[bSh, 0.35], [b.chest, 0.65]],
+          y: 1.162,
+          cx: xBase - sign * 0.02,
+          rx: 0.053,
+          rz: 0.055,
+          weights: [[bSh, 0.38], [b.chest, 0.62]],
         },
         {
           y: 1.198,
           cx: xBase - sign * 0.036,
           rx: 0.036,
           rz: 0.04,
-          weights: [[bSh, 0.12], [b.chest, 0.88]],
+          weights: [[bSh, 0.14], [b.chest, 0.86]],
         },
       ],
       limbSegs,
@@ -587,35 +702,51 @@ export function buildFlagshipSkinnedBody(
 
     const legGeo = buildSkinnedLoftGeometry(
       [
-        // Lower hem cuff overlapping boot collar smoothly (world y = 0.05)
-        { y: 0.05, cx: xBase, rx: 0.049, rz: 0.052, weights: [[bKn, 0.28], [bAnk, 0.72]] },
-        { y: 0.085, cx: xBase, rx: 0.046, rz: 0.049, weights: [[bKn, 0.65], [bAnk, 0.35]] },
-        { y: 0.145, cx: xBase, rx: 0.047, rz: 0.052, weights: [[bKn, 0.94], [bAnk, 0.06]] },
+        // Lower hem cuff overlapping boot collar smoothly (world y = 0.05) with tapered Achilles ankle
+        { y: 0.05, cx: xBase, rx: 0.047 * limbVol, rz: 0.051 * limbVol, weights: [[bKn, 0.24], [bAnk, 0.76]] },
+        {
+          y: 0.088,
+          cx: xBase,
+          rx: 0.044 * limbVol,
+          rz: 0.048 * limbVol,
+          zOffset: isFlagshipV2 ? (th) => -Math.max(0, -Math.cos(th)) * 0.004 : undefined, // Achilles ridge
+          weights: [[bKn, 0.58], [bAnk, 0.42]],
+        },
+        { y: 0.135, cx: xBase, rx: 0.046 * limbVol, rz: 0.052 * limbVol, weights: [[bKn, 0.84], [bAnk, 0.16]] },
         // Gastrocnemius calf muscle contour toward rear (-Z)
         {
           y: 0.245,
           cx: xBase,
-          rx: 0.054,
-          rz: 0.06,
-          zOffset: (th) => -Math.max(0, -Math.cos(th)) * 0.008,
-          weights: [[bKn, 0.96], [bHip, 0.04]],
+          rx: 0.054 * limbVol,
+          rz: 0.061 * limbVol,
+          zOffset: (th) => -Math.max(0, -Math.cos(th)) * (isFlagshipV2 ? 0.011 : 0.008),
+          weights: [[bKn, 0.9], [bHip, 0.08], [bAnk, 0.02]],
         },
-        // Smooth anatomical knee bend blend zone (ZERO sphere seam!)
-        { y: 0.325, cx: xBase, rx: 0.05, rz: 0.054, weights: [[bKn, 0.72], [bHip, 0.28]] },
+        // Smooth anatomical knee bend blend zone (supports deep crouch & kneeling without collapse)
+        { y: 0.312, cx: xBase, rx: 0.051 * limbVol, rz: 0.055 * limbVol, weights: [[bKn, 0.76], [bHip, 0.24]] },
+        { y: 0.338, cx: xBase, rx: 0.049 * limbVol, rz: 0.054 * limbVol, weights: [[bKn, 0.6], [bHip, 0.4]] },
         {
           y: 0.36,
           cx: xBase,
-          rx: 0.049,
-          rz: 0.054,
-          zOffset: (th) => Math.max(0, Math.cos(th)) * 0.006, // subtle patella ridge
-          weights: [[bKn, 0.48], [bHip, 0.52]],
+          rx: 0.049 * limbVol,
+          rz: 0.055 * limbVol,
+          zOffset: (th) => Math.max(0, Math.cos(th)) * (isFlagshipV2 ? 0.008 : 0.006), // patella ridge
+          weights: [[bKn, 0.46], [bHip, 0.54]],
         },
-        { y: 0.398, cx: xBase, rx: 0.052, rz: 0.056, weights: [[bKn, 0.2], [bHip, 0.8]] },
-        // Quadriceps & hamstring thigh volume
-        { y: 0.515, cx: xBase, rx: 0.065, rz: 0.071, weights: [[bHip, 0.96], [b.pelvis, 0.04]] },
-        { y: 0.635, cx: xBase, rx: 0.074, rz: 0.079, weights: [[bHip, 0.78], [b.pelvis, 0.22]] },
+        { y: 0.388, cx: xBase, rx: 0.051 * limbVol, rz: 0.056 * limbVol, weights: [[bKn, 0.28], [bHip, 0.72]] },
+        { y: 0.422, cx: xBase, rx: 0.055 * limbVol, rz: 0.06 * limbVol, weights: [[bKn, 0.12], [bHip, 0.86], [b.pelvis, 0.02]] },
+        // Quadriceps anterior fullness & hamstring rear sweep
+        {
+          y: 0.515,
+          cx: xBase,
+          rx: 0.065 * limbVol,
+          rz: 0.072 * limbVol,
+          zOffset: isFlagshipV2 ? (th) => Math.max(0, Math.cos(th)) * 0.006 - Math.max(0, -Math.cos(th)) * 0.005 : undefined,
+          weights: [[bHip, 0.9], [b.pelvis, 0.08], [bKn, 0.02]],
+        },
+        { y: 0.635, cx: xBase, rx: 0.074 * limbVol, rz: 0.08 * limbVol, weights: [[bHip, 0.7], [b.pelvis, 0.3]] },
         // Seamless hip seat tucked smoothly inside pelvis trouser block
-        { y: 0.725, cx: xBase * 0.92, rx: 0.072, rz: 0.078, weights: [[bHip, 0.38], [b.pelvis, 0.62]] },
+        { y: 0.725, cx: xBase * 0.92, rx: 0.072, rz: 0.078, weights: [[bHip, 0.36], [b.pelvis, 0.64]] },
       ],
       limbSegs,
       { capBottom: true, capTop: true, vScale: 1.5 }
@@ -629,19 +760,24 @@ export function buildFlagshipSkinnedBody(
   pelvis.updateMatrixWorld(true);
   skeleton.calculateInverses();
 
-  // Zero-allocation per-frame transform synchronization from `locomotionBlender`
+  // Single authoritative per-frame transform synchronization from `locomotionBlender`
+  // Propagates pelvis, split spine/chest, split neck/head, shoulders, elbows, WRISTS, hips, knees & ankles
   const syncFromRigTransforms = (rig: CharacterRig3D) => {
     bones.pelvis.position.set(rig.pelvis.position.x, rig.pelvis.position.y, rig.pelvis.position.z);
-    bones.pelvis.rotation.set(rig.pelvis.rotation.x, rig.pelvis.rotation.y, rig.pelvis.rotation.z);
+    bones.pelvis.rotation.set(
+      rig.pelvis.rotation.x + pelvisTilt,
+      rig.pelvis.rotation.y,
+      rig.pelvis.rotation.z
+    );
 
-    // Distribute torso bend naturally across spine (38%) and chest (62%) for organic posture
+    // Distribute torso bend naturally across spine (38%) and chest (62%) plus canonical posture bias
     bones.spine.rotation.set(
-      rig.torso.rotation.x * 0.38,
+      (rig.torso.rotation.x + postureLean) * 0.38,
       rig.torso.rotation.y * 0.35,
       rig.torso.rotation.z * 0.4
     );
     bones.chest.rotation.set(
-      rig.torso.rotation.x * 0.62,
+      (rig.torso.rotation.x + postureLean) * 0.62,
       rig.torso.rotation.y * 0.65,
       rig.torso.rotation.z * 0.6
     );
@@ -650,14 +786,22 @@ export function buildFlagshipSkinnedBody(
     bones.neck.rotation.set(rig.headGroup.rotation.x * 0.35, rig.headGroup.rotation.y * 0.38, 0);
     bones.head.rotation.set(rig.headGroup.rotation.x * 0.65, rig.headGroup.rotation.y * 0.62, 0);
 
-    // Shoulders, elbows & subtle natural wrist alignment
+    // Shoulders, elbows & authoritative wrist alignment matching `rig.leftWrist` / `rig.rightWrist` 1:1
     bones.left_shoulder.rotation.copy(rig.leftShoulder.rotation);
     bones.left_elbow.rotation.copy(rig.leftElbow.rotation);
-    bones.left_wrist.rotation.x = THREE.MathUtils.clamp(-rig.leftElbow.rotation.x * 0.14, -0.25, 0.25);
+    if (rig.leftWrist) {
+      bones.left_wrist.rotation.copy(rig.leftWrist.rotation);
+    } else {
+      bones.left_wrist.rotation.set(THREE.MathUtils.clamp(-rig.leftElbow.rotation.x * 0.14, -0.28, 0.28), 0, 0);
+    }
 
     bones.right_shoulder.rotation.copy(rig.rightShoulder.rotation);
     bones.right_elbow.rotation.copy(rig.rightElbow.rotation);
-    bones.right_wrist.rotation.x = THREE.MathUtils.clamp(-rig.rightElbow.rotation.x * 0.14, -0.25, 0.25);
+    if (rig.rightWrist) {
+      bones.right_wrist.rotation.copy(rig.rightWrist.rotation);
+    } else {
+      bones.right_wrist.rotation.set(THREE.MathUtils.clamp(-rig.rightElbow.rotation.x * 0.14, -0.28, 0.28), 0, 0);
+    }
 
     // Legs & ankles (exact foot-plant alignment)
     bones.left_hip.rotation.copy(rig.leftHip.rotation);
@@ -676,6 +820,7 @@ export function buildFlagshipSkinnedBody(
     skinnedMeshes,
     vertexCount,
     triangleCount,
+    anatomyProfile,
     syncFromRigTransforms,
     geometriesToDispose,
     materialsToDispose,

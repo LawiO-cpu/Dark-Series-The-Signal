@@ -7,10 +7,14 @@ import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { BokehPass } from 'three/examples/jsm/postprocessing/BokehPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import {
-  buildCharacterRig3D,
   type CharacterArchetypeId,
   type CharacterRig3D,
 } from '../../assets/3d/characters/characterRig';
+import {
+  createUnifiedCharacterAsset,
+  tryUpgradeCharacterAssetWithGltf,
+  type UnifiedCharacterAssetHandle,
+} from '../../assets/3d/animations/gltfClipAdapter';
 import { createNoirMaterialLibrary, type NoirMaterialLibrary } from '../../assets/3d/materials/noirMaterials';
 import {
   applyMotionTargetsToRig,
@@ -48,7 +52,13 @@ export interface CharacterStudioViewportHandle {
   resetCamera: () => void;
   setTurntableCycle: (active: boolean, onComplete?: () => void) => void;
   getCanvas: () => HTMLCanvasElement | null;
-  getRigStats: () => { rigMode: string; bones: number; vertices: number; triangles: number } | null;
+  getRigStats: () => {
+    rigMode: string;
+    bones: number;
+    vertices: number;
+    triangles: number;
+    meshes: number;
+  } | null;
 }
 
 export interface CharacterStudioViewportProps {
@@ -146,24 +156,6 @@ function mapStudioPoseToCharacterPose(pose: CharacterStudioPoseId): CharacterPos
   }
 }
 
-function disposeRig(rig: CharacterRig3D | null): void {
-  if (!rig) return;
-  rig.skinnedHandle?.dispose();
-  for (const g of rig.geometriesToDispose) {
-    try {
-      g.dispose();
-    } catch {
-      // ignore double dispose
-    }
-  }
-  for (const m of rig.materialsToDispose) {
-    try {
-      m.dispose();
-    } catch {
-      // ignore double dispose
-    }
-  }
-}
 
 function computeVisibleBounds(root: THREE.Object3D): FramingBounds {
   root.updateMatrixWorld(true);
@@ -247,6 +239,8 @@ export const CharacterStudioViewport = forwardRef<
   const contactTexRef = useRef<THREE.CanvasTexture | null>(null);
 
   const rigParentRef = useRef<THREE.Group | null>(null);
+  const primaryAssetRef = useRef<UnifiedCharacterAssetHandle | null>(null);
+  const secondaryAssetRef = useRef<UnifiedCharacterAssetHandle | null>(null);
   const primaryRigRef = useRef<CharacterRig3D | null>(null);
   const secondaryRigRef = useRef<CharacterRig3D | null>(null);
 
@@ -472,11 +466,29 @@ export const CharacterStudioViewport = forwardRef<
     getRigStats: () => {
       const r = primaryRigRef.current;
       if (!r) return null;
+      let totalVerts = 0;
+      let totalTris = 0;
+      let totalMeshes = 0;
+      r.root.traverse((obj) => {
+        if (obj === r.contactShadow || !obj.visible) return;
+        const m = obj as THREE.Mesh;
+        if (m.isMesh && m.geometry) {
+          totalMeshes += 1;
+          const pos = m.geometry.attributes.position;
+          if (pos) totalVerts += pos.count;
+          totalTris += m.geometry.index
+            ? m.geometry.index.count / 3
+            : pos
+            ? pos.count / 3
+            : 0;
+        }
+      });
       return {
         rigMode: r.rigMode,
         bones: r.skinnedHandle?.skeleton.bones.length ?? 0,
-        vertices: r.skinnedHandle?.vertexCount ?? 0,
-        triangles: r.skinnedHandle?.triangleCount ?? 0,
+        vertices: Math.round(totalVerts),
+        triangles: Math.round(totalTris),
+        meshes: totalMeshes,
       };
     },
   }));
@@ -673,6 +685,20 @@ export const CharacterStudioViewport = forwardRef<
       const mappedPose = mapStudioPoseToCharacterPose(s.pose);
       const walking = mappedPose === 'walk';
       const isNpc = id !== 'investigator';
+      const eq = s.equipment;
+      const showTorch = eq === 'flashlight' || s.pose === 'flashlight_aim';
+      const hasRightProp =
+        showTorch ||
+        eq === 'radio' ||
+        s.pose === 'radio_listen' ||
+        eq === 'evidence' ||
+        s.pose === 'evidence_hold' ||
+        eq === 'camera' ||
+        s.pose === 'camera_frame' ||
+        eq === 'cassette' ||
+        eq === 'compass' ||
+        eq === 'tool' ||
+        s.pose === 'operate_tool';
       const targets = isNpc
         ? computeNpcTargets({
             archetype: id,
@@ -683,22 +709,23 @@ export const CharacterStudioViewport = forwardRef<
             isEcho: id === 'operator',
             emote: s.expression === 'fear' || s.expression === 'grief' ? 'shaken' : 'idle',
             idleActivity: id === 'operator' ? 'echo_float' : 'stand',
+            holdingProp: hasRightProp,
+            flashlightOn: showTorch,
           })
         : computeInvestigatorTargets({
             pose: mappedPose,
             stridePhase,
             breathPhase: timeSec * 1.35,
-            flashlightOn: s.equipment === 'flashlight' || s.pose === 'flashlight_aim',
+            flashlightOn: showTorch,
             archetype: 'investigator',
             locomotionState: currentLoco,
             expression: s.expression,
             timeSec,
           });
 
-      const eq = s.equipment;
       applyMotionTargetsToRig(rig, targets, dt, 'right', {
-        showFlashlight: eq === 'flashlight' || s.pose === 'flashlight_aim',
-        flashlightOn: eq === 'flashlight' || s.pose === 'flashlight_aim',
+        showFlashlight: showTorch,
+        flashlightOn: showTorch,
         showRadio: eq === 'radio' || s.pose === 'radio_listen',
         showEvidenceProp: eq === 'evidence' || s.pose === 'evidence_hold',
         showCamera: eq === 'camera' || s.pose === 'camera_frame',
@@ -829,9 +856,11 @@ export const CharacterStudioViewport = forwardRef<
       detachCtx();
       controls.removeEventListener('start', cancelGoal);
       controls.dispose();
-      disposeRig(primaryRigRef.current);
+      primaryAssetRef.current?.dispose();
+      primaryAssetRef.current = null;
       primaryRigRef.current = null;
-      disposeRig(secondaryRigRef.current);
+      secondaryAssetRef.current?.dispose();
+      secondaryAssetRef.current = null;
       secondaryRigRef.current = null;
       envSceneRef.current?.dispose();
       envSceneRef.current = null;
@@ -863,38 +892,62 @@ export const CharacterStudioViewport = forwardRef<
     const shadowTex = contactTexRef.current;
     if (!parent || !mats || !shadowTex) return;
 
+    let cancelled = false;
     if (primaryRigRef.current) {
       parent.remove(primaryRigRef.current.root);
-      disposeRig(primaryRigRef.current);
-      primaryRigRef.current = null;
     }
+    primaryAssetRef.current?.dispose();
+    primaryAssetRef.current = null;
+    primaryRigRef.current = null;
+
     if (secondaryRigRef.current) {
       parent.remove(secondaryRigRef.current.root);
-      disposeRig(secondaryRigRef.current);
-      secondaryRigRef.current = null;
     }
+    secondaryAssetRef.current?.dispose();
+    secondaryAssetRef.current = null;
+    secondaryRigRef.current = null;
 
     const mode = renderSettings.presentationMode;
-    const primary = buildCharacterRig3D(characterId, year, mats, shadowTex, {
+    const primaryAsset = createUnifiedCharacterAsset({
+      archetype: characterId,
+      year,
+      mats,
+      contactShadowTex: shadowTex,
       isEcho: characterId === 'operator',
       castShadow: !isSoftRef.current,
       quality: isSoftRef.current ? 'performance' : 'cinematic',
     });
+    const primary = primaryAsset.rig;
     primary.root.position.set(mode === 'solo' ? 0 : -0.46, 0, 0);
     parent.add(primary.root);
+    primaryAssetRef.current = primaryAsset;
     primaryRigRef.current = primary;
+    void tryUpgradeCharacterAssetWithGltf(primaryAsset, {
+      castShadow: !isSoftRef.current,
+      isCancelled: () => cancelled,
+      onAttached: (inst) => {
+        inst.scene.position.copy(primary.root.position);
+        parent.add(inst.scene);
+      },
+    });
 
     if (mode === 'lineup' || mode === 'quality_compare') {
       const secondId: CharacterArchetypeId =
         mode === 'lineup' ? (characterId === 'voss' ? 'investigator' : 'voss') : characterId;
       const secondQuality = mode === 'quality_compare' ? 'performance' : isSoftRef.current ? 'performance' : 'cinematic';
-      const secondary = buildCharacterRig3D(secondId, year, mats, shadowTex, {
+      const secondaryAsset = createUnifiedCharacterAsset({
+        archetype: secondId,
+        year,
+        mats,
+        contactShadowTex: shadowTex,
         isEcho: secondId === 'operator',
         castShadow: !isSoftRef.current,
         quality: secondQuality,
       });
+      const secondary = secondaryAsset.rig;
       secondary.root.position.set(0.46, 0, 0);
       parent.add(secondary.root);
+      secondaryAssetRef.current = secondaryAsset;
       secondaryRigRef.current = secondary;
     }
 
@@ -914,6 +967,9 @@ export const CharacterStudioViewport = forwardRef<
 
     // Auto-frame new subject bounds smoothly so heads/feet/equipment are never cropped
     frameCameraToBounds(cameraPresetId, false);
+    return () => {
+      cancelled = true;
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [characterId, year, renderSettings.presentationMode]);
 

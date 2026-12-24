@@ -2,6 +2,20 @@
 
 All version numbers track `src/config/appRelease.ts`. Save schema versions are tracked separately (`SAVE_SCHEMA_VERSION = 2`).
 
+## v1.54.0 — Sculptural Foundation (2026-12-24)
+- **Adjustable anatomical proportions (`src/assets/3d/characters/characterArtBible.ts`):** Added `CharacterProportionProfile` (`age`, `physique`, `limbLength`, `postureForwardLean`, `shoulderSlope`, `pelvisTilt`) with clamped non-mutating `resolveCharacterProportions()` and era aging overrides (e.g., Voss `1953` vs `1986`, Maren `1953`/`1986`/`2019`).
+- **Flagship `sculptural_v2` anatomical lofts (`src/assets/3d/characters/skinnedCharacterBuilder.ts`):** Upgraded the 17-bone lofted cross-sections for **Investigator** and **Inspector H. Voss** (`anatomyProfile: 'sculptural_v2'`) with gluteal/abdomen pelvis shaping, pectoral/lat/ribcage/scapula contours, trapezius `shoulderSlope`, flat-oval human wrists, biceps/olecranon elbow taper, and quad/hamstring/patella/calf/Achilles lower-limb profiles; remaining 7 cast stay stable on `baseline_skinned` pending flagship sign-off.
+- **Unified procedural + GLB hybrid asset provider (`src/assets/3d/animations/gltfClipAdapter.ts`):** Expanded the existing GLTF adapter (no duplicate loader) with `createUnifiedCharacterAsset()` and `tryUpgradeCharacterAssetWithGltf()`, exposing shared skeleton, morph target, material profile, and equipment socket contracts while keeping `CHARACTER_GLTF_ASSET_MAP` empty with reliable procedural fallback.
+- **Gameplay & Media Studio parity (`Temporal3DViewport.tsx`, `CharacterStudioViewport.tsx`):** Both viewports now consume the exact same `createUnifiedCharacterAsset()` factory; fixed missing `skinnedHandle` disposal on NPC hot-swap and unmount in `Temporal3DViewport.tsx`.
+- **Version sync & verification:** Bumped `APP_VERSION` / `package.json` to `1.54.0` and added **Suite 79** verifying proportions, `sculptural_v2` oval wrists, empty-registry fallback, and shared provider wiring.
+
+## Sculptural Character Noir — Phase 1: Full-Cast 17-Bone SkinnedMesh & Hybrid Registry (2026-12-24)
+- Created authoritative hybrid character pipeline registry (`src/assets/3d/characters/characterPipeline.ts`) defining `CHARACTER_QUALITY_BUDGETS`, `CHARACTER_ASSET_REGISTRY` (zero placeholder GLB URLs), and `SCULPTURAL_TECH_EVALUATION` (honestly deferring Meshopt, KTX2, Rapier, and WebGPU/TSL to designated phases).
+- Promoted **all 9 canonical characters** (`investigator`, `voss`, `maren`, `emil`, `hannah`, `daniel`, `lukas`, `jonas`, `operator`) onto the unified **17-bone GPU `SkinnedMesh` continuous body + 5-digit articulated hand** pipeline in `characterRig.ts` (previously 2 of 9), retaining `forceProcedural: true` strictly for before/after QA comparisons.
+- Fixed 7 screenshot-verified flagship character defects: shoulder/cuff/watch bone alignment (`FLAGSHIP_SHOULDER_BASE_X = 0.195`), forward palmar finger curl grip & damping, NPC prop-aim arm pose, headphone band axis, forehead hair clearance (`+2.8–4.0 cm` above brows across all 9 cast), facial Z surface clearance, and tucked collar/lapels/epaulettes.
+- Updated `CharacterStudioViewport.tsx` & `PromotionalStudioPanels.tsx` to report honest full-rig mesh/triangle counts and `Skinned 17-Bone` status across all 9 characters.
+- Added `docs/SCULPTURAL_CHARACTER_MIGRATION.md` with measured before/after Node benchmark tables and expanded `scripts/verify-game.ts` (Suite 75 updated for all 9 cast, Suite 77 & Suite 78 added).
+
 ## v1.47.4 — Interface Refinement (2026-12-18)
 - Consolidated shared UI design tokens in `src/index.css`: `--hud-scale`, `--space-panel-*`, `--btn-h-*` (`sm`, `md`, `touch`), `--panel-max-desktop`/`--panel-max-wide`, and `--motion-*` easing curves.
 - Added high-visibility micro-text readability floor lifting sub-11px gameplay labels (`9px`/`10px` → `0.72rem`) when High Visibility is enabled, while preserving existing reading-scale tiers and dyslexia-friendly font mode.

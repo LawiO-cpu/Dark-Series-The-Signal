@@ -165,6 +165,7 @@ export const PromotionalStudioPanels: React.FC<PromotionalStudioPanelsProps> = (
     bones: number;
     vertices: number;
     triangles: number;
+    meshes?: number;
   } | null>(null);
 
   // Environment Studio state
@@ -767,9 +768,9 @@ export const PromotionalStudioPanels: React.FC<PromotionalStudioPanelsProps> = (
     const rigLabel =
       rigStats?.rigMode === 'skinned_skeleton'
         ? `Skinned ${rigStats.bones}-Bone`
-        : characterId === 'investigator' || characterId === 'voss'
-        ? 'Skinned 17-Bone'
-        : 'Procedural Fallback';
+        : rigStats?.rigMode === 'segmented_procedural'
+        ? 'Procedural Fallback'
+        : 'Skinned 17-Bone';
 
     return (
       <div className="flex flex-col gap-4 lg:flex-row lg:h-[70vh] min-h-[540px]">
@@ -807,6 +808,7 @@ export const PromotionalStudioPanels: React.FC<PromotionalStudioPanelsProps> = (
                   <span className="hidden sm:inline text-slate-500">·</span>
                   <span className="hidden sm:inline text-slate-400">
                     {rigStats.triangles.toLocaleString()} tris
+                    {rigStats.meshes ? ` · ${rigStats.meshes} meshes` : ''}
                   </span>
                 </>
               )}
@@ -888,7 +890,9 @@ export const PromotionalStudioPanels: React.FC<PromotionalStudioPanelsProps> = (
               </div>
               {rigStats && (
                 <p className="font-mono text-[9px] text-slate-400">
-                  {rigLabel} · {rigStats.vertices.toLocaleString()} verts ·{' '}
+                  {rigLabel}
+                  {rigStats.meshes ? ` · ${rigStats.meshes} meshes` : ''} ·{' '}
+                  {rigStats.vertices.toLocaleString()} verts ·{' '}
                   {rigStats.triangles.toLocaleString()} tris
                 </p>
               )}

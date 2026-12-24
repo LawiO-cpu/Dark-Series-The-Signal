@@ -4371,7 +4371,10 @@ test('v1.48.3 Character Studio — ShadowMap fix, articulated rigs, locomotion s
 
   // 8. Viewport integrates locomotion state machine & optional glTF adapter
   assert.ok(vpSrc.includes('stepLocomotionStateMachine'));
-  assert.ok(vpSrc.includes('loadOptionalGltfCharacter'));
+  assert.ok(
+    vpSrc.includes('tryUpgradeCharacterAssetWithGltf') && vpSrc.includes('createUnifiedCharacterAsset'),
+    'Temporal3DViewport must use unified hybrid character asset provider wrapping loadOptionalGltfCharacter'
+  );
   assert.ok(vpSrc.includes('computeContactShadowScale'));
 });
 
@@ -4587,8 +4590,8 @@ test('v1.49.0 Character Renaissance — Art Bible, era variants, PBR materials, 
     cMats.materialsToDispose.forEach((m) => m.dispose());
   }
 
-  // 3. All 9 requested emotions produce distinct, finite facial targets & honor reducedMotion blinks
-  assert.equal(ALL_CHARACTER_EXPRESSIONS.length, 9);
+  // 3. All 11 canonical expressions produce distinct, finite facial targets & honor reducedMotion blinks
+  assert.equal(ALL_CHARACTER_EXPRESSIONS.length, 11);
   const signatures = new Set<string>();
   for (const expr of ALL_CHARACTER_EXPRESSIONS) {
     const ft = computeFacialExpressionTargets({
@@ -4603,7 +4606,7 @@ test('v1.49.0 Character Renaissance — Art Bible, era variants, PBR materials, 
     assert.ok(Number.isFinite(ft.mouthOpen) && Number.isFinite(ft.mouthCurve));
     signatures.add(`${ft.leftBrowY.toFixed(4)}|${ft.rightBrowY.toFixed(4)}|${ft.leftBrowTilt.toFixed(3)}|${ft.mouthCurve.toFixed(3)}`);
   }
-  assert.equal(signatures.size, 9, 'Every canonical emotion must produce a distinct facial signature');
+  assert.equal(signatures.size, ALL_CHARACTER_EXPRESSIONS.length, 'Every canonical emotion must produce a distinct facial signature');
 
   // Deterministic blinking fires inside blink window & suppresses under reducedMotion
   let maxBlink = 0;
@@ -5848,7 +5851,7 @@ test('Suite 73: Cinematic Stylized Realism character overhaul — smooth PBR, mi
   ];
   for (const [id, yr] of variants) {
     const rig = buildCharacterRig3D(id, yr, stubMats, stubShadowTex, { quality: 'balanced' });
-    assert.ok(rig.headMorphMesh && rig.headMorphMesh.morphTargetInfluences?.length === 5, `${id} (${yr}) missing 5 facial morph targets`);
+    assert.ok(rig.headMorphMesh && rig.headMorphMesh.morphTargetInfluences?.length === 10, `${id} (${yr}) missing 10 facial morph targets`);
     assert.equal(rig.contactShadow.parent, rig.root);
     rig.geometriesToDispose.forEach((g) => g.dispose());
     rig.materialsToDispose.forEach((m) => m.dispose());
@@ -6030,7 +6033,11 @@ test('Promotional Asset Studio — export formats, spoiler gates, flythroughs, o
   const modal = fs.readFileSync(path.join(root, 'src/components/modals/DeveloperMediaStudioModal.tsx'), 'utf8');
   const app = fs.readFileSync(path.join(root, 'src/App.tsx'), 'utf8');
 
-  assert.ok(charVp.includes('buildCharacterRig3D') && charVp.includes('OrbitControls'), 'CharacterStudioViewport reuses gameplay rigs and OrbitControls');
+  assert.ok(
+    (charVp.includes('buildCharacterRig3D') || charVp.includes('createUnifiedCharacterAsset')) &&
+      charVp.includes('OrbitControls'),
+    'CharacterStudioViewport reuses gameplay rigs and OrbitControls'
+  );
   assert.ok(envVp.includes('buildEpisodeScene3D') && envVp.includes('evaluateFlythroughPath'), 'EnvironmentStudioViewport reuses gameplay scenes and flythroughs');
   assert.ok(panels.includes('composeBeforeAfterPng') && panels.includes('startCanvasVideoRecording'), 'PromotionalStudioPanels integrates comparisons and video capture');
   assert.ok(exportUtil.includes('captureThreeSnapshotCanvas') && exportUtil.includes('validatePngBytes'), 'studioExport handles temporary high-res capture and PNG verification');
@@ -6057,8 +6064,19 @@ test('Flagship Skinned Character Rig — 17-bone skeleton, normalized weights, 5
     darkLeather: stdMat,
   } as unknown as Parameters<typeof buildCharacterRig3D>[2];
 
-  // 1. Flagship benchmarks (Investigator & Voss) use genuine 17-bone GPU SkinnedMesh continuous bodies
-  for (const id of ['investigator', 'voss'] as const) {
+  // 1. ALL 9 canonical characters use genuine 17-bone GPU SkinnedMesh continuous bodies (Sculptural Character Noir Phase 1)
+  const allCast: Array<Parameters<typeof buildCharacterRig3D>[0]> = [
+    'investigator',
+    'voss',
+    'maren',
+    'emil',
+    'hannah',
+    'daniel',
+    'lukas',
+    'jonas',
+    'operator',
+  ];
+  for (const id of allCast) {
     for (const quality of ['performance', 'balanced', 'cinematic'] as const) {
       const rig = buildCharacterRig3D(id, 1986, stubMats, stubShadowTex, { quality });
       assert.equal(rig.rigMode, 'skinned_skeleton', `${id} (${quality}) must use skinned_skeleton`);
@@ -6095,11 +6113,11 @@ test('Flagship Skinned Character Rig — 17-bone skeleton, normalized weights, 5
       }
 
       // Verify articulated 5-digit hands (4 individual fingers + opposed thumb per side)
-      assert.ok(rig.leftElbow.getObjectByName('left_articulated_hand'), 'Missing left 5-digit articulated hand');
-      assert.ok(rig.rightElbow.getObjectByName('right_articulated_hand'), 'Missing right 5-digit articulated hand');
-      assert.ok(rig.leftElbow.getObjectByName('left_finger_index'), 'Missing left index finger');
-      assert.ok(rig.rightElbow.getObjectByName('right_finger_pinky'), 'Missing right pinky finger');
-      assert.ok(rig.rightElbow.getObjectByName('right_thumb_pivot'), 'Missing right opposed thumb');
+      assert.ok(rig.leftElbow.getObjectByName('left_articulated_hand'), `${id} missing left 5-digit articulated hand`);
+      assert.ok(rig.rightElbow.getObjectByName('right_articulated_hand'), `${id} missing right 5-digit articulated hand`);
+      assert.ok(rig.leftElbow.getObjectByName('left_finger_index'), `${id} missing left index finger`);
+      assert.ok(rig.rightElbow.getObjectByName('right_finger_pinky'), `${id} missing right pinky finger`);
+      assert.ok(rig.rightElbow.getObjectByName('right_thumb_pivot'), `${id} missing right opposed thumb`);
 
       rig.skinnedHandle!.dispose();
       rig.geometriesToDispose.forEach((g) => g.dispose());
@@ -6107,12 +6125,15 @@ test('Flagship Skinned Character Rig — 17-bone skeleton, normalized weights, 5
     }
   }
 
-  // 2. Non-migrated cast honestly retains segmented_procedural fallback pending Investigator/Voss sign-off
-  const marenRig = buildCharacterRig3D('maren', 1986, stubMats, stubShadowTex, { quality: 'balanced' });
-  assert.equal(marenRig.rigMode, 'segmented_procedural', 'Non-migrated cast must retain procedural fallback');
-  assert.equal(marenRig.skinnedHandle, undefined);
-  marenRig.geometriesToDispose.forEach((g) => g.dispose());
-  marenRig.materialsToDispose.forEach((m) => m.dispose());
+  // 2. Explicit forceProcedural flag remains available solely for before/after QA comparison
+  const marenProc = buildCharacterRig3D('maren', 1986, stubMats, stubShadowTex, {
+    quality: 'balanced',
+    forceProcedural: true,
+  });
+  assert.equal(marenProc.rigMode, 'segmented_procedural', 'forceProcedural must select legacy fallback for QA comparison');
+  assert.equal(marenProc.skinnedHandle, undefined);
+  marenProc.geometriesToDispose.forEach((g) => g.dispose());
+  marenProc.materialsToDispose.forEach((m) => m.dispose());
 
   // 3. Live animation sync drives actual 17-bone Skeleton transforms during walk, crouch & flashlight aim
   const invRig = buildCharacterRig3D('investigator', 1986, stubMats, stubShadowTex, { quality: 'cinematic' });
@@ -6260,6 +6281,408 @@ test('Character Studio Upgrade — Box3 auto-framing, 9 camera presets, 4 lighti
     'CharacterStudioViewport must implement turnaround capture, Box3 auto-framing, wireframe overlay, and cyclorama'
   );
   assert.ok(exportUtil.includes('export async function composeTurnaroundSheetPng'), 'studioExport must export composeTurnaroundSheetPng');
+});
+
+// Suite 77: Character Screenshot Bugfixes — Shoulder/Cuff Alignment, Hand Grips, NPC Prop Aim, Headgear, Hair & Facial Surface Clearance
+test('Suite 77: Flagship shoulder alignment, articulated prop grip, NPC prop aim, headgear axis, hair clearance & facial Z clearance', () => {
+  const stdMat = new THREE.MeshStandardMaterial();
+  const basicMat = new THREE.MeshBasicMaterial();
+  const stubShadowTex = new THREE.Texture();
+  const stubMats = {
+    brass: stdMat,
+    glass: stdMat,
+    paper: stdMat,
+    paintedSteelCruiser: stdMat,
+    radioCyanGlow: basicMat,
+    lampGlow: basicMat,
+    chrome: stdMat,
+    steel: stdMat,
+    rubberTire: stdMat,
+    wood: stdMat,
+    darkLeather: stdMat,
+  } as unknown as Parameters<typeof buildCharacterRig3D>[2];
+
+  // 1. Flagship shoulder/wrist X aligns with skeleton bones (±0.001) & cuffs hug wrists with zero floating offset
+  for (const id of ['investigator', 'voss'] as const) {
+    const rig = buildCharacterRig3D(id, 1953, stubMats, stubShadowTex, { quality: 'cinematic' });
+    const boneLX = rig.skinnedHandle!.bones.left_shoulder.position.x;
+    const boneRX = rig.skinnedHandle!.bones.right_shoulder.position.x;
+    assert.ok(Math.abs(rig.leftShoulder.position.x - boneLX) < 0.001, `${id} leftShoulder X mismatch vs skeleton bone`);
+    assert.ok(Math.abs(rig.rightShoulder.position.x - boneRX) < 0.001, `${id} rightShoulder X mismatch vs skeleton bone`);
+
+    // 2. Articulated fingers & thumb close firmly around active props (negative palmar X curl) and relax when empty-handed
+    assert.ok(rig.leftHandGrip && rig.rightHandGrip, `${id} must expose leftHandGrip & rightHandGrip`);
+    const idleTargets = computeInvestigatorTargets({
+      pose: 'idle',
+      stridePhase: 0,
+      breathPhase: 0,
+      flashlightOn: true,
+      archetype: id,
+      expression: 'neutral',
+      timeSec: 0,
+    });
+    for (let i = 0; i < 60; i += 1) {
+      applyMotionTargetsToRig(rig, idleTargets, 1 / 60, 'right', {
+        showFlashlight: true,
+        flashlightOn: true,
+        showRadio: false,
+      });
+    }
+    for (const f of rig.rightHandGrip!.fingers) {
+      assert.ok(f.basePivot.rotation.x < -0.9, `${id} gripped finger must curl forward (< -0.9 rad), got ${f.basePivot.rotation.x}`);
+    }
+    for (let i = 0; i < 60; i += 1) {
+      applyMotionTargetsToRig(rig, idleTargets, 1 / 60, 'right', {
+        showFlashlight: false,
+        flashlightOn: false,
+        showRadio: false,
+      });
+    }
+    for (const f of rig.rightHandGrip!.fingers) {
+      assert.ok(f.basePivot.rotation.x > -0.5, `${id} open finger must relax (> -0.5 rad), got ${f.basePivot.rotation.x}`);
+    }
+
+    // 3. Forehead hairline clears brows and mouth/brows sit proud of sculpted face surface
+    rig.root.updateMatrixWorld(true);
+    const hg = rig.headGroup;
+    assert.ok(rig.mouthLine.position.z >= 0.108, `${id} mouthLine.z must clear sculpted lip surface (>= 0.108)`);
+    assert.ok(rig.leftBrow.position.z >= 0.108, `${id} leftBrow.z must clear brow ridge (>= 0.108)`);
+    assert.ok(rig.rightBrow.position.z >= 0.108, `${id} rightBrow.z must clear brow ridge (>= 0.108)`);
+    let minHairFrontY = Infinity;
+    rig.hairSwayGroup?.traverse((o) => {
+      if (o instanceof THREE.Mesh && o.geometry.attributes.position) {
+        const p = o.geometry.attributes.position as THREE.BufferAttribute;
+        for (let i = 0; i < p.count; i += 1) {
+          const lv = hg.worldToLocal(new THREE.Vector3(p.getX(i), p.getY(i), p.getZ(i)).applyMatrix4(o.matrixWorld));
+          if (lv.z > 0.05 && Math.abs(lv.x) < 0.08 && lv.y < minHairFrontY) minHairFrontY = lv.y;
+        }
+      }
+    });
+    assert.ok(
+      minHairFrontY > rig.leftBrow.position.y + 0.015,
+      `${id} hair cap front (${minHairFrontY.toFixed(3)}) must clear brows (${rig.leftBrow.position.y.toFixed(3)})`
+    );
+
+    rig.skinnedHandle!.dispose();
+    rig.geometriesToDispose.forEach((g) => g.dispose());
+    rig.materialsToDispose.forEach((m) => m.dispose());
+  }
+
+  // 4. NPC holding a prop raises right shoulder/elbow naturally (prevents flashlight jutting horizontally from hanging hip)
+  const npcFlash = computeNpcTargets({ emote: 'idle', breathPhase: 0, isTalking: false, holdingProp: true, flashlightOn: true });
+  const npcProp = computeNpcTargets({ emote: 'idle', breathPhase: 0, isTalking: false, holdingProp: true, flashlightOn: false });
+  assert.ok(npcFlash.rightShoulderX < -0.45 && npcFlash.rightElbowX < -0.65, 'NPC aiming flashlight must raise arm');
+  assert.ok(npcProp.rightShoulderX < -0.25 && npcProp.rightElbowX < -0.65, 'NPC holding prop must flex elbow');
+
+  // 5. Headphone band axis and full-rig HUD stats wiring checks
+  const root = process.cwd();
+  const rigSrc = fs.readFileSync(path.join(root, 'src/assets/3d/characters/characterRig.ts'), 'utf8');
+  const hairSrc = fs.readFileSync(path.join(root, 'src/assets/3d/characters/stylizedCharacterGeometry.ts'), 'utf8');
+  const vpSrc = fs.readFileSync(path.join(root, 'src/components/studio/CharacterStudioViewport.tsx'), 'utf8');
+  const panelsSrc = fs.readFileSync(path.join(root, 'src/components/studio/PromotionalStudioPanels.tsx'), 'utf8');
+
+  assert.ok(!rigSrc.includes('band.rotation.y = Math.PI / 2'), 'Headphone band must not rotate 90deg across the forehead');
+  assert.ok(rigSrc.includes('FLAGSHIP_SHOULDER_BASE_X'), 'characterRig must share FLAGSHIP_SHOULDER_BASE_X with skinnedCharacterBuilder');
+  assert.ok(hairSrc.includes('Math.max(y, 0.042'), 'stylizedCharacterGeometry hair cap must lift front hairline above brows');
+  assert.ok(vpSrc.includes('meshes: totalMeshes') && panelsSrc.includes('rigStats.meshes'), 'Character Studio HUD must report full-rig mesh count');
+
+  stdMat.dispose();
+  basicMat.dispose();
+  stubShadowTex.dispose();
+});
+
+// Suite 78: Sculptural Character Noir Phase 1 — Full-Cast Hybrid Pipeline Registry & Era Alignment
+test('Suite 78: Sculptural Character Noir Phase 1 — authoritative registry, zero fake GLB URLs, full-cast bone alignment & hair clearance', async () => {
+  const pipeline = await import('../src/assets/3d/characters/characterPipeline');
+  const summary = pipeline.getCharacterPipelineSummary();
+  assert.equal(summary.totalCast, 9, 'Expected 9 canonical characters in registry');
+  assert.equal(summary.skinnedCast, 9, 'All 9 canonical characters must run skinned pipeline in Phase 1');
+  assert.equal(summary.externalGltfAssets, 0, 'Zero nonexistent external GLB URLs permitted');
+  assert.equal(summary.canonicalBones, 17);
+  assert.equal(summary.morphTargetsPerHead, 10);
+  assert.equal(summary.renderer, 'webgl2');
+
+  // Verify deferred tech ledger keeps WebGPU/TSL, Rapier, Meshopt, KTX2 honestly deferred
+  const evalMap = new Map(pipeline.SCULPTURAL_TECH_EVALUATION.map((e) => [e.id, e]));
+  assert.equal(evalMap.get('webgl2')?.status, 'active_production');
+  assert.equal(evalMap.get('glb_gltf')?.status, 'adapter_ready_no_assets');
+  assert.equal(evalMap.get('meshopt')?.status, 'deferred_evaluation');
+  assert.equal(evalMap.get('ktx2')?.status, 'deferred_evaluation');
+  assert.equal(evalMap.get('rapier')?.status, 'deferred_evaluation');
+  assert.equal(evalMap.get('webgpu_tsl')?.status, 'deferred_evaluation');
+
+  const stdMat = new THREE.MeshStandardMaterial();
+  const basicMat = new THREE.MeshBasicMaterial();
+  const stubShadowTex = new THREE.Texture();
+  const stubMats = {
+    brass: stdMat,
+    glass: stdMat,
+    paper: stdMat,
+    paintedSteelCruiser: stdMat,
+    radioCyanGlow: basicMat,
+    lampGlow: basicMat,
+    chrome: stdMat,
+    steel: stdMat,
+    rubberTire: stdMat,
+    wood: stdMat,
+    darkLeather: stdMat,
+  } as unknown as Parameters<typeof buildCharacterRig3D>[2];
+
+  // Every character x canonical era variant must maintain exact shoulder-bone alignment and brow clearance
+  for (const entry of Object.values(pipeline.CHARACTER_ASSET_REGISTRY)) {
+    assert.equal(entry.optionalGltfUrl, null, `${entry.id} must not register nonexistent GLB URL`);
+    assert.equal(entry.backend, 'procedural_skinned');
+    for (const year of entry.eraYears) {
+      const rig = buildCharacterRig3D(entry.id, year, stubMats, stubShadowTex, { quality: 'balanced' });
+      assert.equal(rig.rigMode, 'skinned_skeleton', `${entry.id} (${year}) must be skinned`);
+      const boneLX = rig.skinnedHandle!.bones.left_shoulder.position.x;
+      const boneRX = rig.skinnedHandle!.bones.right_shoulder.position.x;
+      assert.ok(Math.abs(rig.leftShoulder.position.x - boneLX) < 0.001, `${entry.id} (${year}) left shoulder bone drift`);
+      assert.ok(Math.abs(rig.rightShoulder.position.x - boneRX) < 0.001, `${entry.id} (${year}) right shoulder bone drift`);
+
+      rig.root.updateMatrixWorld(true);
+      const hg = rig.headGroup;
+      let minHairY = Infinity;
+      rig.hairSwayGroup?.traverse((o) => {
+        if (o instanceof THREE.Mesh && o.geometry.attributes.position) {
+          const p = o.geometry.attributes.position as THREE.BufferAttribute;
+          for (let i = 0; i < p.count; i += 1) {
+            const lv = hg.worldToLocal(
+              new THREE.Vector3(p.getX(i), p.getY(i), p.getZ(i)).applyMatrix4(o.matrixWorld)
+            );
+            if (lv.z > 0.05 && Math.abs(lv.x) < 0.08 && lv.y < minHairY) minHairY = lv.y;
+          }
+        }
+      });
+      assert.ok(
+        minHairY > rig.leftBrow.position.y + 0.015,
+        `${entry.id} (${year}) hair front (${minHairY.toFixed(3)}) must clear brows (${rig.leftBrow.position.y.toFixed(3)})`
+      );
+      rig.skinnedHandle!.dispose();
+      rig.geometriesToDispose.forEach((g) => g.dispose());
+      rig.materialsToDispose.forEach((m) => m.dispose());
+    }
+  }
+
+  stdMat.dispose();
+  basicMat.dispose();
+  stubShadowTex.dispose();
+});
+
+// Suite 79: v1.54.0 Sculptural Foundation — Unified Procedural + GLB Provider, Proportions & Flagship Anatomical Lofts
+test('Suite 79: v1.54.0 Sculptural Foundation — adjustable proportions, flagship sculptural_v2 cross-sections & unified hybrid provider', async () => {
+  const artBible = await import('../src/assets/3d/characters/characterArtBible');
+  const adapter = await import('../src/assets/3d/animations/gltfClipAdapter');
+
+  // 1. Adjustable proportions resolve cleanly with clamping and era aging (non-mutating)
+  const voss86 = artBible.resolveCharacterProportions('voss', 1986);
+  const voss53 = artBible.resolveCharacterProportions('voss', 1953);
+  assert.equal(voss86.age, 'mature');
+  assert.equal(voss53.age, 'adult');
+  assert.notEqual(voss86.physique, voss53.physique, 'Voss 1953 vs 1986 physique should reflect aging');
+  const clamped = artBible.resolveCharacterProportions('investigator', 1986, {
+    limbLength: 9.0,
+    postureForwardLean: 5.0,
+    shoulderSlope: 0.1,
+  });
+  assert.equal(clamped.limbLength, 1.12);
+  assert.equal(clamped.postureForwardLean, 0.14);
+  assert.equal(clamped.shoulderSlope, 0.8);
+
+  // 2. Unified provider constructs flagship sculptural_v2 rigs for Investigator & Voss, baseline_skinned for others
+  const stdMat = new THREE.MeshStandardMaterial();
+  const basicMat = new THREE.MeshBasicMaterial();
+  const stubShadowTex = new THREE.Texture();
+  const stubMats = {
+    brass: stdMat,
+    glass: stdMat,
+    paper: stdMat,
+    paintedSteelCruiser: stdMat,
+    radioCyanGlow: basicMat,
+    lampGlow: basicMat,
+    chrome: stdMat,
+    steel: stdMat,
+    rubberTire: stdMat,
+    wood: stdMat,
+    darkLeather: stdMat,
+  } as unknown as Parameters<typeof buildCharacterRig3D>[2];
+
+  for (const id of ['investigator', 'voss'] as const) {
+    const asset = adapter.createUnifiedCharacterAsset({
+      archetype: id,
+      year: 1986,
+      mats: stubMats,
+      contactShadowTex: stubShadowTex,
+      quality: 'cinematic',
+    });
+    assert.equal(asset.source, 'procedural_skinned');
+    assert.equal(asset.materialProfile.anatomyProfile, 'sculptural_v2');
+    assert.equal(asset.skeleton?.bones.length, 17);
+    assert.equal(asset.morphTargetNames.length, 10);
+    assert.ok(asset.sockets.rightHand && asset.sockets.leftHand && asset.sockets.head && asset.sockets.pelvis && asset.sockets.back);
+
+    // Check anatomical flat-oval wrist cross-section (narrower X than Z) on sculptural_v2 arm mesh
+    const arm = asset.rig.skinnedHandle!.skinnedMeshes.find((m) => m.name === 'skinned_left_arm')!;
+    const pos = arm.geometry.attributes.position as THREE.BufferAttribute;
+    let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+    for (let i = 0; i < pos.count; i += 1) {
+      if (Math.abs(pos.getY(i) - 0.735) < 0.005) {
+        const x = pos.getX(i), z = pos.getZ(i);
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+        if (z < minZ) minZ = z;
+        if (z > maxZ) maxZ = z;
+      }
+    }
+    const wristSpanX = maxX - minX;
+    const wristSpanZ = maxZ - minZ;
+    assert.ok(wristSpanX < wristSpanZ, `${id} sculptural_v2 wrist should be oval (X=${wristSpanX.toFixed(4)} < Z=${wristSpanZ.toFixed(4)})`);
+
+    // 3. Reliable procedural fallback when registry is empty or external GLB load fails
+    const emptyUpgrade = await adapter.tryUpgradeCharacterAssetWithGltf(asset, { assetMap: {} });
+    assert.equal(emptyUpgrade, false, 'Empty registry must keep procedural rig live');
+    assert.equal(asset.source, 'procedural_skinned');
+
+    asset.dispose();
+  }
+
+  const marenAsset = adapter.createUnifiedCharacterAsset({
+    archetype: 'maren',
+    year: 1986,
+    mats: stubMats,
+    contactShadowTex: stubShadowTex,
+    quality: 'balanced',
+  });
+  assert.equal(marenAsset.materialProfile.anatomyProfile, 'baseline_skinned');
+  marenAsset.dispose();
+
+  // 4. Both Gameplay and Media Studio consume the single unified provider (no competing loader)
+  const root = process.cwd();
+  const studioVp = fs.readFileSync(path.join(root, 'src/components/studio/CharacterStudioViewport.tsx'), 'utf8');
+  const gameVp = fs.readFileSync(path.join(root, 'src/components/exploration/Temporal3DViewport.tsx'), 'utf8');
+  assert.ok(
+    studioVp.includes('createUnifiedCharacterAsset') && studioVp.includes('tryUpgradeCharacterAssetWithGltf'),
+    'CharacterStudioViewport must use unified hybrid character provider'
+  );
+  assert.ok(
+    gameVp.includes('createUnifiedCharacterAsset') && gameVp.includes('tryUpgradeCharacterAssetWithGltf'),
+    'Temporal3DViewport must use unified hybrid character provider'
+  );
+  assert.ok(Object.keys(adapter.CHARACTER_GLTF_ASSET_MAP).length === 0, 'CHARACTER_GLTF_ASSET_MAP must stay empty without verified GLB files');
+
+  stdMat.dispose();
+  basicMat.dispose();
+  stubShadowTex.dispose();
+});
+
+// Suite 80: v1.54.1 Faces of Blackwood — Procedural Facial Anatomy, Identity Profiles, 10 Morphs & Zero-Clip Hairline
+test('Suite 80: v1.54.1 Faces of Blackwood — distinct faces, 10 morphs, hairline clearance, facial hair & restrained gaze/dialogue', async () => {
+  const artBible = await import('../src/assets/3d/characters/characterArtBible');
+  const faceGeo = await import('../src/assets/3d/characters/stylizedCharacterGeometry');
+  const exprMod = await import('../src/assets/3d/animations/facialExpressions');
+
+  const cast: CharacterArchetypeId[] = [
+    'investigator', 'voss', 'maren', 'emil', 'hannah', 'daniel', 'lukas', 'jonas', 'operator',
+  ];
+
+  // 1. All 9 characters have distinct facial identities (no recolored universal head)
+  const faceSigs = new Set<string>();
+  for (const id of cast) {
+    const f = artBible.resolveCharacterFace(id, 1986);
+    faceSigs.add(`${f.faceWidth.toFixed(2)}|${f.jawWidth.toFixed(2)}|${f.noseBridgeCurve.toFixed(2)}|${f.eyeSpacing.toFixed(2)}|${f.hairlineRecession.toFixed(2)}|${f.facialHair}`);
+    assert.ok(f.eyeSize >= 0.8 && f.eyeSize <= 1.06, `${id} eyeSize should avoid oversized cartoon proportions`);
+  }
+  assert.equal(faceSigs.size, 9, 'Every canonical character must carry a distinct facial identity signature');
+
+  // Era facial aging differs for Voss (1953 vs 1986) and Maren (1953 vs 2019)
+  const voss53 = artBible.resolveCharacterFace('voss', 1953);
+  const voss86 = artBible.resolveCharacterFace('voss', 1986);
+  assert.ok(voss86.ageWrinkleDepth > voss53.ageWrinkleDepth && voss86.hairlineRecession > voss53.hairlineRecession);
+  const maren53 = artBible.resolveCharacterFace('maren', 1953);
+  const maren19 = artBible.resolveCharacterFace('maren', 2019);
+  assert.ok(maren19.ageWrinkleDepth > maren53.ageWrinkleDepth && maren19.cheekboneProminence > maren53.cheekboneProminence);
+
+  // 2. Sculpted head produces 10 named morph targets on Balanced/Cinematic & zero NaNs across all cast
+  assert.equal(faceGeo.CHARACTER_MORPH_TARGET_NAMES.length, 10);
+  const stdMat = new THREE.MeshStandardMaterial();
+  const basicMat = new THREE.MeshBasicMaterial();
+  const stubShadowTex = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1);
+  stubShadowTex.needsUpdate = true;
+  const stubMats = new Proxy({} as any, { get: () => stdMat });
+
+  for (const id of cast) {
+    const rig = buildCharacterRig3D(id, 1986, stubMats, stubShadowTex, { quality: 'balanced' });
+    const headMesh = rig.headMorphMesh!;
+    assert.ok(headMesh, `${id} missing headMorphMesh`);
+    assert.equal(headMesh.morphTargetInfluences?.length, 10, `${id} expected 10 morph targets`);
+    assert.ok(rig.leftLowerLid && rig.rightLowerLid, `${id} must expose upper & lower sculpted eyelids`);
+    assert.ok(rig.mouthLine.getObjectByName('mouth_crease'), `${id} lips must carry recessed mouth crease`);
+
+    // Verify hair cap outer vertices sit cleanly outside cranium surface at front forehead
+    const f = artBible.resolveCharacterFace(id, 1986);
+    const [fhX, fhY, fhZ] = faceGeo.computeHeadSurfacePoint(0, 0.55, 0.835, f);
+    const hairMesh = rig.hairSwayGroup.children[0] as THREE.Mesh;
+    const hPos = hairMesh.geometry.attributes.position as THREE.BufferAttribute;
+    let maxFrontHairZ = -Infinity;
+    for (let i = 0; i < hPos.count; i += 1) {
+      const hz = hPos.getZ(i) + rig.hairSwayGroup.position.z;
+      const hx = Math.abs(hPos.getX(i));
+      const hy = hPos.getY(i) + rig.hairSwayGroup.position.y;
+      if (hx < 0.04 && Math.abs(hy - fhY) < 0.035 && hz > maxFrontHairZ) {
+        maxFrontHairZ = hz;
+      }
+    }
+    assert.ok(
+      maxFrontHairZ > fhZ + 0.002,
+      `${id} front hair shell (${maxFrontHairZ.toFixed(4)}) must clear forehead skin (${fhZ.toFixed(4)}) by >= 2mm`
+    );
+
+    // Check finite vertices & normals on head geometry
+    const hNorm = headMesh.geometry.attributes.normal as THREE.BufferAttribute;
+    for (let i = 0; i < hNorm.count; i += 1) {
+      assert.ok(
+        Number.isFinite(hNorm.getX(i)) && Number.isFinite(hNorm.getY(i)) && Number.isFinite(hNorm.getZ(i)),
+        `${id} head normal NaN at ${i}`
+      );
+    }
+
+    // Apply all 11 expressions and confirm morphs stay [0,1], gaze stays bounded, features stay attached
+    for (const expr of exprMod.ALL_CHARACTER_EXPRESSIONS) {
+      const ft = exprMod.computeFacialExpressionTargets({
+        expression: expr,
+        timeSec: 1.4,
+        archetype: id,
+        isTalking: expr === 'conversational',
+        fatigueLevel: expr === 'fatigue' ? 0.8 : 0,
+      });
+      const targets = {
+        ...computeNpcTargets({ emote: 'idle', breathPhase: 0.3, isTalking: expr === 'conversational', archetype: id, expression: expr, timeSec: 1.4 }),
+        ...ft,
+      };
+      for (let s = 0; s < 12; s += 1) {
+        applyMotionTargetsToRig(rig, targets, 1 / 60, 'right', { showFlashlight: false, showRadio: false });
+      }
+      for (const w of headMesh.morphTargetInfluences!) {
+        assert.ok(Number.isFinite(w) && w >= 0 && w <= 1, `${id}/${expr} invalid morph weight ${w}`);
+      }
+      assert.ok(Math.abs(rig.leftEye.rotation.y) <= 0.29 && Math.abs(rig.leftEye.rotation.x) <= 0.17, `${id}/${expr} gaze out of bounds`);
+      assert.ok(rig.mouthLine.position.z >= 0.108 && rig.leftBrow.position.z >= 0.108, `${id}/${expr} detached face feature`);
+    }
+
+    rig.skinnedHandle?.dispose();
+    rig.geometriesToDispose.forEach((g) => g.dispose());
+    rig.materialsToDispose.forEach((m) => m.dispose());
+  }
+
+  // 3. Dialogue context & fatigue resolution stay restrained
+  assert.equal(exprMod.resolveCharacterExpression({ archetype: 'voss', isTalking: true }), 'conversational');
+  assert.equal(exprMod.resolveCharacterExpression({ archetype: 'emil', fatigueLevel: 0.78 }), 'fatigue');
+  assert.equal(exprMod.resolveCharacterExpression({ archetype: 'maren', dialogueTone: 'somber' }), 'grief');
+  assert.equal(exprMod.resolveCharacterExpression({ archetype: 'voss', dialogueTone: 'suspicious' }), 'suspicion');
+
+  stdMat.dispose();
+  basicMat.dispose();
+  stubShadowTex.dispose();
 });
 
 console.log(`\nAll ${passed} integrity & logic suites passed.`);

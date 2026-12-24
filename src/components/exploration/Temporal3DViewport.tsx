@@ -24,7 +24,7 @@ import {
   ensureRectAreaLightInit,
   type LocalReflectionProbe,
 } from '../../assets/3d/core/threeTypes';
-import { buildCharacterRig3D, type CharacterArchetypeId } from '../../assets/3d/characters/characterRig';
+import { type CharacterArchetypeId } from '../../assets/3d/characters/characterRig';
 import {
   applyMotionTargetsToRig,
   computeContactShadowScale,
@@ -35,8 +35,10 @@ import {
   stepLocomotionStateMachine,
 } from '../../assets/3d/animations/locomotionBlender';
 import {
-  loadOptionalGltfCharacter,
+  createUnifiedCharacterAsset,
+  tryUpgradeCharacterAssetWithGltf,
   type GltfCharacterInstance,
+  type UnifiedCharacterAssetHandle,
 } from '../../assets/3d/animations/gltfClipAdapter';
 import { buildEpisodeScene3D, type UnifiedScene3DHandle } from '../../assets/3d/environments/episodeScenes3D';
 import {
@@ -651,14 +653,16 @@ export const Temporal3DViewport = forwardRef<Temporal3DViewportHandle, Temporal3
       isSoftwareWebGL: isSoftwareGl,
     });
 
-    // Build Investigator Rig
-    const playerRig = buildCharacterRig3D(
-      'investigator',
-      initYear,
+    // Build Investigator via Unified Procedural + GLB Character Asset Provider
+    const playerAsset: UnifiedCharacterAssetHandle = createUnifiedCharacterAsset({
+      archetype: 'investigator',
+      year: initYear,
       mats,
-      scene3D.backdrops.contactShadowTexture,
-      { castShadow: allowShadows, quality: activePreset }
-    );
+      contactShadowTex: scene3D.backdrops.contactShadowTexture,
+      castShadow: allowShadows,
+      quality: activePreset,
+    });
+    const playerRig = playerAsset.rig;
     const initPlayer3 = worldPctTo3D(
       latestPropsRef.current.kinematics.x,
       latestPropsRef.current.kinematics.depth,
@@ -669,39 +673,44 @@ export const Temporal3DViewport = forwardRef<Temporal3DViewportHandle, Temporal3
 
     // Optional glTF skeletal clip override (no-op / zero 404s when no asset URL is registered)
     let playerGltf: GltfCharacterInstance | null = null;
-    void loadOptionalGltfCharacter('investigator', { castShadow: allowShadows }).then((inst) => {
-      if (!inst) return;
-      if (disposed) {
-        inst.dispose();
-        return;
-      }
-      playerGltf = inst;
-      playerRig.root.visible = false;
-      scene.add(inst.scene);
+    void tryUpgradeCharacterAssetWithGltf(playerAsset, {
+      castShadow: allowShadows,
+      isCancelled: () => disposed,
+      onAttached: (inst) => {
+        playerGltf = inst;
+        scene.add(inst.scene);
+      },
     });
 
-    // Build Primary NPC Rig (dynamically hot-swapped if speakerId archetype changes — NO full scene rebuild!)
+    // Build Primary NPC via Unified Provider (hot-swapped if speakerId archetype changes — NO full scene rebuild!)
     let currentNpcArchetype: CharacterArchetypeId = resolveArchetype(latestPropsRef.current.speakerId);
-    let npcRig = buildCharacterRig3D(
-      currentNpcArchetype,
-      initYear,
+    let npcAsset: UnifiedCharacterAssetHandle = createUnifiedCharacterAsset({
+      archetype: currentNpcArchetype,
+      year: initYear,
       mats,
-      scene3D.backdrops.contactShadowTexture,
-      { isEcho: currentNpcArchetype === 'operator', castShadow: allowShadows, quality: activePreset }
-    );
+      contactShadowTex: scene3D.backdrops.contactShadowTexture,
+      isEcho: currentNpcArchetype === 'operator',
+      castShadow: allowShadows,
+      quality: activePreset,
+    });
+    let npcRig = npcAsset.rig;
     scene.add(npcRig.root);
 
-    // Optional Secondary NPC Rig (for dual-presence climax in Origin Chamber s3e5)
-    let secondaryNpcRig: ReturnType<typeof buildCharacterRig3D> | null = null;
+    // Optional Secondary NPC (for dual-presence climax in Origin Chamber s3e5)
+    let secondaryNpcAsset: UnifiedCharacterAssetHandle | null = null;
+    let secondaryNpcRig: UnifiedCharacterAssetHandle['rig'] | null = null;
     if (scene3D.secondaryNpcAnchor) {
       const secId = resolveArchetype(scene3D.secondaryNpcAnchor.speakerId);
-      secondaryNpcRig = buildCharacterRig3D(
-        secId,
-        latestPropsRef.current.year,
+      secondaryNpcAsset = createUnifiedCharacterAsset({
+        archetype: secId,
+        year: latestPropsRef.current.year,
         mats,
-        scene3D.backdrops.contactShadowTexture,
-        { isEcho: secId === 'operator', castShadow: allowShadows, quality: activePreset }
-      );
+        contactShadowTex: scene3D.backdrops.contactShadowTexture,
+        isEcho: secId === 'operator',
+        castShadow: allowShadows,
+        quality: activePreset,
+      });
+      secondaryNpcRig = secondaryNpcAsset.rig;
       const sec3 = worldPctTo3D(scene3D.secondaryNpcAnchor.x, scene3D.secondaryNpcAnchor.depth, initRoom);
       secondaryNpcRig.root.position.set(sec3.x, sec3.y, sec3.z);
       scene.add(secondaryNpcRig.root);
@@ -1095,16 +1104,18 @@ export const Temporal3DViewport = forwardRef<Temporal3DViewportHandle, Temporal3
       const desiredNpcArchetype = resolveArchetype(p.speakerId);
       if (desiredNpcArchetype !== currentNpcArchetype) {
         scene.remove(npcRig.root);
-        npcRig.geometriesToDispose.forEach((g) => g.dispose());
-        npcRig.materialsToDispose.forEach((m) => m.dispose());
+        npcAsset.dispose();
         currentNpcArchetype = desiredNpcArchetype;
-        npcRig = buildCharacterRig3D(
-          currentNpcArchetype,
-          initYear,
+        npcAsset = createUnifiedCharacterAsset({
+          archetype: currentNpcArchetype,
+          year: initYear,
           mats,
-          scene3D.backdrops.contactShadowTexture,
-          { isEcho: currentNpcArchetype === 'operator', castShadow: allowShadows, quality: activePreset }
-        );
+          contactShadowTex: scene3D.backdrops.contactShadowTexture,
+          isEcho: currentNpcArchetype === 'operator',
+          castShadow: allowShadows,
+          quality: activePreset,
+        });
+        npcRig = npcAsset.rig;
         scene.add(npcRig.root);
       }
 
@@ -1447,19 +1458,13 @@ export const Temporal3DViewport = forwardRef<Temporal3DViewportHandle, Temporal3
       renderer.domElement.removeEventListener('webglcontextlost', handleContextLost);
       renderer.domElement.removeEventListener('webglcontextrestored', handleContextRestored);
 
-      playerRig.geometriesToDispose.forEach((g) => g.dispose());
-      playerRig.materialsToDispose.forEach((m) => m.dispose());
       if (playerGltf) {
         scene.remove(playerGltf.scene);
-        playerGltf.dispose();
         playerGltf = null;
       }
-      npcRig.geometriesToDispose.forEach((g) => g.dispose());
-      npcRig.materialsToDispose.forEach((m) => m.dispose());
-      if (secondaryNpcRig) {
-        secondaryNpcRig.geometriesToDispose.forEach((g) => g.dispose());
-        secondaryNpcRig.materialsToDispose.forEach((m) => m.dispose());
-      }
+      playerAsset.dispose();
+      npcAsset.dispose();
+      secondaryNpcAsset?.dispose();
       goalGeo.dispose();
       goalMat.dispose();
       walkGeo.dispose();

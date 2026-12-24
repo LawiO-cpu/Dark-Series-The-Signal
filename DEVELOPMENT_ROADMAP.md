@@ -62,3 +62,16 @@
 - Desktop wrapper evaluation (**Tauri** / **Electron** offline-first build with self-hosted fonts & zero external network dependencies).
 - Final `vite build` verification (`<= 500 kB` per JS chunk, clean `dist/` free of `.ts` artifacts, compressed `< 32 KB` icons).
 - Release candidate full-playthrough QA across all 6 endings and Second Cycle carryover.
+
+---
+
+## Sculptural Character Noir — Master Character Roadmap (Active)
+**Objective:** Establish **Sculptural Character Noir** (hybrid procedural `BufferGeometry`, 17-bone GPU `SkinnedMesh`, 5 facial morph targets, PBR materials, optional GLB/glTF) while preserving **Low-Poly Temporal Noir** environments. Detailed measurements: `docs/SCULPTURAL_CHARACTER_MIGRATION.md`.
+
+- **v1.54.0 — Sculptural Foundation *(Completed 2026-12-24)*:** Unified procedural + GLB hybrid asset provider (`gltfClipAdapter.ts`), shared Gameplay & Media Studio consumption, adjustable `age`/`physique`/`limbLength`/`posture`/`shoulderSlope` proportions, flagship `sculptural_v2` anatomical lofts on Investigator & Voss (`baseline_skinned` on remaining 7 cast), zero fake GLB URLs, **Suites 75/77/78/79** green.
+- **Phase 2 — Draw-Call Batching, Material Atlas & Remaining Cast `sculptural_v2` *(Next)*:** Merge static coat trim, buttons, buckles, and finger sub-parts per material (`123–141` → `<= 28–40` meshes/char) and promote remaining 7 cast to `sculptural_v2` after flagship visual sign-off.
+- **Phase 3 — Secondary Motion & Acting Polish:** Refine cloth/scarf/hair springs, dialogue micro-expressions, and foot-plant IK; evaluate **Rapier WASM** only if rigid-body/ragdoll interaction is needed.
+- **Phase 4 — Optional GLB/glTF Asset Delivery:** Evaluate **Meshopt** & **KTX2 / Basis Universal** compression only when external authored GLB files exist.
+- **Phase 5 — Mobile Media Studio Access & Visual E2E QA:** Add Pause/Settings Dev entry + player Photo Mode share bottom sheet (`navigator.share`); execute Playwright WebGL visual regression and physical mobile device profiling.
+- **Phase 6 — Next-Gen Backend Evaluation:** Evaluate **WebGPU + TSL Node Materials** while keeping WebGL2 as the reliable production renderer until Safari/Android parity is validated.
+
