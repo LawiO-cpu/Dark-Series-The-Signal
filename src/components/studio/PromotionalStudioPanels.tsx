@@ -1,11 +1,15 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Camera,
+  ChevronDown,
+  ChevronRight,
   Download,
   Eye,
   EyeOff,
   Film,
+  Grid2x2,
   Lock,
+  Maximize2,
   Pause,
   Play,
   RotateCcw,
@@ -35,6 +39,7 @@ import {
   STUDIO_LIGHTING_PRESETS,
   type CharacterCameraPresetId,
   type CharacterEquipmentOptionId,
+  type CharacterPresentationMode,
   type CharacterStudioPoseId,
   type EnvironmentCameraPresetId,
   type EnvironmentFlythroughId,
@@ -48,6 +53,7 @@ import {
 import {
   composeBeforeAfterPng,
   composePromotionalPng,
+  composeTurnaroundSheetPng,
   startCanvasVideoRecording,
   triggerAssetDownload,
   type ActiveVideoRecording,
@@ -84,6 +90,40 @@ const controlBtn = (active: boolean) =>
 const sectionTitle =
   'mb-2 font-mono text-[10px] tracking-[0.2em] text-teal-300/90 uppercase border-b border-white/10 pb-1';
 
+const InspectorSection: React.FC<{
+  title: string;
+  defaultOpen?: boolean;
+  meta?: string;
+  children: React.ReactNode;
+}> = ({ title, defaultOpen = false, meta, children }) => {
+  const [open, setOpen] = useState(defaultOpen);
+  return (
+    <section className="border-b border-white/10 last:border-b-0">
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={() => setOpen((v) => !v)}
+        className="flex w-full items-center justify-between gap-2 py-2.5 text-left font-mono text-[10px] tracking-[0.18em] text-teal-300/95 uppercase transition hover:text-amber-300 focus-visible:outline focus-visible:outline-2 focus-visible:outline-amber-400"
+      >
+        <span className="flex items-center gap-1.5 whitespace-nowrap">
+          {open ? (
+            <ChevronDown className="h-3.5 w-3.5 shrink-0 text-amber-400" />
+          ) : (
+            <ChevronRight className="h-3.5 w-3.5 shrink-0 text-slate-500" />
+          )}
+          {title}
+        </span>
+        {meta && (
+          <span className="truncate font-mono text-[9px] tracking-normal text-slate-400 normal-case">
+            {meta}
+          </span>
+        )}
+      </button>
+      {open && <div className="space-y-2.5 pb-3.5 pt-0.5">{children}</div>}
+    </section>
+  );
+};
+
 export const PromotionalStudioPanels: React.FC<PromotionalStudioPanelsProps> = ({
   activeTab,
   gameState,
@@ -114,11 +154,18 @@ export const PromotionalStudioPanels: React.FC<PromotionalStudioPanelsProps> = (
   const [charPose, setCharPose] = useState<CharacterStudioPoseId>('idle');
   const [charEquipment, setCharEquipment] = useState<CharacterEquipmentOptionId>('flashlight');
   const [charExpression, setCharExpression] = useState<CharacterExpressionId>('neutral');
-  const [charLighting, setCharLighting] = useState<StudioLightingPresetId>('noir_rim');
+  const [charLighting, setCharLighting] = useState<StudioLightingPresetId>('hero_lighting');
   const [charCamera, setCharCamera] = useState<CharacterCameraPresetId>('three_quarter');
   const [turntablePlaying, setTurntablePlaying] = useState(false);
   const [turntableSpeed, setTurntableSpeed] = useState(0.9);
+  const [animationPlaying, setAnimationPlaying] = useState(true);
   const [hideControls, setHideControls] = useState(false);
+  const [rigStats, setRigStats] = useState<{
+    rigMode: string;
+    bones: number;
+    vertices: number;
+    triangles: number;
+  } | null>(null);
 
   // Environment Studio state
   const initialEnv = useMemo(
@@ -185,6 +232,16 @@ export const PromotionalStudioPanels: React.FC<PromotionalStudioPanelsProps> = (
       if (safe) setCharacterId(safe.id);
     }
   }, [characters, selectedCharEntry]);
+
+  // Refresh live rig stats whenever character or presentation mode changes
+  useEffect(() => {
+    if (activeTab !== 'character') return;
+    const t = window.setTimeout(() => {
+      const stats = charViewportRef.current?.getRigStats() ?? null;
+      if (stats) setRigStats(stats);
+    }, 120);
+    return () => window.clearTimeout(t);
+  }, [activeTab, characterId, charYear, renderSettings.presentationMode]);
 
   useEffect(() => {
     if (selectedEnvEntry && !selectedEnvEntry.unlocked) {
@@ -276,6 +333,50 @@ export const PromotionalStudioPanels: React.FC<PromotionalStudioPanelsProps> = (
       );
     } catch (err) {
       onStatus(err instanceof Error ? err.message : 'Character capture failed.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleExportTurnaroundSheet = async () => {
+    const vp = charViewportRef.current;
+    if (!vp) return;
+    const fmt = resolveStudioExportFormat(
+      renderSettings.outputFormatId === 'transparent_character_1600' ||
+        renderSettings.outputFormatId === 'transparent_character_square'
+        ? renderSettings.outputFormatId
+        : 'landscape_16x9'
+    );
+    const useAlpha = renderSettings.backgroundMode === 'transparent' && fmt.supportsAlpha;
+
+    setBusy(true);
+    onStatus('Rendering 4-angle turnaround sheet (Front · 3/4 Hero · Side · Rear)…');
+    try {
+      const views = vp.captureTurnaroundViews(760, 1020, useAlpha);
+      if (views.length === 0) throw new Error('Character Studio viewport is not ready.');
+      const stats = vp.getRigStats();
+      const rigBadge =
+        stats?.rigMode === 'skinned_skeleton'
+          ? `${stats.bones}-Bone Skinned Mesh`
+          : 'Procedural Fallback';
+      const asset = await composeTurnaroundSheetPng({
+        views,
+        characterName: selectedCharEntry.displayName,
+        eraYear: charYear,
+        rigBadge,
+        formatId: fmt.id,
+        branding,
+        transparent: useAlpha,
+      });
+      replaceExport(asset);
+      triggerAssetDownload(asset);
+      onStatus(
+        `Exported turnaround sheet ${asset.width}×${asset.height} PNG · ${Math.round(
+          asset.byteLength / 1024
+        )} KB${asset.validatedPng ? ' · PNG verified' : ''}`
+      );
+    } catch (err) {
+      onStatus(err instanceof Error ? err.message : 'Turnaround sheet export failed.');
     } finally {
       setBusy(false);
     }
@@ -651,10 +752,29 @@ export const PromotionalStudioPanels: React.FC<PromotionalStudioPanelsProps> = (
   // TAB 1: CHARACTER STUDIO
   // ============================================================================
   if (activeTab === 'character') {
+    const coreLightingIds: StudioLightingPresetId[] = [
+      'neutral_studio',
+      'cinematic_noir',
+      'hero_lighting',
+      'in_world',
+    ];
+    const coreLightingPresets = STUDIO_LIGHTING_PRESETS.filter((l) =>
+      coreLightingIds.includes(l.id)
+    );
+    const extraLightingPresets = STUDIO_LIGHTING_PRESETS.filter(
+      (l) => !coreLightingIds.includes(l.id)
+    );
+    const rigLabel =
+      rigStats?.rigMode === 'skinned_skeleton'
+        ? `Skinned ${rigStats.bones}-Bone`
+        : characterId === 'investigator' || characterId === 'voss'
+        ? 'Skinned 17-Bone'
+        : 'Procedural Fallback';
+
     return (
-      <div className="flex flex-col gap-4 lg:flex-row lg:h-[68vh] min-h-[520px]">
+      <div className="flex flex-col gap-4 lg:flex-row lg:h-[70vh] min-h-[540px]">
         {/* Dominant 3D Viewport */}
-        <div className="relative flex-1 min-h-[360px] border border-white/15 bg-[#070c14] overflow-hidden">
+        <div className="relative flex-1 min-h-[380px] border border-white/15 bg-[#070c14] overflow-hidden">
           <CharacterStudioViewport
             ref={charViewportRef}
             characterId={characterId}
@@ -666,32 +786,46 @@ export const PromotionalStudioPanels: React.FC<PromotionalStudioPanelsProps> = (
             cameraPresetId={charCamera}
             turntablePlaying={turntablePlaying}
             turntableSpeed={turntableSpeed}
+            animationPlaying={animationPlaying}
             renderSettings={renderSettings}
           />
           {!hideControls && (
-            <div className="pointer-events-none absolute left-3 top-3 flex items-center gap-2 bg-[#070c14]/90 px-2.5 py-1 border border-white/12 font-mono text-[10px] text-slate-200">
+            <div className="pointer-events-none absolute left-3 top-3 flex max-w-[78%] flex-wrap items-center gap-x-2 gap-y-0.5 bg-[#070c14]/90 px-2.5 py-1 border border-white/12 font-mono text-[10px] text-slate-200">
               <span className="text-amber-300">{selectedCharEntry.displayName}</span>
               <span className="text-slate-500">·</span>
               <span>{charYear}</span>
               <span className="text-slate-500">·</span>
               <span
                 className={
-                  characterId === 'investigator' || characterId === 'voss'
-                    ? 'text-teal-300'
-                    : 'text-slate-400'
+                  rigLabel.startsWith('Skinned') ? 'text-teal-300' : 'text-slate-400'
                 }
               >
-                {characterId === 'investigator' || characterId === 'voss'
-                  ? 'Skinned 17-Bone Mesh'
-                  : 'Procedural Fallback'}
+                {rigLabel}
               </span>
+              {rigStats && (
+                <>
+                  <span className="hidden sm:inline text-slate-500">·</span>
+                  <span className="hidden sm:inline text-slate-400">
+                    {rigStats.triangles.toLocaleString()} tris
+                  </span>
+                </>
+              )}
             </div>
           )}
           <div className="absolute right-3 top-3 flex items-center gap-1.5">
             <button
               type="button"
+              onClick={() => charViewportRef.current?.autoFrameNow(charCamera)}
+              className="border border-white/20 bg-[#070c14]/90 p-1.5 text-slate-200 hover:border-amber-400 focus-visible:outline focus-visible:outline-2 focus-visible:outline-amber-400"
+              title="Auto-Frame Visible Character Bounds"
+              aria-label="Auto-Frame Visible Character Bounds"
+            >
+              <Maximize2 className="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
               onClick={() => setHideControls((v) => !v)}
-              className="border border-white/20 bg-[#070c14]/90 p-1.5 text-slate-200 hover:border-amber-400"
+              className="border border-white/20 bg-[#070c14]/90 p-1.5 text-slate-200 hover:border-amber-400 focus-visible:outline focus-visible:outline-2 focus-visible:outline-amber-400"
               title="Toggle Studio UI (H)"
               aria-label="Toggle Studio UI"
             >
@@ -700,7 +834,7 @@ export const PromotionalStudioPanels: React.FC<PromotionalStudioPanelsProps> = (
             <button
               type="button"
               onClick={() => charViewportRef.current?.resetCamera()}
-              className="border border-white/20 bg-[#070c14]/90 p-1.5 text-slate-200 hover:border-amber-400"
+              className="border border-white/20 bg-[#070c14]/90 p-1.5 text-slate-200 hover:border-amber-400 focus-visible:outline focus-visible:outline-2 focus-visible:outline-amber-400"
               title="Reset Orbit Camera"
               aria-label="Reset Orbit Camera"
             >
@@ -709,17 +843,16 @@ export const PromotionalStudioPanels: React.FC<PromotionalStudioPanelsProps> = (
           </div>
           {!hideControls && (
             <div className="pointer-events-none absolute bottom-3 left-3 bg-[#070c14]/88 px-2.5 py-1 border border-white/10 font-mono text-[10px] text-slate-300">
-              Drag to orbit 360° · Right-drag to pan · Scroll to zoom · H hide UI
+              Drag orbit 360° · Right-drag pan · Scroll zoom · H hide UI
             </div>
           )}
         </div>
 
-        {/* Side Controls Dock */}
+        {/* Collapsible Inspector Dock */}
         {!hideControls && (
-          <aside className="w-full lg:w-[320px] shrink-0 overflow-y-auto border border-white/10 bg-[#0a111c] p-3.5 space-y-4">
-            {/* Character Selection */}
-            <div>
-              <p className={sectionTitle}>Canonical Character</p>
+          <aside className="w-full lg:w-[344px] shrink-0 overflow-y-auto border border-white/10 bg-[#0a111c] px-3.5 py-1.5">
+            {/* 1. Character & Era */}
+            <InspectorSection title="Character & Era" meta={selectedCharEntry.displayName} defaultOpen>
               <div className="grid grid-cols-2 gap-1.5">
                 {characters.map((c) => (
                   <button
@@ -728,7 +861,7 @@ export const PromotionalStudioPanels: React.FC<PromotionalStudioPanelsProps> = (
                     disabled={!c.unlocked}
                     onClick={() => setCharacterId(c.id)}
                     title={c.lockReason || c.role}
-                    className={`flex items-center justify-between gap-1 border px-2 py-1.5 text-left font-mono text-[10px] transition ${
+                    className={`flex items-center justify-between gap-1 border px-2 py-1.5 text-left font-mono text-[10px] transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-amber-400 ${
                       !c.unlocked
                         ? 'cursor-not-allowed border-white/5 bg-[#080d14] text-slate-500'
                         : characterId === c.id
@@ -741,7 +874,7 @@ export const PromotionalStudioPanels: React.FC<PromotionalStudioPanelsProps> = (
                   </button>
                 ))}
               </div>
-              <div className="mt-2 flex items-center gap-1.5">
+              <div className="flex flex-wrap items-center gap-1.5">
                 {selectedCharEntry.availableYears.map((yr) => (
                   <button
                     key={yr}
@@ -753,54 +886,124 @@ export const PromotionalStudioPanels: React.FC<PromotionalStudioPanelsProps> = (
                   </button>
                 ))}
               </div>
-            </div>
+              {rigStats && (
+                <p className="font-mono text-[9px] text-slate-400">
+                  {rigLabel} · {rigStats.vertices.toLocaleString()} verts ·{' '}
+                  {rigStats.triangles.toLocaleString()} tris
+                </p>
+              )}
+            </InspectorSection>
 
-            {/* Camera & Turntable */}
-            <div>
-              <p className={sectionTitle}>Camera &amp; 360° Turntable</p>
+            {/* 2. Presentation Mode */}
+            <InspectorSection
+              title="Presentation Mode"
+              meta={renderSettings.presentationMode.replace('_', ' ')}
+              defaultOpen
+            >
+              <div className="grid grid-cols-3 gap-1.5">
+                {(
+                  [
+                    ['solo', 'Solo'],
+                    ['lineup', 'Lineup'],
+                    ['quality_compare', 'Quality'],
+                  ] as Array<[CharacterPresentationMode, string]>
+                ).map(([mode, label]) => (
+                  <button
+                    key={mode}
+                    type="button"
+                    onClick={() => patchRender('presentationMode', mode)}
+                    className={controlBtn(renderSettings.presentationMode === mode)}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+              {renderSettings.presentationMode === 'lineup' && (
+                <p className="text-[10px] text-slate-400">
+                  Side-by-side scale check: Investigator &amp; Inspector H. Voss.
+                </p>
+              )}
+              {renderSettings.presentationMode === 'quality_compare' && (
+                <p className="text-[10px] text-slate-400">
+                  Left: Cinematic tier · Right: Performance tier mesh density.
+                </p>
+              )}
               <div className="flex flex-wrap gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => patchRender('wireframeOverlay', !renderSettings.wireframeOverlay)}
+                  className={controlBtn(renderSettings.wireframeOverlay)}
+                >
+                  Wireframe
+                </button>
+                <button
+                  type="button"
+                  onClick={() => patchRender('showPedestal', !renderSettings.showPedestal)}
+                  className={controlBtn(renderSettings.showPedestal)}
+                >
+                  Pedestal
+                </button>
+                <button
+                  type="button"
+                  onClick={() => patchRender('seamlessStudioBg', !renderSettings.seamlessStudioBg)}
+                  className={controlBtn(renderSettings.seamlessStudioBg)}
+                >
+                  Cyclorama
+                </button>
+              </div>
+            </InspectorSection>
+
+            {/* 3. Camera & Auto-Framing */}
+            <InspectorSection title="Camera & Framing" meta={charCamera.replace('_', ' ')} defaultOpen>
+              <div className="grid grid-cols-3 gap-1.5">
                 {CHARACTER_CAMERA_PRESETS.map((p) => (
                   <button
                     key={p.id}
                     type="button"
-                    onClick={() => setCharCamera(p.id)}
-                    className={controlBtn(charCamera === p.id)}
+                    onClick={() => {
+                      setCharCamera(p.id);
+                      window.requestAnimationFrame(() =>
+                        charViewportRef.current?.autoFrameNow(p.id)
+                      );
+                    }}
+                    className={`${controlBtn(charCamera === p.id)} px-1.5 text-[9.5px]`}
                   >
                     {p.label}
                   </button>
                 ))}
               </div>
-              <div className="mt-2 flex items-center gap-2">
+              <div className="flex items-center gap-1.5">
                 <button
                   type="button"
-                  onClick={() => setTurntablePlaying((v) => !v)}
-                  className={`flex items-center gap-1.5 ${controlBtn(turntablePlaying)}`}
+                  onClick={() => charViewportRef.current?.autoFrameNow(charCamera)}
+                  className="flex flex-1 items-center justify-center gap-1.5 border border-teal-400/40 bg-teal-500/12 px-2 py-1.5 font-mono text-[10px] uppercase tracking-wider text-teal-200 hover:bg-teal-500/22"
                 >
-                  {turntablePlaying ? <Pause className="h-3 w-3" /> : <Play className="h-3 w-3" />}
-                  {turntablePlaying ? 'Pause Spin' : '360° Spin'}
+                  <Maximize2 className="h-3 w-3" />
+                  Auto-Frame
                 </button>
-                <input
-                  type="range"
-                  min={0.3}
-                  max={2.2}
-                  step={0.1}
-                  value={turntableSpeed}
-                  onChange={(e) => setTurntableSpeed(Number(e.target.value))}
-                  className="flex-1 accent-teal-400"
-                  aria-label="Turntable rotation speed"
-                />
+                <button
+                  type="button"
+                  onClick={() => charViewportRef.current?.resetCamera()}
+                  className="flex items-center justify-center gap-1 border border-white/15 bg-[#0d1522] px-2.5 py-1.5 font-mono text-[10px] uppercase text-slate-300 hover:border-amber-400"
+                >
+                  <RotateCcw className="h-3 w-3" />
+                  Reset
+                </button>
               </div>
-            </div>
+            </InspectorSection>
 
-            {/* Pose, Equipment, Expression */}
-            <div className="grid grid-cols-1 gap-2">
-              <p className={sectionTitle}>Pose, Gear &amp; Expression</p>
-              <label className="text-[10px] font-mono text-slate-400">
-                Pose / Animation
+            {/* 4. Pose & Animation */}
+            <InspectorSection
+              title="Pose & Animation"
+              meta={animationPlaying ? 'Playing' : 'Paused'}
+              defaultOpen
+            >
+              <label className="block text-[10px] font-mono text-slate-400">
+                Pose / Cycle
                 <select
                   value={charPose}
                   onChange={(e) => setCharPose(e.target.value as CharacterStudioPoseId)}
-                  className="mt-1 w-full border border-white/15 bg-[#0d1522] px-2 py-1 text-[11px] text-slate-100"
+                  className="mt-1 w-full border border-white/15 bg-[#0d1522] px-2 py-1.5 text-[11px] text-slate-100"
                 >
                   {CHARACTER_POSE_PRESETS.map((p) => (
                     <option key={p.id} value={p.id}>
@@ -809,43 +1012,75 @@ export const PromotionalStudioPanels: React.FC<PromotionalStudioPanelsProps> = (
                   ))}
                 </select>
               </label>
-              <div className="grid grid-cols-2 gap-2">
-                <label className="text-[10px] font-mono text-slate-400">
-                  Equipment
-                  <select
-                    value={charEquipment}
-                    onChange={(e) => setCharEquipment(e.target.value as CharacterEquipmentOptionId)}
-                    className="mt-1 w-full border border-white/15 bg-[#0d1522] px-2 py-1 text-[11px] text-slate-100"
-                  >
-                    {CHARACTER_EQUIPMENT_OPTIONS.map((o) => (
-                      <option key={o.id} value={o.id}>
-                        {o.label}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label className="text-[10px] font-mono text-slate-400">
-                  Expression
-                  <select
-                    value={charExpression}
-                    onChange={(e) => setCharExpression(e.target.value as CharacterExpressionId)}
-                    className="mt-1 w-full border border-white/15 bg-[#0d1522] px-2 py-1 text-[11px] text-slate-100"
-                  >
-                    {CHARACTER_EXPRESSION_OPTIONS.map((ex) => (
-                      <option key={ex.id} value={ex.id}>
-                        {ex.label}
-                      </option>
-                    ))}
-                  </select>
-                </label>
+              <div className="grid grid-cols-2 gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setAnimationPlaying((v) => !v)}
+                  className={`flex items-center justify-center gap-1.5 ${controlBtn(animationPlaying)}`}
+                >
+                  {animationPlaying ? <Pause className="h-3 w-3" /> : <Play className="h-3 w-3" />}
+                  {animationPlaying ? 'Pause Pose' : 'Play Pose'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setTurntablePlaying((v) => !v)}
+                  className={`flex items-center justify-center gap-1.5 ${controlBtn(turntablePlaying)}`}
+                >
+                  {turntablePlaying ? <Pause className="h-3 w-3" /> : <Play className="h-3 w-3" />}
+                  {turntablePlaying ? 'Stop Spin' : '360° Spin'}
+                </button>
               </div>
-            </div>
+              <label className="block text-[10px] font-mono text-slate-400">
+                Turntable Speed ({turntableSpeed.toFixed(1)}×)
+                <input
+                  type="range"
+                  min={0.3}
+                  max={2.2}
+                  step={0.1}
+                  value={turntableSpeed}
+                  onChange={(e) => setTurntableSpeed(Number(e.target.value))}
+                  className="mt-1 w-full accent-teal-400"
+                  aria-label="Turntable rotation speed"
+                />
+              </label>
+            </InspectorSection>
 
-            {/* Studio Lighting & Backdrop */}
-            <div>
-              <p className={sectionTitle}>Lighting &amp; Background</p>
-              <div className="flex flex-wrap gap-1.5">
-                {STUDIO_LIGHTING_PRESETS.map((l) => (
+            {/* 5. Expression */}
+            <InspectorSection title="Expression" meta={charExpression}>
+              <div className="grid grid-cols-3 gap-1.5">
+                {CHARACTER_EXPRESSION_OPTIONS.map((ex) => (
+                  <button
+                    key={ex.id}
+                    type="button"
+                    onClick={() => setCharExpression(ex.id)}
+                    className={`${controlBtn(charExpression === ex.id)} px-1.5 text-[9.5px]`}
+                  >
+                    {ex.label}
+                  </button>
+                ))}
+              </div>
+            </InspectorSection>
+
+            {/* 6. Equipment */}
+            <InspectorSection title="Equipment" meta={charEquipment}>
+              <div className="grid grid-cols-3 gap-1.5">
+                {CHARACTER_EQUIPMENT_OPTIONS.map((o) => (
+                  <button
+                    key={o.id}
+                    type="button"
+                    onClick={() => setCharEquipment(o.id)}
+                    className={`${controlBtn(charEquipment === o.id)} px-1.5 text-[9.5px]`}
+                  >
+                    {o.label}
+                  </button>
+                ))}
+              </div>
+            </InspectorSection>
+
+            {/* 7. Materials & Lighting */}
+            <InspectorSection title="Materials & Lighting" meta={charLighting.replace('_', ' ')}>
+              <div className="grid grid-cols-2 gap-1.5">
+                {coreLightingPresets.map((l) => (
                   <button
                     key={l.id}
                     type="button"
@@ -856,7 +1091,95 @@ export const PromotionalStudioPanels: React.FC<PromotionalStudioPanelsProps> = (
                   </button>
                 ))}
               </div>
-              <div className="mt-2 grid grid-cols-2 gap-1.5">
+              <label className="block text-[10px] font-mono text-slate-400">
+                Additional Studio Presets
+                <select
+                  value={charLighting}
+                  onChange={(e) => setCharLighting(e.target.value as StudioLightingPresetId)}
+                  className="mt-1 w-full border border-white/15 bg-[#0d1522] px-2 py-1 text-[11px] text-slate-100"
+                >
+                  {coreLightingPresets.map((l) => (
+                    <option key={l.id} value={l.id}>
+                      {l.label}
+                    </option>
+                  ))}
+                  {extraLightingPresets.map((l) => (
+                    <option key={l.id} value={l.id}>
+                      {l.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <div className="grid grid-cols-3 gap-2">
+                <label className="text-[9.5px] font-mono text-slate-400">
+                  Key {Math.round(renderSettings.keyLightScale * 100)}%
+                  <input
+                    type="range"
+                    min={0.2}
+                    max={2.0}
+                    step={0.05}
+                    value={renderSettings.keyLightScale}
+                    onChange={(e) => patchRender('keyLightScale', Number(e.target.value))}
+                    className="mt-1 w-full accent-amber-400"
+                  />
+                </label>
+                <label className="text-[9.5px] font-mono text-slate-400">
+                  Fill {Math.round(renderSettings.fillLightScale * 100)}%
+                  <input
+                    type="range"
+                    min={0}
+                    max={2.0}
+                    step={0.05}
+                    value={renderSettings.fillLightScale}
+                    onChange={(e) => patchRender('fillLightScale', Number(e.target.value))}
+                    className="mt-1 w-full accent-teal-400"
+                  />
+                </label>
+                <label className="text-[9.5px] font-mono text-slate-400">
+                  Rim {Math.round(renderSettings.rimLightScale * 100)}%
+                  <input
+                    type="range"
+                    min={0}
+                    max={2.2}
+                    step={0.05}
+                    value={renderSettings.rimLightScale}
+                    onChange={(e) => patchRender('rimLightScale', Number(e.target.value))}
+                    className="mt-1 w-full accent-teal-400"
+                  />
+                </label>
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <label className="text-[9.5px] font-mono text-slate-400">
+                  Roughness ({renderSettings.roughnessScale.toFixed(2)}×)
+                  <input
+                    type="range"
+                    min={0.6}
+                    max={1.4}
+                    step={0.05}
+                    value={renderSettings.roughnessScale}
+                    onChange={(e) => patchRender('roughnessScale', Number(e.target.value))}
+                    className="mt-1 w-full accent-amber-400"
+                  />
+                </label>
+                <label className="text-[9.5px] font-mono text-slate-400">
+                  Contact ({Math.round(renderSettings.contactShadowStrength * 100)}%)
+                  <input
+                    type="range"
+                    min={0}
+                    max={1}
+                    step={0.05}
+                    value={renderSettings.contactShadowStrength}
+                    onChange={(e) => patchRender('contactShadowStrength', Number(e.target.value))}
+                    className="mt-1 w-full accent-teal-400"
+                  />
+                </label>
+              </div>
+              {renderControlsBlock(true)}
+            </InspectorSection>
+
+            {/* 8. Background */}
+            <InspectorSection title="Background" meta={renderSettings.backgroundMode.replace('_', ' ')}>
+              <div className="grid grid-cols-2 gap-1.5">
                 {(
                   [
                     ['studio_dark', 'Dark Studio'],
@@ -883,12 +1206,26 @@ export const PromotionalStudioPanels: React.FC<PromotionalStudioPanelsProps> = (
                   </button>
                 ))}
               </div>
-            </div>
+            </InspectorSection>
 
-            {renderControlsBlock(true)}
-
-            {/* Actions */}
-            <div className="space-y-2 border-t border-white/10 pt-3">
+            {/* 9. Export & Turnaround */}
+            <InspectorSection title="Export & Video" defaultOpen>
+              <div className="flex flex-wrap gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setBranding((b) => ({ ...b, cleanExport: false }))}
+                  className={controlBtn(!branding.cleanExport)}
+                >
+                  Branded
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setBranding((b) => ({ ...b, cleanExport: true }))}
+                  className={controlBtn(branding.cleanExport)}
+                >
+                  Clean Unbranded
+                </button>
+              </div>
               <div className="grid grid-cols-2 gap-2">
                 <button
                   type="button"
@@ -897,7 +1234,7 @@ export const PromotionalStudioPanels: React.FC<PromotionalStudioPanelsProps> = (
                   className="flex items-center justify-center gap-1.5 border border-teal-400/50 bg-teal-500/15 px-2.5 py-2 font-mono text-[10px] uppercase tracking-wider text-teal-200 hover:bg-teal-500/25 disabled:opacity-50"
                 >
                   <Camera className="h-3.5 w-3.5" />
-                  Send to Showcase
+                  To Showcase
                 </button>
                 <button
                   type="button"
@@ -913,9 +1250,18 @@ export const PromotionalStudioPanels: React.FC<PromotionalStudioPanelsProps> = (
                 type="button"
                 disabled={busy}
                 onClick={() => void handleCaptureCharacter(true, true)}
-                className="w-full border border-white/15 bg-[#101a28] px-2.5 py-1.5 font-mono text-[10px] uppercase tracking-wider text-slate-200 hover:border-teal-300"
+                className="w-full border border-white/15 bg-[#101a28] px-2.5 py-1.5 font-mono text-[10px] uppercase tracking-wider text-slate-200 hover:border-teal-300 disabled:opacity-50"
               >
-                Quick Transparent Cutout PNG
+                Transparent Cutout PNG
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void handleExportTurnaroundSheet()}
+                className="flex w-full items-center justify-center gap-1.5 border border-amber-400/45 bg-amber-950/35 px-2.5 py-1.5 font-mono text-[10px] uppercase tracking-wider text-amber-200 hover:bg-amber-900/40 disabled:opacity-50"
+              >
+                <Grid2x2 className="h-3.5 w-3.5" />
+                4-Panel Turnaround Sheet
               </button>
               <button
                 type="button"
@@ -940,7 +1286,7 @@ export const PromotionalStudioPanels: React.FC<PromotionalStudioPanelsProps> = (
                   Download Video · {lastVideo.filename}
                 </a>
               )}
-            </div>
+            </InspectorSection>
           </aside>
         )}
       </div>

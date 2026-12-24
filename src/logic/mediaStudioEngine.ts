@@ -160,7 +160,10 @@ export type CharacterCameraPresetId =
   | 'portrait'
   | 'close_up'
   | 'low_angle'
-  | 'rear_detail';
+  | 'rear_detail'
+  | 'turnaround_front'
+  | 'turnaround_side'
+  | 'turnaround_rear';
 
 export interface CharacterCameraPresetSpec {
   id: CharacterCameraPresetId;
@@ -169,52 +172,179 @@ export interface CharacterCameraPresetSpec {
   cameraPos: [number, number, number];
   target: [number, number, number];
   fov: number;
+  /** Normalized azimuth in radians around +Y (0 = straight front +Z). */
+  azimuthRad: number;
+  /** Elevation angle in radians above horizon (negative = low angle). */
+  elevationRad: number;
+  /** Vertical region focus ('full' | 'head_shoulders' | 'face'). */
+  framingZone: 'full' | 'head_shoulders' | 'face';
+  /** Breathing margin multiplier (> 1 prevents cropped heads, feet, or equipment). */
+  margin: number;
 }
 
 export const CHARACTER_CAMERA_PRESETS: CharacterCameraPresetSpec[] = [
   {
     id: 'full_body',
     label: 'Full Body',
-    cameraPos: [0.35, 1.05, 3.65],
+    cameraPos: [0.22, 0.98, 3.6],
     target: [0, 0.88, 0],
     fov: 32,
+    azimuthRad: 0.06,
+    elevationRad: 0.03,
+    framingZone: 'full',
+    margin: 1.24,
   },
   {
     id: 'three_quarter',
     label: '3/4 Hero',
-    cameraPos: [1.55, 1.25, 2.75],
-    target: [0, 0.96, 0],
+    cameraPos: [1.55, 1.15, 2.85],
+    target: [0, 0.92, 0],
     fov: 34,
+    azimuthRad: 0.56,
+    elevationRad: 0.07,
+    framingZone: 'full',
+    margin: 1.26,
   },
   {
     id: 'portrait',
     label: 'Portrait',
-    cameraPos: [0.22, 1.48, 1.22],
+    cameraPos: [0.24, 1.48, 1.22],
     target: [0, 1.38, 0],
     fov: 30,
+    azimuthRad: 0.2,
+    elevationRad: 0.04,
+    framingZone: 'head_shoulders',
+    margin: 1.22,
   },
   {
     id: 'close_up',
-    label: 'Close-Up',
-    cameraPos: [0.16, 1.46, 0.78],
-    target: [0, 1.42, 0.02],
+    label: 'Facial Close-Up',
+    cameraPos: [0.14, 1.47, 0.78],
+    target: [0, 1.44, 0.02],
     fov: 28,
+    azimuthRad: 0.16,
+    elevationRad: 0.03,
+    framingZone: 'face',
+    margin: 1.25,
   },
   {
     id: 'low_angle',
     label: 'Low Angle',
-    cameraPos: [-0.95, 0.62, 2.55],
-    target: [0, 1.05, 0],
+    cameraPos: [-0.95, 0.58, 2.75],
+    target: [0, 0.98, 0],
     fov: 38,
+    azimuthRad: -0.34,
+    elevationRad: -0.14,
+    framingZone: 'full',
+    margin: 1.3,
   },
   {
     id: 'rear_detail',
     label: 'Rear Silhouette',
-    cameraPos: [-0.9, 1.22, -2.9],
-    target: [0, 0.94, 0],
+    cameraPos: [-0.95, 1.18, -3.0],
+    target: [0, 0.92, 0],
     fov: 34,
+    azimuthRad: Math.PI + 0.3,
+    elevationRad: 0.06,
+    framingZone: 'full',
+    margin: 1.26,
+  },
+  {
+    id: 'turnaround_front',
+    label: 'Front (0°)',
+    cameraPos: [0, 0.92, 3.6],
+    target: [0, 0.9, 0],
+    fov: 30,
+    azimuthRad: 0,
+    elevationRad: 0.01,
+    framingZone: 'full',
+    margin: 1.24,
+  },
+  {
+    id: 'turnaround_side',
+    label: 'Side (90°)',
+    cameraPos: [3.6, 0.92, 0],
+    target: [0, 0.9, 0],
+    fov: 30,
+    azimuthRad: Math.PI * 0.5,
+    elevationRad: 0.01,
+    framingZone: 'full',
+    margin: 1.26,
+  },
+  {
+    id: 'turnaround_rear',
+    label: 'Rear (180°)',
+    cameraPos: [0, 0.92, -3.6],
+    target: [0, 0.9, 0],
+    fov: 30,
+    azimuthRad: Math.PI,
+    elevationRad: 0.01,
+    framingZone: 'full',
+    margin: 1.24,
   },
 ];
+
+export interface FramingBounds {
+  minX: number;
+  minY: number;
+  minZ: number;
+  maxX: number;
+  maxY: number;
+  maxZ: number;
+}
+
+/**
+ * Pure Box3 auto-framing solver guaranteeing heads, footwear, and extended equipment
+ * never clip outside the camera frustum at any aspect ratio or character height.
+ */
+export function computeAutoFramedCamera(
+  bounds: FramingBounds,
+  presetId: CharacterCameraPresetId,
+  aspect: number
+): { position: [number, number, number]; target: [number, number, number]; fov: number } {
+  const preset =
+    CHARACTER_CAMERA_PRESETS.find((p) => p.id === presetId) ?? CHARACTER_CAMERA_PRESETS[0];
+  const safeAspect = Math.max(0.35, Math.min(3.5, Number.isFinite(aspect) ? aspect : 16 / 9));
+
+  const cx = (bounds.minX + bounds.maxX) * 0.5;
+  const cz = (bounds.minZ + bounds.maxZ) * 0.5;
+  const fullH = Math.max(0.4, bounds.maxY - bounds.minY);
+  const fullW = Math.max(0.35, Math.hypot(bounds.maxX - bounds.minX, bounds.maxZ - bounds.minZ));
+
+  let targetY = bounds.minY + fullH * 0.5;
+  let fitHeight = fullH;
+  let fitWidth = fullW;
+
+  if (preset.framingZone === 'head_shoulders') {
+    targetY = bounds.maxY - fullH * 0.16;
+    fitHeight = fullH * 0.36;
+    fitWidth = fullW * 0.58;
+  } else if (preset.framingZone === 'face') {
+    targetY = bounds.maxY - fullH * 0.12;
+    fitHeight = fullH * 0.21;
+    fitWidth = fullW * 0.38;
+  }
+
+  const vFovRad = (preset.fov * Math.PI) / 180;
+  const tanHalfV = Math.tan(vFovRad * 0.5);
+  const tanHalfH = tanHalfV * safeAspect;
+
+  const distV = (fitHeight * 0.5 * preset.margin) / tanHalfV;
+  const distH = (fitWidth * 0.5 * preset.margin) / tanHalfH;
+  const dist = Math.max(0.55, Math.max(distV, distH));
+
+  const cosEl = Math.cos(preset.elevationRad);
+  const sinEl = Math.sin(preset.elevationRad);
+  const px = cx + Math.sin(preset.azimuthRad) * cosEl * dist;
+  const py = Math.max(0.18, targetY + sinEl * dist);
+  const pz = cz + Math.cos(preset.azimuthRad) * cosEl * dist;
+
+  return {
+    position: [px, py, pz],
+    target: [cx, targetY, cz],
+    fov: preset.fov,
+  };
+}
 
 export type CharacterStudioPoseId =
   | 'idle'
@@ -271,6 +401,10 @@ export const CHARACTER_EXPRESSION_OPTIONS: Array<{ id: CharacterExpressionId; la
 ];
 
 export type StudioLightingPresetId =
+  | 'neutral_studio'
+  | 'cinematic_noir'
+  | 'hero_lighting'
+  | 'in_world'
   | 'noir_rim'
   | 'moonlight_exterior'
   | 'amber_archive'
@@ -299,6 +433,82 @@ export interface StudioLightingPresetSpec {
 }
 
 export const STUDIO_LIGHTING_PRESETS: StudioLightingPresetSpec[] = [
+  {
+    id: 'neutral_studio',
+    label: 'Neutral Studio',
+    keyColor: 0xfaf7f2,
+    keyIntensity: 2.15,
+    keyPos: [2.2, 3.3, 3.4],
+    fillColor: 0xd6e0ec,
+    fillIntensity: 1.15,
+    fillPos: [-2.8, 1.8, 2.5],
+    rimColor: 0xd0dce8,
+    rimIntensity: 1.35,
+    rimPos: [-0.4, 2.5, -3.0],
+    hemiSky: 0xecf0f5,
+    hemiGround: 0x414650,
+    hemiIntensity: 0.92,
+    bgColor: 0x262c35,
+    fogDensity: 0,
+    envIntensity: 1.15,
+  },
+  {
+    id: 'cinematic_noir',
+    label: 'Cinematic Noir',
+    keyColor: 0xf4cc8f,
+    keyIntensity: 2.45,
+    keyPos: [2.5, 3.0, 2.6],
+    fillColor: 0x5c7c9a,
+    fillIntensity: 0.58,
+    fillPos: [-2.8, 1.3, 1.9],
+    rimColor: 0x64d2cd,
+    rimIntensity: 2.25,
+    rimPos: [-1.8, 2.4, -2.5],
+    hemiSky: 0x6a90ad,
+    hemiGround: 0x10161e,
+    hemiIntensity: 0.48,
+    bgColor: 0x060b12,
+    fogDensity: 0.028,
+    envIntensity: 0.88,
+  },
+  {
+    id: 'hero_lighting',
+    label: 'Hero Lighting',
+    keyColor: 0xffecd2,
+    keyIntensity: 2.55,
+    keyPos: [1.9, 2.7, 3.0],
+    fillColor: 0x8fb8db,
+    fillIntensity: 0.88,
+    fillPos: [-2.5, 1.7, 2.4],
+    rimColor: 0x74dbd5,
+    rimIntensity: 2.35,
+    rimPos: [-1.6, 2.6, -2.4],
+    hemiSky: 0xaac4da,
+    hemiGround: 0x1a202a,
+    hemiIntensity: 0.68,
+    bgColor: 0x0c131d,
+    fogDensity: 0.016,
+    envIntensity: 1.08,
+  },
+  {
+    id: 'in_world',
+    label: 'In-World',
+    keyColor: 0xb9d6f0,
+    keyIntensity: 2.0,
+    keyPos: [-2.4, 3.6, 2.5],
+    fillColor: 0x3b586e,
+    fillIntensity: 0.66,
+    fillPos: [2.5, 1.2, 2.1],
+    rimColor: 0xe6ad5c,
+    rimIntensity: 1.65,
+    rimPos: [2.2, 2.0, -2.3],
+    hemiSky: 0x6183a1,
+    hemiGround: 0x111920,
+    hemiIntensity: 0.56,
+    bgColor: 0x070e17,
+    fogDensity: 0.036,
+    envIntensity: 0.86,
+  },
   {
     id: 'noir_rim',
     label: 'Temporal Noir',
@@ -670,6 +880,8 @@ export type StudioBackgroundMode =
   | 'transparent'
   | 'environment';
 
+export type CharacterPresentationMode = 'solo' | 'lineup' | 'quality_compare';
+
 export interface StudioRenderSettings {
   exposure: number;
   colorGrade: ShareColorGradeId;
@@ -684,6 +896,15 @@ export interface StudioRenderSettings {
   showInterface: boolean;
   backgroundMode: StudioBackgroundMode;
   outputFormatId: StudioExportFormatId;
+  presentationMode: CharacterPresentationMode;
+  showPedestal: boolean;
+  wireframeOverlay: boolean;
+  seamlessStudioBg: boolean;
+  contactShadowStrength: number;
+  keyLightScale: number;
+  fillLightScale: number;
+  rimLightScale: number;
+  roughnessScale: number;
 }
 
 export const DEFAULT_STUDIO_RENDER_SETTINGS: StudioRenderSettings = {
@@ -694,12 +915,21 @@ export const DEFAULT_STUDIO_RENDER_SETTINGS: StudioRenderSettings = {
   depthOfField: false,
   dofAperture: 0.35,
   dofFocus: 3.4,
-  atmosphereIntensity: 0.75,
+  atmosphereIntensity: 0.65,
   showBackground: true,
   showCharacter: true,
   showInterface: true,
   backgroundMode: 'studio_dark',
   outputFormatId: 'landscape_16x9',
+  presentationMode: 'solo',
+  showPedestal: true,
+  wireframeOverlay: false,
+  seamlessStudioBg: true,
+  contactShadowStrength: 0.78,
+  keyLightScale: 1.0,
+  fillLightScale: 1.0,
+  rimLightScale: 1.0,
+  roughnessScale: 1.0,
 };
 
 export function resolveShadowMapSize(quality: StudioRenderSettings['shadowQuality']): number {

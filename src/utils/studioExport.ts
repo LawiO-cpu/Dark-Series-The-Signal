@@ -502,6 +502,136 @@ export async function composeBeforeAfterPng(params: {
   });
 }
 
+/**
+ * Composites a professional 4-panel Character Turnaround Presentation Sheet
+ * (Front · 3/4 Hero · Side · Rear) captured straight from the live 3D Character Studio.
+ */
+export async function composeTurnaroundSheetPng(params: {
+  views: Array<{ label: string; canvas: HTMLCanvasElement }>;
+  characterName: string;
+  eraYear: number;
+  rigBadge: string;
+  formatId: StudioExportFormatId;
+  branding: StudioBrandingOptions;
+  transparent?: boolean;
+}): Promise<StudioExportedAsset> {
+  await ensureFontsReady();
+  const fmt = resolveStudioExportFormat(params.formatId);
+  const preserveAlpha = Boolean(params.transparent && fmt.supportsAlpha);
+  const w = Math.max(1280, fmt.width);
+  const h = Math.max(720, fmt.height);
+  const scale = Math.min(w, h) / 1080;
+
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d', { alpha: preserveAlpha });
+  if (!ctx) throw new Error('2D turnaround sheet canvas unavailable.');
+
+  if (preserveAlpha) {
+    ctx.clearRect(0, 0, w, h);
+  } else {
+    const bg = ctx.createLinearGradient(0, 0, 0, h);
+    bg.addColorStop(0, '#0a121d');
+    bg.addColorStop(0.55, '#111926');
+    bg.addColorStop(1, '#070b12');
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, w, h);
+  }
+
+  const headerH = params.branding.cleanExport ? Math.round(28 * scale) : Math.round(122 * scale);
+  const footerH = params.branding.cleanExport ? Math.round(28 * scale) : Math.round(64 * scale);
+  const padX = Math.round(42 * scale);
+  const gap = Math.round(16 * scale);
+  const count = Math.max(1, params.views.length);
+  const slotW = (w - padX * 2 - gap * (count - 1)) / count;
+  const slotH = h - headerH - footerH;
+
+  if (!params.branding.cleanExport && !preserveAlpha) {
+    if (params.branding.showLogo) {
+      drawBrandMark(ctx, padX, Math.round(30 * scale), Math.round(52 * scale), '#e8aa4f');
+    }
+    const textX = params.branding.showLogo ? padX + Math.round(68 * scale) : padX;
+    ctx.fillStyle = '#6bc4be';
+    ctx.font = `600 ${Math.round(16 * scale)}px "IBM Plex Mono", ui-monospace, monospace`;
+    ctx.textBaseline = 'top';
+    ctx.textAlign = 'left';
+    ctx.fillText(
+      `CHARACTER TURNAROUND SHEET · ${params.eraYear} · ${params.rigBadge.toUpperCase()}`,
+      textX,
+      Math.round(34 * scale)
+    );
+    ctx.fillStyle = '#f8fafc';
+    ctx.font = `600 ${Math.round(40 * scale)}px Georgia, serif`;
+    ctx.fillText(params.characterName, textX, Math.round(58 * scale));
+
+    ctx.strokeStyle = 'rgba(232, 170, 79, 0.35)';
+    ctx.lineWidth = Math.max(1, Math.round(1.5 * scale));
+    ctx.beginPath();
+    ctx.moveTo(padX, headerH - Math.round(12 * scale));
+    ctx.lineTo(w - padX, headerH - Math.round(12 * scale));
+    ctx.stroke();
+  }
+
+  // Draw each orthographic/angled panel cleanly with zero cropping
+  params.views.forEach((v, i) => {
+    const x = padX + i * (slotW + gap);
+    const y = headerH;
+    if (!preserveAlpha) {
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.03)';
+      ctx.fillRect(x, y, slotW, slotH);
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.12)';
+      ctx.lineWidth = Math.max(1, Math.round(scale));
+      ctx.strokeRect(x, y, slotW, slotH);
+    }
+    drawImageContain(ctx, v.canvas, x + 8, y + 8, slotW - 16, slotH - Math.round(42 * scale));
+
+    if (!params.branding.cleanExport) {
+      ctx.fillStyle = '#cbd5e1';
+      ctx.font = `600 ${Math.round(15 * scale)}px "IBM Plex Mono", ui-monospace, monospace`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'bottom';
+      ctx.fillText(v.label.toUpperCase(), x + slotW * 0.5, y + slotH - Math.round(12 * scale));
+    }
+  });
+
+  if (!params.branding.cleanExport && !preserveAlpha) {
+    ctx.fillStyle = '#94a3b8';
+    ctx.font = `500 ${Math.round(14 * scale)}px "IBM Plex Mono", ui-monospace, monospace`;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'bottom';
+    ctx.fillText(
+      params.branding.creatorCredit || 'DARK SERIES: SIGNAL 1986',
+      padX,
+      h - Math.round(20 * scale)
+    );
+    ctx.textAlign = 'right';
+    ctx.fillText('IN-ENGINE 3D MODEL CAPTURE', w - padX, h - Math.round(20 * scale));
+  }
+
+  const blob = await new Promise<Blob>((resolve, reject) => {
+    canvas.toBlob((b) => {
+      if (b) resolve(b);
+      else reject(new Error('Failed to encode turnaround sheet PNG.'));
+    }, 'image/png');
+  });
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  const check = validatePngBytes(bytes);
+  const slug = params.characterName.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+  return {
+    blob,
+    previewUrl: URL.createObjectURL(blob),
+    filename: `signal-1986-turnaround-${slug}-${params.eraYear}-${w}x${h}${
+      params.branding.cleanExport ? '-clean' : ''
+    }.png`,
+    width: w,
+    height: h,
+    byteLength: blob.size,
+    validatedPng: check.valid,
+    hasAlpha: preserveAlpha,
+  };
+}
+
 export function triggerAssetDownload(asset: StudioExportedAsset): void {
   const a = document.createElement('a');
   a.href = asset.previewUrl;

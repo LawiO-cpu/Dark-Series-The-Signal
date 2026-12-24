@@ -24,12 +24,13 @@ import { buildEpisodeScene3D, type UnifiedScene3DHandle } from '../../assets/3d/
 import type { CharacterPose } from '../../types/exploration';
 import type { YearKey } from '../../types/game';
 import {
-  CHARACTER_CAMERA_PRESETS,
+  computeAutoFramedCamera,
   resolveShadowMapSize,
   STUDIO_LIGHTING_PRESETS,
   type CharacterCameraPresetId,
   type CharacterEquipmentOptionId,
   type CharacterStudioPoseId,
+  type FramingBounds,
   type StudioLightingPresetId,
   type StudioRenderSettings,
 } from '../../logic/mediaStudioEngine';
@@ -38,9 +39,16 @@ import { captureThreeSnapshotCanvas } from '../../utils/studioExport';
 
 export interface CharacterStudioViewportHandle {
   captureFrame: (width: number, height: number, transparent: boolean) => HTMLCanvasElement | null;
+  captureTurnaroundViews: (
+    panelWidth: number,
+    panelHeight: number,
+    transparent: boolean
+  ) => Array<{ label: string; canvas: HTMLCanvasElement }>;
+  autoFrameNow: (presetId?: CharacterCameraPresetId) => void;
   resetCamera: () => void;
   setTurntableCycle: (active: boolean, onComplete?: () => void) => void;
   getCanvas: () => HTMLCanvasElement | null;
+  getRigStats: () => { rigMode: string; bones: number; vertices: number; triangles: number } | null;
 }
 
 export interface CharacterStudioViewportProps {
@@ -53,6 +61,7 @@ export interface CharacterStudioViewportProps {
   cameraPresetId: CharacterCameraPresetId;
   turntablePlaying: boolean;
   turntableSpeed: number;
+  animationPlaying: boolean;
   renderSettings: StudioRenderSettings;
   className?: string;
 }
@@ -65,8 +74,8 @@ function createSoftContactTexture(): THREE.CanvasTexture {
   const ctx = c.getContext('2d');
   if (ctx) {
     const g = ctx.createRadialGradient(size / 2, size / 2, 4, size / 2, size / 2, size / 2);
-    g.addColorStop(0, 'rgba(0, 0, 0, 0.72)');
-    g.addColorStop(0.55, 'rgba(0, 0, 0, 0.34)');
+    g.addColorStop(0, 'rgba(0, 0, 0, 0.78)');
+    g.addColorStop(0.55, 'rgba(0, 0, 0, 0.36)');
     g.addColorStop(1, 'rgba(0, 0, 0, 0)');
     ctx.fillStyle = g;
     ctx.fillRect(0, 0, size, size);
@@ -74,6 +83,41 @@ function createSoftContactTexture(): THREE.CanvasTexture {
   const tex = new THREE.CanvasTexture(c);
   tex.needsUpdate = true;
   return tex;
+}
+
+function createCycloramaBackdrop(): {
+  group: THREE.Group;
+  mat: THREE.MeshStandardMaterial;
+  geo: THREE.BufferGeometry;
+} {
+  // Smooth curved studio L-cyclorama wall for clean seamless portraits & turntables
+  const geo = new THREE.PlaneGeometry(18, 9, 1, 24);
+  const pos = geo.attributes.position as THREE.BufferAttribute;
+  for (let i = 0; i < pos.count; i += 1) {
+    const y = pos.getY(i) + 4.5; // 0..9
+    if (y < 2.2) {
+      const t = 1 - y / 2.2;
+      pos.setY(i, Math.max(0, y - 0.14 * t));
+      pos.setZ(i, t * t * 3.8);
+    } else {
+      pos.setY(i, y);
+      pos.setZ(i, 0);
+    }
+  }
+  geo.computeVertexNormals();
+  const mat = new THREE.MeshStandardMaterial({
+    color: 0x1e2530,
+    roughness: 0.96,
+    metalness: 0.0,
+    side: THREE.DoubleSide,
+  });
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.position.set(0, -0.02, -4.4);
+  mesh.receiveShadow = true;
+  const group = new THREE.Group();
+  group.name = 'studio_cyclorama';
+  group.add(mesh);
+  return { group, mat, geo };
 }
 
 function mapStudioPoseToCharacterPose(pose: CharacterStudioPoseId): CharacterPose {
@@ -104,6 +148,7 @@ function mapStudioPoseToCharacterPose(pose: CharacterStudioPoseId): CharacterPos
 
 function disposeRig(rig: CharacterRig3D | null): void {
   if (!rig) return;
+  rig.skinnedHandle?.dispose();
   for (const g of rig.geometriesToDispose) {
     try {
       g.dispose();
@@ -120,6 +165,55 @@ function disposeRig(rig: CharacterRig3D | null): void {
   }
 }
 
+function computeVisibleBounds(root: THREE.Object3D): FramingBounds {
+  root.updateMatrixWorld(true);
+  const box = new THREE.Box3();
+  const temp = new THREE.Box3();
+  root.traverse((obj) => {
+    if (!(obj instanceof THREE.Mesh) || !obj.visible) return;
+    // Ignore ground contact shadow disc when computing character height bounds
+    if (obj.geometry instanceof THREE.PlaneGeometry && obj.position.y < 0.05) return;
+    temp.setFromObject(obj);
+    if (!temp.isEmpty()) box.union(temp);
+  });
+  if (box.isEmpty()) {
+    return { minX: -0.35, minY: 0, minZ: -0.25, maxX: 0.35, maxY: 1.72, maxZ: 0.25 };
+  }
+  return {
+    minX: box.min.x,
+    minY: Math.max(0, box.min.y),
+    minZ: box.min.z,
+    maxX: box.max.x,
+    maxY: box.max.y,
+    maxZ: box.max.z,
+  };
+}
+
+function applyMaterialTuning(
+  rig: CharacterRig3D | null,
+  wireframe: boolean,
+  roughnessScale: number,
+  shadowOpacity: number
+): void {
+  if (!rig) return;
+  const shadowMat = rig.contactShadow.material;
+  if (shadowMat instanceof THREE.MeshBasicMaterial) {
+    shadowMat.opacity = THREE.MathUtils.clamp(shadowOpacity, 0, 1);
+  }
+  rig.root.traverse((obj) => {
+    if (!(obj instanceof THREE.Mesh)) return;
+    const mat = obj.material;
+    if (mat instanceof THREE.MeshStandardMaterial || mat instanceof THREE.MeshPhysicalMaterial) {
+      if (mat.userData.__baseRoughness === undefined) {
+        mat.userData.__baseRoughness = mat.roughness;
+      }
+      mat.wireframe = wireframe;
+      mat.roughness = THREE.MathUtils.clamp(mat.userData.__baseRoughness * roughnessScale, 0.08, 1);
+      mat.needsUpdate = false;
+    }
+  });
+}
+
 export const CharacterStudioViewport = forwardRef<
   CharacterStudioViewportHandle,
   CharacterStudioViewportProps
@@ -134,6 +228,7 @@ export const CharacterStudioViewport = forwardRef<
     cameraPresetId,
     turntablePlaying,
     turntableSpeed,
+    animationPlaying,
     renderSettings,
     className = '',
   },
@@ -150,9 +245,17 @@ export const CharacterStudioViewport = forwardRef<
   const bokehPassRef = useRef<BokehPass | null>(null);
   const matsRef = useRef<NoirMaterialLibrary | null>(null);
   const contactTexRef = useRef<THREE.CanvasTexture | null>(null);
-  const rigRef = useRef<CharacterRig3D | null>(null);
+
   const rigParentRef = useRef<THREE.Group | null>(null);
+  const primaryRigRef = useRef<CharacterRig3D | null>(null);
+  const secondaryRigRef = useRef<CharacterRig3D | null>(null);
+
   const plinthGroupRef = useRef<THREE.Group | null>(null);
+  const cycloramaRef = useRef<{
+    group: THREE.Group;
+    mat: THREE.MeshStandardMaterial;
+    geo: THREE.BufferGeometry;
+  } | null>(null);
   const envGroupRef = useRef<THREE.Group | null>(null);
   const envSceneRef = useRef<UnifiedScene3DHandle | null>(null);
   const lightsRef = useRef<{
@@ -170,8 +273,10 @@ export const CharacterStudioViewport = forwardRef<
     equipment,
     expression,
     lightingPresetId,
+    cameraPresetId,
     turntablePlaying,
     turntableSpeed,
+    animationPlaying,
     renderSettings,
   });
   stateRef.current = {
@@ -181,8 +286,10 @@ export const CharacterStudioViewport = forwardRef<
     equipment,
     expression,
     lightingPresetId,
+    cameraPresetId,
     turntablePlaying,
     turntableSpeed,
+    animationPlaying,
     renderSettings,
   };
 
@@ -193,9 +300,9 @@ export const CharacterStudioViewport = forwardRef<
     fov: number;
   }>({
     active: false,
-    pos: new THREE.Vector3(0.35, 1.05, 3.65),
-    target: new THREE.Vector3(0, 0.88, 0),
-    fov: 32,
+    pos: new THREE.Vector3(1.55, 1.15, 2.85),
+    target: new THREE.Vector3(0, 0.92, 0),
+    fov: 34,
   });
 
   const cycleRef = useRef<{
@@ -204,22 +311,38 @@ export const CharacterStudioViewport = forwardRef<
     onComplete?: () => void;
   }>({ active: false, accumulatedRad: 0 });
 
-  const applyPresetToGoal = (presetId: CharacterCameraPresetId, instant = false) => {
-    const preset =
-      CHARACTER_CAMERA_PRESETS.find((p) => p.id === presetId) ?? CHARACTER_CAMERA_PRESETS[0];
+  const frameCameraToBounds = (presetId: CharacterCameraPresetId, instant = false) => {
     const cam = cameraRef.current;
     const controls = controlsRef.current;
+    const parent = rigParentRef.current;
+    if (!cam || !controls || !parent) return;
+
+    // Ensure directional & turnaround presets always show exact canonical facing angle
+    if (
+      presetId.startsWith('turnaround_') ||
+      presetId === 'full_body' ||
+      presetId === 'three_quarter' ||
+      presetId === 'portrait' ||
+      presetId === 'close_up' ||
+      presetId === 'low_angle' ||
+      presetId === 'rear_detail'
+    ) {
+      parent.rotation.y = 0;
+    }
+
+    const bounds = computeVisibleBounds(parent);
+    const solved = computeAutoFramedCamera(bounds, presetId, cam.aspect || 16 / 9);
     cameraGoalRef.current = {
       active: !instant,
-      pos: new THREE.Vector3(...preset.cameraPos),
-      target: new THREE.Vector3(...preset.target),
-      fov: preset.fov,
+      pos: new THREE.Vector3(...solved.position),
+      target: new THREE.Vector3(...solved.target),
+      fov: solved.fov,
     };
-    if (instant && cam && controls) {
-      cam.position.set(...preset.cameraPos);
-      cam.fov = preset.fov;
+    if (instant) {
+      cam.position.set(...solved.position);
+      cam.fov = solved.fov;
       cam.updateProjectionMatrix();
-      controls.target.set(...preset.target);
+      controls.target.set(...solved.target);
       controls.update();
     }
   };
@@ -232,11 +355,16 @@ export const CharacterStudioViewport = forwardRef<
       if (!renderer || !scene || !camera) return null;
 
       const plinth = plinthGroupRef.current;
+      const cyc = cycloramaRef.current?.group;
       const envGroup = envGroupRef.current;
-      const rig = rigRef.current;
+      const rig1 = primaryRigRef.current;
+      const rig2 = secondaryRigRef.current;
+
       const prevPlinth = plinth?.visible ?? false;
+      const prevCyc = cyc?.visible ?? false;
       const prevEnv = envGroup?.visible ?? false;
-      const prevShadow = rig?.contactShadow.visible ?? false;
+      const prevS1 = rig1?.contactShadow.visible ?? false;
+      const prevS2 = rig2?.contactShadow.visible ?? false;
 
       return captureThreeSnapshotCanvas(renderer, scene, camera, width, height, {
         transparent,
@@ -244,29 +372,113 @@ export const CharacterStudioViewport = forwardRef<
         beforeRender: () => {
           if (transparent) {
             if (plinth) plinth.visible = false;
+            if (cyc) cyc.visible = false;
             if (envGroup) envGroup.visible = false;
-            if (rig) rig.contactShadow.visible = false;
+            if (rig1) rig1.contactShadow.visible = false;
+            if (rig2) rig2.contactShadow.visible = false;
           }
         },
         afterRender: () => {
           if (transparent) {
             if (plinth) plinth.visible = prevPlinth;
+            if (cyc) cyc.visible = prevCyc;
             if (envGroup) envGroup.visible = prevEnv;
-            if (rig) rig.contactShadow.visible = prevShadow;
+            if (rig1) rig1.contactShadow.visible = prevS1;
+            if (rig2) rig2.contactShadow.visible = prevS2;
           }
         },
       });
     },
-    resetCamera: () => {
-      if (rigParentRef.current) {
-        rigParentRef.current.rotation.y = 0;
+    captureTurnaroundViews: (panelWidth: number, panelHeight: number, transparent: boolean) => {
+      const renderer = rendererRef.current;
+      const scene = sceneRef.current;
+      const camera = cameraRef.current;
+      const controls = controlsRef.current;
+      const parent = rigParentRef.current;
+      if (!renderer || !scene || !camera || !controls || !parent) return [];
+
+      const savedPos = camera.position.clone();
+      const savedTarget = controls.target.clone();
+      const savedFov = camera.fov;
+      const savedRotY = parent.rotation.y;
+      const prevPlinth = plinthGroupRef.current?.visible ?? false;
+      const prevCyc = cycloramaRef.current?.group.visible ?? false;
+      const prevEnv = envGroupRef.current?.visible ?? false;
+
+      parent.rotation.y = 0;
+      const bounds = computeVisibleBounds(parent);
+      const panelAspect = panelWidth / Math.max(1, panelHeight);
+
+      const shots: Array<{ id: CharacterCameraPresetId; label: string }> = [
+        { id: 'turnaround_front', label: 'Front (0°)' },
+        { id: 'three_quarter', label: '3/4 Hero' },
+        { id: 'turnaround_side', label: 'Side (90°)' },
+        { id: 'turnaround_rear', label: 'Rear (180°)' },
+      ];
+
+      const results: Array<{ label: string; canvas: HTMLCanvasElement }> = [];
+      try {
+        for (const shot of shots) {
+          const solved = computeAutoFramedCamera(bounds, shot.id, panelAspect);
+          camera.position.set(...solved.position);
+          camera.fov = solved.fov;
+          camera.updateProjectionMatrix();
+          controls.target.set(...solved.target);
+          controls.update();
+
+          const snap = captureThreeSnapshotCanvas(renderer, scene, camera, panelWidth, panelHeight, {
+            transparent,
+            exposure: stateRef.current.renderSettings.exposure,
+            beforeRender: () => {
+              if (transparent) {
+                if (plinthGroupRef.current) plinthGroupRef.current.visible = false;
+                if (cycloramaRef.current) cycloramaRef.current.group.visible = false;
+                if (envGroupRef.current) envGroupRef.current.visible = false;
+                if (primaryRigRef.current) primaryRigRef.current.contactShadow.visible = false;
+                if (secondaryRigRef.current) secondaryRigRef.current.contactShadow.visible = false;
+              }
+            },
+            afterRender: () => {
+              if (transparent) {
+                if (plinthGroupRef.current) plinthGroupRef.current.visible = prevPlinth;
+                if (cycloramaRef.current) cycloramaRef.current.group.visible = prevCyc;
+                if (envGroupRef.current) envGroupRef.current.visible = prevEnv;
+              }
+            },
+          });
+          results.push({ label: shot.label, canvas: snap });
+        }
+      } finally {
+        parent.rotation.y = savedRotY;
+        camera.position.copy(savedPos);
+        camera.fov = savedFov;
+        camera.updateProjectionMatrix();
+        controls.target.copy(savedTarget);
+        controls.update();
       }
-      applyPresetToGoal(cameraPresetId, false);
+      return results;
+    },
+    autoFrameNow: (presetId?: CharacterCameraPresetId) => {
+      frameCameraToBounds(presetId ?? stateRef.current.cameraPresetId, false);
+    },
+    resetCamera: () => {
+      if (rigParentRef.current) rigParentRef.current.rotation.y = 0;
+      frameCameraToBounds('three_quarter', false);
     },
     setTurntableCycle: (active: boolean, onComplete?: () => void) => {
       cycleRef.current = { active, accumulatedRad: 0, onComplete };
     },
     getCanvas: () => rendererRef.current?.domElement ?? null,
+    getRigStats: () => {
+      const r = primaryRigRef.current;
+      if (!r) return null;
+      return {
+        rigMode: r.rigMode,
+        bones: r.skinnedHandle?.skeleton.bones.length ?? 0,
+        vertices: r.skinnedHandle?.vertexCount ?? 0,
+        triangles: r.skinnedHandle?.triangleCount ?? 0,
+      };
+    },
   }));
 
   // 1. Initialize Three.js WebGL stage once on mount
@@ -279,14 +491,14 @@ export const CharacterStudioViewport = forwardRef<
 
     const scene = new THREE.Scene();
     scene.background = new THREE.Color(0x070c14);
-    scene.fog = new THREE.FogExp2(0x070c14, 0.032);
+    scene.fog = new THREE.FogExp2(0x070c14, 0.028);
     sceneRef.current = scene;
 
     const w = Math.max(1, host.clientWidth || 640);
     const h = Math.max(1, host.clientHeight || 480);
 
-    const camera = new THREE.PerspectiveCamera(32, w / h, 0.08, 90);
-    camera.position.set(0.35, 1.05, 3.65);
+    const camera = new THREE.PerspectiveCamera(34, w / h, 0.08, 90);
+    camera.position.set(1.55, 1.15, 2.85);
     cameraRef.current = camera;
 
     const renderer = new THREE.WebGLRenderer({
@@ -313,7 +525,6 @@ export const CharacterStudioViewport = forwardRef<
       onRestored: () => setContextLost(false),
     });
 
-    // Studio PMREM reflection environment for realistic skin, eyes, wool, metal
     const pmrem = new THREE.PMREMGenerator(renderer);
     const roomEnv = new RoomEnvironment();
     const envRT = pmrem.fromScene(roomEnv, 0.04);
@@ -323,12 +534,12 @@ export const CharacterStudioViewport = forwardRef<
 
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
-    controls.dampingFactor = 0.07;
+    controls.dampingFactor = 0.075;
     controls.enablePan = true;
-    controls.minDistance = 0.62;
-    controls.maxDistance = 8.5;
-    controls.maxPolarAngle = Math.PI * 0.54;
-    controls.target.set(0, 0.88, 0);
+    controls.minDistance = 0.48;
+    controls.maxDistance = 10.5;
+    controls.maxPolarAngle = Math.PI * 0.56;
+    controls.target.set(0, 0.92, 0);
     controls.update();
     const cancelGoal = () => {
       cameraGoalRef.current.active = false;
@@ -336,7 +547,6 @@ export const CharacterStudioViewport = forwardRef<
     controls.addEventListener('start', cancelGoal);
     controlsRef.current = controls;
 
-    // Optional Bokeh DOF composer on hardware WebGL2
     if (!soft && renderer.capabilities.isWebGL2) {
       try {
         const composer = new EffectComposer(renderer);
@@ -359,17 +569,19 @@ export const CharacterStudioViewport = forwardRef<
       }
     }
 
-    // 3-point + hemisphere studio light rig
     const key = new THREE.DirectionalLight(0xf4cc8f, 2.35);
     key.position.set(2.4, 3.1, 2.8);
     key.castShadow = !soft;
-    const shadowSize = Math.min(soft ? 512 : 2048, resolveShadowMapSize(stateRef.current.renderSettings.shadowQuality) || 1024);
+    const shadowSize = Math.min(
+      soft ? 512 : 2048,
+      resolveShadowMapSize(stateRef.current.renderSettings.shadowQuality) || 1024
+    );
     key.shadow.mapSize.set(shadowSize, shadowSize);
     key.shadow.camera.near = 0.5;
-    key.shadow.camera.far = 14;
-    key.shadow.camera.left = -2.2;
-    key.shadow.camera.right = 2.2;
-    key.shadow.camera.top = 2.6;
+    key.shadow.camera.far = 16;
+    key.shadow.camera.left = -2.8;
+    key.shadow.camera.right = 2.8;
+    key.shadow.camera.top = 2.8;
     key.shadow.camera.bottom = -1.2;
     key.shadow.bias = -0.0005;
     key.shadow.normalBias = 0.025;
@@ -387,25 +599,30 @@ export const CharacterStudioViewport = forwardRef<
     scene.add(hemi);
     lightsRef.current = { key, fill, rim, hemi };
 
-    // Turntable plinth & subtle ring
+    // Seamless curved studio cyclorama
+    const cyc = createCycloramaBackdrop();
+    scene.add(cyc.group);
+    cycloramaRef.current = cyc;
+
+    // Optional studio pedestal
     const plinthGroup = new THREE.Group();
-    const discGeo = new THREE.CylinderGeometry(1.18, 1.24, 0.09, 48);
+    const discGeo = new THREE.CylinderGeometry(1.25, 1.32, 0.09, 56);
     const discMat = new THREE.MeshStandardMaterial({
       color: 0x141a22,
-      roughness: 0.78,
-      metalness: 0.16,
+      roughness: 0.74,
+      metalness: 0.18,
     });
     const discMesh = new THREE.Mesh(discGeo, discMat);
     discMesh.position.y = -0.045;
     discMesh.receiveShadow = true;
     plinthGroup.add(discMesh);
 
-    const ringGeo = new THREE.TorusGeometry(1.18, 0.0075, 10, 72);
+    const ringGeo = new THREE.TorusGeometry(1.25, 0.008, 10, 72);
     const ringMat = new THREE.MeshStandardMaterial({
       color: 0x64d2cd,
       emissive: 0x1c4b4a,
-      emissiveIntensity: 0.5,
-      roughness: 0.4,
+      emissiveIntensity: 0.45,
+      roughness: 0.35,
       metalness: 0.65,
     });
     const ringMesh = new THREE.Mesh(ringGeo, ringMat);
@@ -428,12 +645,11 @@ export const CharacterStudioViewport = forwardRef<
     matsRef.current = createNoirMaterialLibrary(stateRef.current.year, maxAniso);
     contactTexRef.current = createSoftContactTexture();
 
-    const locoState = createLocomotionMachineState();
+    let currentLoco = createLocomotionMachineState();
     let stridePhase = 0;
     let timeSec = 0;
     let lastTs = performance.now();
     let rafId = 0;
-    let currentLoco = locoState;
 
     const onResize = () => {
       if (!host || !rendererRef.current || !cameraRef.current) return;
@@ -447,16 +663,65 @@ export const CharacterStudioViewport = forwardRef<
     const ro = new ResizeObserver(onResize);
     ro.observe(host);
 
+    const animateRigInstance = (
+      rig: CharacterRig3D,
+      id: CharacterArchetypeId,
+      dt: number,
+      s: typeof stateRef.current
+    ) => {
+      rig.root.visible = s.renderSettings.showCharacter;
+      const mappedPose = mapStudioPoseToCharacterPose(s.pose);
+      const walking = mappedPose === 'walk';
+      const isNpc = id !== 'investigator';
+      const targets = isNpc
+        ? computeNpcTargets({
+            archetype: id,
+            breathPhase: timeSec * 1.4,
+            timeSec,
+            expression: s.expression,
+            isTalking: false,
+            isEcho: id === 'operator',
+            emote: s.expression === 'fear' || s.expression === 'grief' ? 'shaken' : 'idle',
+            idleActivity: id === 'operator' ? 'echo_float' : 'stand',
+          })
+        : computeInvestigatorTargets({
+            pose: mappedPose,
+            stridePhase,
+            breathPhase: timeSec * 1.35,
+            flashlightOn: s.equipment === 'flashlight' || s.pose === 'flashlight_aim',
+            archetype: 'investigator',
+            locomotionState: currentLoco,
+            expression: s.expression,
+            timeSec,
+          });
+
+      const eq = s.equipment;
+      applyMotionTargetsToRig(rig, targets, dt, 'right', {
+        showFlashlight: eq === 'flashlight' || s.pose === 'flashlight_aim',
+        flashlightOn: eq === 'flashlight' || s.pose === 'flashlight_aim',
+        showRadio: eq === 'radio' || s.pose === 'radio_listen',
+        showEvidenceProp: eq === 'evidence' || s.pose === 'evidence_hold',
+        showCamera: eq === 'camera' || s.pose === 'camera_frame',
+        showNotebook: eq === 'notebook' || s.pose === 'notebook_read',
+        showCassette: eq === 'cassette',
+        showCompass: eq === 'compass',
+        showTool: eq === 'tool' || s.pose === 'operate_tool',
+      });
+      rig.root.rotation.y = 0;
+      rig.contactShadow.visible = s.renderSettings.backgroundMode !== 'transparent';
+    };
+
     const animate = (now: number) => {
       rafId = requestAnimationFrame(animate);
       const dt = Math.min(0.05, Math.max(0.001, (now - lastTs) / 1000));
       lastTs = now;
-      timeSec += dt;
-
       const s = stateRef.current;
-      const rig = rigRef.current;
 
-      // Update turntable rotation
+      if (s.animationPlaying) {
+        timeSec += dt;
+        if (s.pose === 'walk') stridePhase += dt * 5.2;
+      }
+
       if ((s.turntablePlaying || cycleRef.current.active) && rigParentRef.current) {
         const deltaRad = dt * s.turntableSpeed * (Math.PI * 0.38);
         rigParentRef.current.rotation.y += deltaRad;
@@ -470,16 +735,15 @@ export const CharacterStudioViewport = forwardRef<
         }
       }
 
-      // Smooth preset camera transitions
       const goal = cameraGoalRef.current;
       if (goal.active) {
-        camera.position.x = THREE.MathUtils.damp(camera.position.x, goal.pos.x, 7.2, dt);
-        camera.position.y = THREE.MathUtils.damp(camera.position.y, goal.pos.y, 7.2, dt);
-        camera.position.z = THREE.MathUtils.damp(camera.position.z, goal.pos.z, 7.2, dt);
-        controls.target.x = THREE.MathUtils.damp(controls.target.x, goal.target.x, 7.2, dt);
-        controls.target.y = THREE.MathUtils.damp(controls.target.y, goal.target.y, 7.2, dt);
-        controls.target.z = THREE.MathUtils.damp(controls.target.z, goal.target.z, 7.2, dt);
-        camera.fov = THREE.MathUtils.damp(camera.fov, goal.fov, 7.2, dt);
+        camera.position.x = THREE.MathUtils.damp(camera.position.x, goal.pos.x, 7.6, dt);
+        camera.position.y = THREE.MathUtils.damp(camera.position.y, goal.pos.y, 7.6, dt);
+        camera.position.z = THREE.MathUtils.damp(camera.position.z, goal.pos.z, 7.6, dt);
+        controls.target.x = THREE.MathUtils.damp(controls.target.x, goal.target.x, 7.6, dt);
+        controls.target.y = THREE.MathUtils.damp(controls.target.y, goal.target.y, 7.6, dt);
+        controls.target.z = THREE.MathUtils.damp(controls.target.z, goal.target.z, 7.6, dt);
+        camera.fov = THREE.MathUtils.damp(camera.fov, goal.fov, 7.6, dt);
         camera.updateProjectionMatrix();
         if (
           camera.position.distanceTo(goal.pos) < 0.015 &&
@@ -491,66 +755,32 @@ export const CharacterStudioViewport = forwardRef<
 
       controls.update();
 
-      // Update live character rig animation
-      if (rig) {
-        rig.root.visible = s.renderSettings.showCharacter;
-        const mappedPose = mapStudioPoseToCharacterPose(s.pose);
-        const walking = mappedPose === 'walk';
-        if (walking) {
-          stridePhase += dt * 5.2;
-        }
-        currentLoco = stepLocomotionStateMachine(
-          currentLoco,
-          {
-            pose: mappedPose,
-            actualSpeedMps: walking ? 1.85 : 0,
-            stridePhase,
-            movementActive: walking,
-            isOperating: mappedPose === 'operate',
-            reducedMotion: false,
-          },
-          dt
-        );
+      const mappedPose = mapStudioPoseToCharacterPose(s.pose);
+      const walking = mappedPose === 'walk' && s.animationPlaying;
+      currentLoco = stepLocomotionStateMachine(
+        currentLoco,
+        {
+          pose: mappedPose,
+          actualSpeedMps: walking ? 1.85 : 0,
+          stridePhase,
+          movementActive: walking,
+          isOperating: mappedPose === 'operate',
+          reducedMotion: false,
+        },
+        dt
+      );
 
-        const isNpc = s.characterId !== 'investigator';
-        const targets = isNpc
-          ? computeNpcTargets({
-              archetype: s.characterId,
-              breathPhase: timeSec * 1.45,
-              timeSec,
-              expression: s.expression,
-              isTalking: false,
-              isEcho: s.characterId === 'operator',
-              emote: s.expression === 'fear' || s.expression === 'grief' ? 'shaken' : 'idle',
-              idleActivity: s.characterId === 'operator' ? 'echo_float' : 'stand',
-            })
-          : computeInvestigatorTargets({
-              pose: mappedPose,
-              stridePhase,
-              breathPhase: timeSec * 1.35,
-              flashlightOn: s.equipment === 'flashlight' || s.pose === 'flashlight_aim',
-              archetype: 'investigator',
-              locomotionState: currentLoco,
-              expression: s.expression,
-              timeSec,
-            });
-
-        const eq = s.equipment;
-        applyMotionTargetsToRig(rig, targets, dt, 'right', {
-          showFlashlight: eq === 'flashlight' || s.pose === 'flashlight_aim',
-          flashlightOn: eq === 'flashlight' || s.pose === 'flashlight_aim',
-          showRadio: eq === 'radio' || s.pose === 'radio_listen',
-          showEvidenceProp: eq === 'evidence' || s.pose === 'evidence_hold',
-          showCamera: eq === 'camera' || s.pose === 'camera_frame',
-          showNotebook: eq === 'notebook' || s.pose === 'notebook_read',
-          showCassette: eq === 'cassette',
-          showCompass: eq === 'compass',
-          showTool: eq === 'tool' || s.pose === 'operate_tool',
-        });
-
-        // Keep character centered forward in studio space so user orbits / turntable controls angle
-        rig.root.rotation.y = 0;
-        rig.contactShadow.visible = s.renderSettings.backgroundMode !== 'transparent';
+      if (primaryRigRef.current) {
+        animateRigInstance(primaryRigRef.current, s.characterId, dt, s);
+      }
+      if (secondaryRigRef.current) {
+        const secondaryId: CharacterArchetypeId =
+          s.renderSettings.presentationMode === 'lineup'
+            ? s.characterId === 'voss'
+              ? 'investigator'
+              : 'voss'
+            : s.characterId;
+        animateRigInstance(secondaryRigRef.current, secondaryId, dt, s);
       }
 
       if (envSceneRef.current && envGroupRef.current?.visible) {
@@ -599,10 +829,14 @@ export const CharacterStudioViewport = forwardRef<
       detachCtx();
       controls.removeEventListener('start', cancelGoal);
       controls.dispose();
-      disposeRig(rigRef.current);
-      rigRef.current = null;
+      disposeRig(primaryRigRef.current);
+      primaryRigRef.current = null;
+      disposeRig(secondaryRigRef.current);
+      secondaryRigRef.current = null;
       envSceneRef.current?.dispose();
       envSceneRef.current = null;
+      cyc.geo.dispose();
+      cyc.mat.dispose();
       discGeo.dispose();
       discMat.dispose();
       ringGeo.dispose();
@@ -622,35 +856,74 @@ export const CharacterStudioViewport = forwardRef<
     };
   }, []);
 
-  // 2. Rebuild actual gameplay character rig when characterId or era year changes
+  // 2. Rebuild live rig(s) when characterId, era year, or presentation mode changes
   useEffect(() => {
     const parent = rigParentRef.current;
     const mats = matsRef.current;
     const shadowTex = contactTexRef.current;
     if (!parent || !mats || !shadowTex) return;
 
-    if (rigRef.current) {
-      parent.remove(rigRef.current.root);
-      disposeRig(rigRef.current);
-      rigRef.current = null;
+    if (primaryRigRef.current) {
+      parent.remove(primaryRigRef.current.root);
+      disposeRig(primaryRigRef.current);
+      primaryRigRef.current = null;
+    }
+    if (secondaryRigRef.current) {
+      parent.remove(secondaryRigRef.current.root);
+      disposeRig(secondaryRigRef.current);
+      secondaryRigRef.current = null;
     }
 
-    const rig = buildCharacterRig3D(characterId, year, mats, shadowTex, {
+    const mode = renderSettings.presentationMode;
+    const primary = buildCharacterRig3D(characterId, year, mats, shadowTex, {
       isEcho: characterId === 'operator',
       castShadow: !isSoftRef.current,
       quality: isSoftRef.current ? 'performance' : 'cinematic',
     });
-    rig.root.rotation.y = 0;
-    parent.add(rig.root);
-    rigRef.current = rig;
-  }, [characterId, year]);
+    primary.root.position.set(mode === 'solo' ? 0 : -0.46, 0, 0);
+    parent.add(primary.root);
+    primaryRigRef.current = primary;
 
-  // 3. Apply studio lighting preset & render settings independently from gameplay graphics
+    if (mode === 'lineup' || mode === 'quality_compare') {
+      const secondId: CharacterArchetypeId =
+        mode === 'lineup' ? (characterId === 'voss' ? 'investigator' : 'voss') : characterId;
+      const secondQuality = mode === 'quality_compare' ? 'performance' : isSoftRef.current ? 'performance' : 'cinematic';
+      const secondary = buildCharacterRig3D(secondId, year, mats, shadowTex, {
+        isEcho: secondId === 'operator',
+        castShadow: !isSoftRef.current,
+        quality: secondQuality,
+      });
+      secondary.root.position.set(0.46, 0, 0);
+      parent.add(secondary.root);
+      secondaryRigRef.current = secondary;
+    }
+
+    // Apply current wireframe / roughness / shadow strength immediately
+    applyMaterialTuning(
+      primaryRigRef.current,
+      renderSettings.wireframeOverlay,
+      renderSettings.roughnessScale,
+      renderSettings.contactShadowStrength
+    );
+    applyMaterialTuning(
+      secondaryRigRef.current,
+      renderSettings.wireframeOverlay,
+      renderSettings.roughnessScale,
+      renderSettings.contactShadowStrength
+    );
+
+    // Auto-frame new subject bounds smoothly so heads/feet/equipment are never cropped
+    frameCameraToBounds(cameraPresetId, false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [characterId, year, renderSettings.presentationMode]);
+
+  // 3. Apply studio lighting preset, multipliers, background, cyclorama & pedestal
   useEffect(() => {
     const scene = sceneRef.current;
     const renderer = rendererRef.current;
     const lights = lightsRef.current;
     const plinth = plinthGroupRef.current;
+    const cyc = cycloramaRef.current;
     const envGroup = envGroupRef.current;
     if (!scene || !renderer || !lights) return;
 
@@ -658,15 +931,15 @@ export const CharacterStudioViewport = forwardRef<
       STUDIO_LIGHTING_PRESETS.find((p) => p.id === lightingPresetId) ?? STUDIO_LIGHTING_PRESETS[0];
 
     lights.key.color.setHex(preset.keyColor);
-    lights.key.intensity = preset.keyIntensity;
+    lights.key.intensity = preset.keyIntensity * renderSettings.keyLightScale;
     lights.key.position.set(...preset.keyPos);
 
     lights.fill.color.setHex(preset.fillColor);
-    lights.fill.intensity = preset.fillIntensity;
+    lights.fill.intensity = preset.fillIntensity * renderSettings.fillLightScale;
     lights.fill.position.set(...preset.fillPos);
 
     lights.rim.color.setHex(preset.rimColor);
-    lights.rim.intensity = preset.rimIntensity;
+    lights.rim.intensity = preset.rimIntensity * renderSettings.rimLightScale;
     lights.rim.position.set(...preset.rimPos);
 
     lights.hemi.color.setHex(preset.hemiSky);
@@ -676,7 +949,6 @@ export const CharacterStudioViewport = forwardRef<
     scene.environmentIntensity = preset.envIntensity;
     renderer.toneMappingExposure = renderSettings.exposure;
 
-    // Shadow quality (independent of gameplay)
     const soft = isSoftRef.current;
     const shadowSize = resolveShadowMapSize(renderSettings.shadowQuality);
     const enableShadows = !soft && shadowSize > 0;
@@ -688,24 +960,32 @@ export const CharacterStudioViewport = forwardRef<
       lights.key.shadow.map = null;
     }
 
-    // Background mode handling
     const bgMode = renderSettings.backgroundMode;
     const showBg = renderSettings.showBackground && bgMode !== 'transparent';
+    const wantPedestal = showBg && bgMode !== 'environment' && renderSettings.showPedestal;
+    const wantCyc = showBg && bgMode !== 'environment' && renderSettings.seamlessStudioBg;
+
     if (bgMode === 'transparent' || !showBg) {
       scene.background = null;
       scene.fog = null;
       renderer.setClearColor(0x000000, 0);
       if (plinth) plinth.visible = false;
+      if (cyc) cyc.group.visible = false;
       if (envGroup) envGroup.visible = false;
     } else if (bgMode === 'studio_neutral') {
-      scene.background = new THREE.Color(0x2a2f37);
+      scene.background = new THREE.Color(0x2d333d);
       scene.fog = null;
-      if (plinth) plinth.visible = true;
+      if (cyc) {
+        cyc.mat.color.setHex(0x3a414d);
+        cyc.group.visible = wantCyc;
+      }
+      if (plinth) plinth.visible = wantPedestal;
       if (envGroup) envGroup.visible = false;
-    } else if (bgMode === 'environment') {
+    } else if (bgMode === 'environment' || lightingPresetId === 'in_world') {
       scene.background = new THREE.Color(0x070d16);
-      scene.fog = new THREE.FogExp2(0x0a1320, 0.032 * renderSettings.atmosphereIntensity);
+      scene.fog = new THREE.FogExp2(0x0a1320, 0.03 * renderSettings.atmosphereIntensity);
       if (plinth) plinth.visible = false;
+      if (cyc) cyc.group.visible = false;
       if (envGroup) {
         if (!envSceneRef.current && matsRef.current) {
           const maxAniso = Math.min(4, renderer.capabilities.getMaxAnisotropy?.() || 1);
@@ -733,17 +1013,36 @@ export const CharacterStudioViewport = forwardRef<
         preset.fogDensity > 0 && renderSettings.atmosphereIntensity > 0
           ? new THREE.FogExp2(preset.bgColor, preset.fogDensity * renderSettings.atmosphereIntensity)
           : null;
-      if (plinth) plinth.visible = true;
+      if (cyc) {
+        cyc.mat.color.setHex(preset.bgColor).offsetHSL(0, -0.04, 0.05);
+        cyc.group.visible = wantCyc;
+      }
+      if (plinth) plinth.visible = wantPedestal;
       if (envGroup) envGroup.visible = false;
     }
+
+    applyMaterialTuning(
+      primaryRigRef.current,
+      renderSettings.wireframeOverlay,
+      renderSettings.roughnessScale,
+      renderSettings.contactShadowStrength
+    );
+    applyMaterialTuning(
+      secondaryRigRef.current,
+      renderSettings.wireframeOverlay,
+      renderSettings.roughnessScale,
+      renderSettings.contactShadowStrength
+    );
   }, [lightingPresetId, renderSettings, year]);
 
-  // 4. Smoothly transition camera when cameraPresetId changes
+  // 4. Re-frame cleanly using live Box3 bounds whenever cameraPresetId changes
   useEffect(() => {
-    applyPresetToGoal(cameraPresetId, false);
+    frameCameraToBounds(cameraPresetId, false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [cameraPresetId]);
 
-  const showCheckerboard = renderSettings.backgroundMode === 'transparent' || !renderSettings.showBackground;
+  const showCheckerboard =
+    renderSettings.backgroundMode === 'transparent' || !renderSettings.showBackground;
 
   return (
     <div

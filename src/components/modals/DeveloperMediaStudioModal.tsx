@@ -303,13 +303,16 @@ export const DeveloperMediaStudioModal: React.FC<DeveloperMediaStudioModalProps>
         </header>
 
         {/* Tab Bar */}
-        <nav className="flex flex-wrap border-b border-white/10 bg-[#09101b] px-4">
+        <nav
+          className="flex flex-nowrap overflow-x-auto whitespace-nowrap border-b border-white/10 bg-[#09101b] px-3 sm:px-4"
+          aria-label="Media Studio sections"
+        >
           {tabs.map((t) => (
             <button
               key={t.id}
               type="button"
               onClick={() => setTab(t.id)}
-              className={`flex items-center gap-2 border-b-2 px-3.5 py-2.5 font-mono text-[11px] tracking-[0.16em] uppercase transition ${
+              className={`flex shrink-0 whitespace-nowrap items-center gap-2 border-b-2 px-3.5 py-2.5 font-mono text-[11px] tracking-[0.14em] uppercase transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-amber-400 ${
                 tab === t.id
                   ? 'border-amber-400 text-amber-300'
                   : 'border-transparent text-slate-400 hover:text-slate-200'

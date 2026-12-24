@@ -6152,4 +6152,114 @@ test('Flagship Skinned Character Rig — 17-bone skeleton, normalized weights, 5
   stubShadowTex.dispose();
 });
 
+// Suite 76: Character Studio & Media Studio Upgrade — Auto-Framing, 9 Presets, Presentation Modes & Turnaround Sheet
+test('Character Studio Upgrade — Box3 auto-framing, 9 camera presets, 4 lighting presets, collapsible inspector & turnaround sheet', () => {
+  const studio = studioMod;
+  // 1. Exact 9 canonical camera presets with directional angles & margins
+  const expectedPresets = [
+    'full_body',
+    'three_quarter',
+    'portrait',
+    'close_up',
+    'low_angle',
+    'rear_detail',
+    'turnaround_front',
+    'turnaround_side',
+    'turnaround_rear',
+  ];
+  const presetIds = new Set(studio.CHARACTER_CAMERA_PRESETS.map((p) => p.id));
+  for (const id of expectedPresets) {
+    assert.ok(presetIds.has(id as any), `Missing camera preset: ${id}`);
+  }
+  const frontPreset = studio.CHARACTER_CAMERA_PRESETS.find((p) => p.id === 'turnaround_front')!;
+  const sidePreset = studio.CHARACTER_CAMERA_PRESETS.find((p) => p.id === 'turnaround_side')!;
+  const rearPreset = studio.CHARACTER_CAMERA_PRESETS.find((p) => p.id === 'turnaround_rear')!;
+  assert.ok(Math.abs(frontPreset.azimuthRad) < 0.01, 'Front turnaround preset must face 0 rad');
+  assert.ok(Math.abs(sidePreset.azimuthRad - Math.PI * 0.5) < 0.01, 'Side turnaround preset must face +90 deg');
+  assert.ok(Math.abs(rearPreset.azimuthRad - Math.PI) < 0.01, 'Rear turnaround preset must face 180 deg');
+
+  // 2. Box3 auto-framing math guarantees zero cropping across heights & aspect ratios
+  const boundsList = [
+    { label: 'voss_tall', minX: -0.35, minY: 0, minZ: -0.25, maxX: 0.35, maxY: 1.84, maxZ: 0.25 },
+    { label: 'investigator', minX: -0.34, minY: 0, minZ: -0.24, maxX: 0.34, maxY: 1.72, maxZ: 0.24 },
+    { label: 'crouched', minX: -0.36, minY: 0, minZ: -0.32, maxX: 0.36, maxY: 1.2, maxZ: 0.32 },
+  ];
+  const aspects = [16 / 9, 4 / 5, 1, 9 / 16];
+  for (const b of boundsList) {
+    const height = b.maxY - b.minY;
+    for (const aspect of aspects) {
+      const framed = studio.computeAutoFramedCamera(b, 'full_body', aspect);
+      const dx = framed.position[0] - framed.target[0];
+      const dy = framed.position[1] - framed.target[1];
+      const dz = framed.position[2] - framed.target[2];
+      const dist = Math.hypot(dx, dy, dz);
+      const tanHalfV = Math.tan(((framed.fov * Math.PI) / 180) * 0.5);
+      const minRequiredDist = (height * 0.5) / tanHalfV;
+      assert.ok(
+        dist >= minRequiredDist,
+        `Auto-frame too close for ${b.label} @ aspect ${aspect.toFixed(2)}: ${dist.toFixed(2)} < ${minRequiredDist.toFixed(2)}`
+      );
+      assert.ok(
+        framed.position.every((n) => Number.isFinite(n)) && framed.target.every((n) => Number.isFinite(n)),
+        `Non-finite auto-frame output for ${b.label}`
+      );
+    }
+  }
+
+  // Side/rear angles position camera strictly along expected world axes
+  const invBounds = boundsList[1];
+  const sideCam = studio.computeAutoFramedCamera(invBounds, 'turnaround_side', 16 / 9);
+  const rearCam = studio.computeAutoFramedCamera(invBounds, 'turnaround_rear', 16 / 9);
+  assert.ok(sideCam.position[0] > 1.5 && Math.abs(sideCam.position[2]) < 0.05, 'Side camera must sit on +X axis');
+  assert.ok(rearCam.position[2] < -1.5 && Math.abs(rearCam.position[0]) < 0.05, 'Rear camera must sit on -Z axis');
+
+  // 3. Verify 4 requested named lighting presets & extended render settings defaults
+  const lightIds = new Set(studio.STUDIO_LIGHTING_PRESETS.map((l) => l.id));
+  for (const id of ['neutral_studio', 'cinematic_noir', 'hero_lighting', 'in_world']) {
+    assert.ok(lightIds.has(id as any), `Missing core studio lighting preset: ${id}`);
+  }
+  const rs = studio.DEFAULT_STUDIO_RENDER_SETTINGS;
+  for (const key of [
+    'presentationMode',
+    'showPedestal',
+    'wireframeOverlay',
+    'seamlessStudioBg',
+    'contactShadowStrength',
+    'keyLightScale',
+    'fillLightScale',
+    'rimLightScale',
+    'roughnessScale',
+  ] as const) {
+    assert.ok(key in rs, `DEFAULT_STUDIO_RENDER_SETTINGS missing ${key}`);
+  }
+
+  // 4. Source wiring checks for non-wrapping tabs, collapsible inspector, presentation modes & turnaround exporter
+  const root = process.cwd();
+  const modal = fs.readFileSync(path.join(root, 'src/components/modals/DeveloperMediaStudioModal.tsx'), 'utf8');
+  const panels = fs.readFileSync(path.join(root, 'src/components/studio/PromotionalStudioPanels.tsx'), 'utf8');
+  const charVp = fs.readFileSync(path.join(root, 'src/components/studio/CharacterStudioViewport.tsx'), 'utf8');
+  const exportUtil = fs.readFileSync(path.join(root, 'src/utils/studioExport.ts'), 'utf8');
+
+  assert.ok(
+    modal.includes('flex-nowrap') && modal.includes('overflow-x-auto') && modal.includes('shrink-0 whitespace-nowrap'),
+    'Media Studio tab bar must prevent wrapping and clipping'
+  );
+  assert.ok(
+    panels.includes('InspectorSection') && panels.includes('aria-expanded') && panels.includes('composeTurnaroundSheetPng'),
+    'PromotionalStudioPanels must provide collapsible InspectorSection accordions and turnaround sheet export'
+  );
+  assert.ok(
+    panels.includes('animationPlaying') && panels.includes('quality_compare') && panels.includes('lineup'),
+    'PromotionalStudioPanels must wire animation playback, lineup, and quality comparison modes'
+  );
+  assert.ok(
+    charVp.includes('captureTurnaroundViews') &&
+      charVp.includes('autoFrameNow') &&
+      charVp.includes('wireframeOverlay') &&
+      charVp.includes('createCycloramaBackdrop'),
+    'CharacterStudioViewport must implement turnaround capture, Box3 auto-framing, wireframe overlay, and cyclorama'
+  );
+  assert.ok(exportUtil.includes('export async function composeTurnaroundSheetPng'), 'studioExport must export composeTurnaroundSheetPng');
+});
+
 console.log(`\nAll ${passed} integrity & logic suites passed.`);
