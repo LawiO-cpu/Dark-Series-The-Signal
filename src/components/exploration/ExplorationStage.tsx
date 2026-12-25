@@ -1612,6 +1612,7 @@ export function ExplorationStage({
     window.addEventListener('keydown', onKeyDown, true);
     window.addEventListener('keyup', onKeyUp);
     window.addEventListener('blur', onHardReset);
+    window.addEventListener('contextmenu', onHardReset);
     window.addEventListener('pagehide', onHardReset);
     window.addEventListener('orientationchange', onHardReset);
     window.addEventListener('resize', onHardReset);
@@ -1620,6 +1621,7 @@ export function ExplorationStage({
       window.removeEventListener('keydown', onKeyDown, true);
       window.removeEventListener('keyup', onKeyUp);
       window.removeEventListener('blur', onHardReset);
+      window.removeEventListener('contextmenu', onHardReset);
       window.removeEventListener('pagehide', onHardReset);
       window.removeEventListener('orientationchange', onHardReset);
       window.removeEventListener('resize', onHardReset);

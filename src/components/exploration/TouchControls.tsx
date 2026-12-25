@@ -654,6 +654,7 @@ export function TouchControls({
             onPointerUp={handleStickUpOrCancel}
             onPointerCancel={handleStickUpOrCancel}
             onLostPointerCapture={handleStickUpOrCancel}
+            onContextMenu={(e) => e.preventDefault()}
             className={`relative flex ${zoneSizeClass} touch-none select-none items-center justify-center`}
           >
             <div
@@ -729,6 +730,7 @@ export function TouchControls({
             onPointerUp={handleDpadSurfaceUpOrCancel}
             onPointerCancel={handleDpadSurfaceUpOrCancel}
             onLostPointerCapture={handleDpadSurfaceUpOrCancel}
+            onContextMenu={(e) => e.preventDefault()}
             className="grid touch-none select-none grid-cols-3 grid-rows-3 gap-1"
           >
             <span
@@ -861,6 +863,7 @@ export function TouchControls({
               onPointerUp={handleBriskUpOrCancel}
               onPointerCancel={handleBriskUpOrCancel}
               onLostPointerCapture={handleBriskUpOrCancel}
+              onContextMenu={(e) => e.preventDefault()}
               className={`flex h-12 w-12 touch-none select-none items-center justify-center rounded-full border transition-colors ${
                 briskHeld || autoBriskActive
                   ? 'border-[#f7cf80] bg-[#d99b43]/40 text-[#fff3d6]'

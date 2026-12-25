@@ -6685,4 +6685,253 @@ test('Suite 80: v1.54.1 Faces of Blackwood — distinct faces, 10 morphs, hairli
   stubShadowTex.dispose();
 });
 
+// ---------------------------------------------------------------------------
+// Suite 81: v1.54.3 — Living Anatomy (Weights, IK, Gait Sync, Physics Eval, Input)
+// ---------------------------------------------------------------------------
+const s81Three = await import('three');
+const s81RigMod = await import('../src/assets/3d/characters/characterRig');
+const s81LocoMod = await import('../src/assets/3d/animations/locomotionBlender');
+const s81IkMod = await import('../src/assets/3d/animations/characterIK');
+const s81PhysMod = await import('../src/logic/physicsPrototypeEval');
+const s81InputMod = await import('../src/logic/unifiedInputController');
+
+test('v1.54.3 Living Anatomy — authoritative wrist rig, skin weights, gait sync, bounded IK, physics eval & input hardening', () => {
+  const THREE = s81Three;
+  const { buildCharacterRig3D } = s81RigMod;
+  const {
+    applyMotionTargetsToRig,
+    computeInvestigatorTargets,
+    createLocomotionMachineState,
+    stepLocomotionStateMachine,
+  } = s81LocoMod;
+  const ikMod = s81IkMod;
+  const { runRapierControllerEvaluation } = s81PhysMod;
+  const { UnifiedInputController } = s81InputMod;
+
+  const stdMat = new THREE.MeshStandardMaterial();
+  const stubShadowTex = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1);
+  stubShadowTex.needsUpdate = true;
+  const stubMats = new Proxy({} as any, { get: () => stdMat });
+
+  // 1. Skin weight normalization, zero NaNs, and authoritative wrist bone parity
+  for (const id of ['investigator', 'voss'] as const) {
+    const rig = buildCharacterRig3D(id, 1986, stubMats, stubShadowTex, { quality: 'balanced' });
+    assert.ok(rig.leftWrist && rig.rightWrist, `${id} must expose leftWrist & rightWrist groups`);
+    assert.ok(rig.skinnedHandle, `${id} must expose skinnedHandle`);
+
+    let skinnedMeshCount = 0;
+    for (const sm of rig.skinnedHandle.skinnedMeshes) {
+      skinnedMeshCount += 1;
+      const pos = sm.geometry.attributes.position as THREE.BufferAttribute;
+      const norm = sm.geometry.attributes.normal as THREE.BufferAttribute;
+      const sw = sm.geometry.attributes.skinWeight as THREE.BufferAttribute;
+      assert.ok(sw, `${id} skinned mesh ${sm.name} missing skinWeight attribute`);
+      for (let i = 0; i < pos.count; i += 1) {
+        assert.ok(
+          Number.isFinite(pos.getX(i)) && Number.isFinite(pos.getY(i)) && Number.isFinite(pos.getZ(i)),
+          `${id}/${sm.name} NaN position at ${i}`
+        );
+        if (norm) {
+          assert.ok(
+            Number.isFinite(norm.getX(i)) && Number.isFinite(norm.getY(i)) && Number.isFinite(norm.getZ(i)),
+            `${id}/${sm.name} NaN normal at ${i}`
+          );
+        }
+        const sum = sw.getX(i) + sw.getY(i) + sw.getZ(i) + sw.getW(i);
+        assert.ok(
+          Number.isFinite(sum) && Math.abs(sum - 1) < 1e-3,
+          `${id}/${sm.name} skin weight sum ${sum} != 1 at ${i}`
+        );
+      }
+    }
+    assert.ok(skinnedMeshCount >= 1, `${id} must contain at least one SkinnedMesh`);
+
+    // Authoritative wrist rotation parity across equipment poses
+    const poses: Array<{
+      pose: 'camera' | 'radio' | 'notebook' | 'present_evidence' | 'crouch' | 'pickup' | 'operate';
+      opts: Record<string, boolean>;
+    }> = [
+      { pose: 'camera', opts: { showCamera: true } },
+      { pose: 'radio', opts: { showRadio: true } },
+      { pose: 'notebook', opts: { showNotebook: true } },
+      { pose: 'present_evidence', opts: { showEvidenceProp: true } },
+      { pose: 'crouch', opts: { showFlashlight: true, flashlightOn: true } },
+      { pose: 'pickup', opts: { showFlashlight: false } },
+      { pose: 'operate', opts: { showTool: true } },
+    ];
+    for (const { pose, opts } of poses) {
+      const targets = computeInvestigatorTargets({
+        pose,
+        stridePhase: 0.4,
+        breathPhase: 0.6,
+        flashlightOn: Boolean(opts.flashlightOn),
+        interactionTargetLocal: pose === 'pickup' || pose === 'operate' ? [0.2, -0.1, 0.35] : null,
+      });
+      for (let s = 0; s < 14; s += 1) {
+        applyMotionTargetsToRig(rig, targets, 1 / 60, 'right', opts as any);
+      }
+      const lBone = rig.skinnedHandle.bones.left_wrist;
+      const rBone = rig.skinnedHandle.bones.right_wrist;
+      assert.ok(lBone && rBone, `${id} missing left_wrist/right_wrist bones`);
+      assert.ok(
+        Math.abs(lBone.rotation.x - rig.leftWrist.rotation.x) < 1e-4 &&
+          Math.abs(lBone.rotation.z - rig.leftWrist.rotation.z) < 1e-4,
+        `${id}/${pose} left wrist bone desynced from rig`
+      );
+      assert.ok(
+        Math.abs(rBone.rotation.x - rig.rightWrist.rotation.x) < 1e-4 &&
+          Math.abs(rBone.rotation.z - rig.rightWrist.rotation.z) < 1e-4,
+        `${id}/${pose} right wrist bone desynced from rig`
+      );
+    }
+
+    rig.skinnedHandle.dispose();
+    rig.geometriesToDispose.forEach((g) => g.dispose());
+    rig.materialsToDispose.forEach((m) => m.dispose());
+  }
+
+  // 2. Gait speed synchronization & anti-skating amplitude taper
+  const walkRate = ikMod.computeGaitSyncRate(1.85, false);
+  const briskRate = ikMod.computeGaitSyncRate(2.85, true);
+  assert.ok(Math.abs(walkRate - (1.85 * Math.PI) / ikMod.WALK_STEP_LENGTH_M) < 1e-6);
+  assert.ok(Math.abs(briskRate - (2.85 * Math.PI) / ikMod.BRISK_STEP_LENGTH_M) < 1e-6);
+  assert.equal(ikMod.computeGaitSyncRate(NaN, false), 0);
+  assert.equal(ikMod.computeGaitSyncRate(-2, false), 0);
+
+  const slowWalk = computeInvestigatorTargets({
+    pose: 'walk',
+    stridePhase: Math.PI / 2,
+    breathPhase: 0,
+    flashlightOn: true,
+    actualSpeedMps: 0.35,
+  });
+  const fullWalk = computeInvestigatorTargets({
+    pose: 'walk',
+    stridePhase: Math.PI / 2,
+    breathPhase: 0,
+    flashlightOn: true,
+    actualSpeedMps: 1.85,
+  });
+  assert.ok(
+    Math.abs(slowWalk.leftHipX - slowWalk.rightHipX) < Math.abs(fullWalk.leftHipX - fullWalk.rightHipX),
+    'low-speed walk must taper stride amplitude to prevent skating'
+  );
+
+  // Smooth walk <-> brisk blend and distinct turn / converse postures
+  let loco = createLocomotionMachineState();
+  for (let i = 0; i < 30; i += 1) {
+    loco = stepLocomotionStateMachine(
+      loco,
+      { pose: 'brisk', actualSpeedMps: 2.8, stridePhase: i * 0.2, isConversing: false, isOperating: false, movementActive: true, reducedMotion: false },
+      1 / 60
+    );
+  }
+  assert.ok(loco.speedBlend > 0.5 && loco.lastSpeedMps > 2.0, 'locomotion state machine must ramp speedBlend into brisk');
+  const turnTargets = computeInvestigatorTargets({
+    pose: 'turn',
+    stridePhase: 0.6,
+    breathPhase: 0.2,
+    flashlightOn: true,
+  });
+  const converseState = createLocomotionMachineState();
+  converseState.currentState = 'converse';
+  const converseTargets = computeInvestigatorTargets({
+    pose: 'idle',
+    stridePhase: 0,
+    breathPhase: 0.4,
+    flashlightOn: false,
+    locomotionState: converseState,
+  });
+  assert.ok(Number.isFinite(turnTargets.torsoYaw) && Number.isFinite(converseTargets.leftElbowX));
+  assert.notEqual(turnTargets.torsoYaw, converseTargets.torsoYaw);
+
+  // 3. Bounded analytical IK solvers
+  const legFar = ikMod.solveTwoBoneLegIK(2.5, 1.5);
+  assert.equal(legFar.clamped, true);
+  assert.ok(Number.isFinite(legFar.hipX) && Number.isFinite(legFar.kneeX) && legFar.kneeX >= 0.03 && legFar.kneeX <= 1.82);
+
+  const terrainBend = ikMod.solveTerrainFootPlantIK({
+    worldX: 0,
+    worldZ: -2.45,
+    groundY: 0.024,
+    facing: 'right',
+    roomId: 'bend',
+    leftHipX: 0,
+    leftKneeX: 0.05,
+    leftAnkleX: 0,
+    rightHipX: 0,
+    rightKneeX: 0.05,
+    rightAnkleX: 0,
+    basePelvisY: 0.78,
+    weight: 1,
+  });
+  assert.ok(
+    Number.isFinite(terrainBend.pelvisYOffset) &&
+      (Math.abs(terrainBend.leftSlopeRad) > 1e-4 || Math.abs(terrainBend.rightSlopeRad) > 1e-4 || Math.abs(terrainBend.pelvisYOffset) > 1e-4),
+    'terrain foot IK should respond to River Road bank slope'
+  );
+
+  const aimExtreme = ikMod.solveArmAimIK({ aimPitchRad: 9, aimYawRad: -9 });
+  assert.ok(Number.isFinite(aimExtreme.shoulderX) && aimExtreme.shoulderX >= -1.72 && aimExtreme.shoulderX <= 0.58);
+  assert.ok(Number.isFinite(aimExtreme.shoulderZ) && aimExtreme.shoulderZ >= -0.48 && aimExtreme.shoulderZ <= 0.38);
+  assert.ok(Number.isFinite(aimExtreme.elbowX) && aimExtreme.elbowX >= -1.6 && aimExtreme.elbowX <= -0.08);
+  assert.ok(Number.isFinite(aimExtreme.wristX) && aimExtreme.wristX >= -0.32 && aimExtreme.wristX <= 0.34);
+
+  const gripClamped = ikMod.solveEquipmentGripIK({
+    equipment: 'pickup',
+    interactionTargetLocal: [5, 5, 5],
+  });
+  assert.ok(
+    Number.isFinite(gripClamped.rightShoulderX) &&
+      gripClamped.rightShoulderX >= -1.68 &&
+      gripClamped.rightShoulderX <= -0.22 &&
+      gripClamped.rightElbowX >= -1.48 &&
+      gripClamped.rightElbowX <= -0.12,
+    'unreachable interaction target must clamp cleanly within safe arm bounds'
+  );
+
+  // 4. Isolated Rapier controller evaluation harness
+  const evalReport = runRapierControllerEvaluation(120);
+  assert.equal(evalReport.recommendation, 'KEEP_EXISTING');
+  assert.equal(evalReport.analytic.boundaryViolations, 0);
+  assert.equal(evalReport.analytic.tunnelingEvents, 0);
+  assert.equal(evalReport.analytic.estimatedBundleDeltaKb, 0);
+
+  // 5. UnifiedInputController acceptance hardening
+  const input = new UnifiedInputController();
+  input.setTouchAnalog(NaN, Infinity, NaN);
+  let snap = input.resolveFrame();
+  assert.equal(snap.input.moveX, 0);
+  assert.equal(snap.input.moveY, 0);
+  assert.equal(snap.hasManualInput, false);
+
+  input.setKeyboardDir('left', true);
+  input.setKeyboardDir('right', true);
+  snap = input.resolveFrame();
+  assert.equal(snap.input.moveX, 0, 'opposing keyboard directions must cancel');
+  input.clearKeyboard();
+
+  input.setKeyboardDir('right', true);
+  input.setKeyboardDir('up', true);
+  snap = input.resolveFrame();
+  assert.ok(
+    Math.abs(Math.hypot(snap.input.moveX ?? 0, snap.input.moveY ?? 0) - 1) < 1e-3,
+    'diagonal vector must normalize to 1'
+  );
+
+  input.setWaypoints([{ x: 80, depth: 0.5 }]);
+  input.setTouchAnalog(0.8, 0.2, 0.8);
+  assert.equal(input.getSnapshot().waypoints.length, 0, 'touch analog input must cancel active waypoints');
+
+  input.resetAll();
+  snap = input.resolveFrame();
+  assert.equal(snap.input.moveX, 0);
+  assert.equal(snap.input.moveY, 0);
+  assert.equal(snap.input.brisk, false);
+  assert.equal(snap.hasManualInput, false);
+
+  stdMat.dispose();
+  stubShadowTex.dispose();
+});
+
 console.log(`\nAll ${passed} integrity & logic suites passed.`);

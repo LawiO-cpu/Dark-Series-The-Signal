@@ -1598,8 +1598,8 @@ export function applyMotionTargetsToRig(
       : leftHolding
       ? 0.72
       : 0;
-  dampHandGrip(rig.rightHandGrip, rightHolding ? targetRightGrip : targets.rightGripAlpha ?? 0);
-  dampHandGrip(rig.leftHandGrip, leftHolding ? targetLeftGrip : targets.leftGripAlpha ?? 0);
+  dampHandGrip(rig.rightHandGrip, rightHolding ? targetRightGrip : 0);
+  dampHandGrip(rig.leftHandGrip, leftHolding ? targetLeftGrip : 0);
 
   // Drive continuous GPU Linear Blend Skinning skeleton bones as the single final authority
   if (rig.skinnedHandle) {

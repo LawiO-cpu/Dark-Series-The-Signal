@@ -9,7 +9,8 @@ import {
   groundHeightAt,
 } from '../assets/3d/environments/worldCoords3D';
 import { clampToWalkableCorridors } from './navigationEngine';
-import { EXPLORATION_SCENES } from '../data/explorationScenes';
+import { EPISODES } from '../data/episodes';
+import { resolveExplorationScene } from '../data/explorationScenes';
 import { stepCharacterKinematics, createInitialKinematics } from './explorationEngine';
 
 /**
@@ -132,7 +133,7 @@ function stepCapsuleSweepPrototype(
  * tunneling checks.
  */
 export function runRapierControllerEvaluation(steps = 240): RapierEvaluationReport {
-  const scene = EXPLORATION_SCENES['s1e1:bend'] ?? Object.values(EXPLORATION_SCENES)[0];
+  const scene = resolveExplorationScene(EPISODES[0], 'bend');
   const dt = 1 / 60;
   const nowNs = () =>
     typeof performance !== 'undefined' ? performance.now() * 1000 : Date.now() * 1000;

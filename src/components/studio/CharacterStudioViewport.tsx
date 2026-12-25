@@ -23,6 +23,7 @@ import {
   createLocomotionMachineState,
   stepLocomotionStateMachine,
 } from '../../assets/3d/animations/locomotionBlender';
+import { computeGaitSyncRate } from '../../assets/3d/animations/characterIK';
 import type { CharacterExpressionId } from '../../assets/3d/animations/facialExpressions';
 import { buildEpisodeScene3D, type UnifiedScene3DHandle } from '../../assets/3d/environments/episodeScenes3D';
 import type { CharacterPose } from '../../types/exploration';
@@ -717,6 +718,7 @@ export const CharacterStudioViewport = forwardRef<
             stridePhase,
             breathPhase: timeSec * 1.35,
             flashlightOn: showTorch,
+            actualSpeedMps: s.pose === 'walk' && s.animationPlaying ? 1.85 : 0,
             archetype: 'investigator',
             locomotionState: currentLoco,
             expression: s.expression,
@@ -744,9 +746,12 @@ export const CharacterStudioViewport = forwardRef<
       lastTs = now;
       const s = stateRef.current;
 
+      const studioWalkSpeed = 1.85;
       if (s.animationPlaying) {
         timeSec += dt;
-        if (s.pose === 'walk') stridePhase += dt * 5.2;
+        if (s.pose === 'walk') {
+          stridePhase += dt * computeGaitSyncRate(studioWalkSpeed, false);
+        }
       }
 
       if ((s.turntablePlaying || cycleRef.current.active) && rigParentRef.current) {
@@ -788,7 +793,7 @@ export const CharacterStudioViewport = forwardRef<
         currentLoco,
         {
           pose: mappedPose,
-          actualSpeedMps: walking ? 1.85 : 0,
+          actualSpeedMps: walking ? studioWalkSpeed : 0,
           stridePhase,
           movementActive: walking,
           isOperating: mappedPose === 'operate',

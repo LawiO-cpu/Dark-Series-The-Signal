@@ -157,10 +157,16 @@ export class UnifiedInputController {
   }
 
   setTouchAnalog(x: number, y: number, magnitude?: number): void {
-    const clamped = normalizeMoveVector(x, y);
+    const safeX = Number.isFinite(x) ? x : 0;
+    const safeY = Number.isFinite(y) ? y : 0;
+    const clamped = normalizeMoveVector(safeX, safeY);
     const resolvedMag =
-      magnitude !== undefined ? Math.max(0, Math.min(1, magnitude)) : clamped.magnitude;
-    if (resolvedMag <= 0.001) {
+      magnitude !== undefined
+        ? Number.isFinite(magnitude)
+          ? Math.max(0, Math.min(1, magnitude))
+          : 0
+        : clamped.magnitude;
+    if (!Number.isFinite(resolvedMag) || resolvedMag <= 0.001) {
       this.state.touchAnalog = { x: 0, y: 0, magnitude: 0 };
       return;
     }
