@@ -5243,7 +5243,7 @@ test('v1.53.0 The Blackwood Main Menu — living 3D menu, non-autoplay tuner, de
   assert.ok(landingSrc.includes('Save Recovery Notice'));
   assert.ok(landingSrc.includes('Every signal has already happened.'));
   assert.ok(landingSrc.includes('MenuRadioTuner'));
-  assert.ok(appSrc.includes("import.meta.env.DEV && screen !== 'landing' && !mediaStudioOpen"), 'Media Studio button hidden from public main menu');
+  assert.ok(appSrc.includes('{mediaStudioOpen && (') && appSrc.includes('isDevCreator={Boolean(import.meta.env.DEV)}'), 'Media Studio reachable while keeping spoiler lock gated to DEV');
   assert.ok(tunerSrc.includes('evaluateMenuFrequency') && tunerSrc.includes('if (!audioActive) return;'), 'Tuner never autoplays audio');
 
   // 3. Mobile movement controls benchmark upgrades
@@ -5588,7 +5588,11 @@ test('Suite 70: 3D environment craft, vegetation, shared props, hero rigs & lowe
 
   // 1. PBR wet-rain sheen & eye catchlights
   assert.ok(noirMatSrc.includes('clearcoat: 0.86') && noirMatSrc.includes('clearcoat: 1.0'), 'Wet asphalt and cruiser clearcoat calibrated');
-  assert.ok(charMatSrc.includes('useSheen && spec.garmentWear >= 0.34 ? 0.22 : 0'), 'Rain-damp coat clearcoat gated off on performance preset');
+  assert.ok(
+    charMatSrc.includes('clearcoat: spec.garmentWear >= 0.42 ? 0.04 : 0') &&
+      charMatSrc.includes('clearcoat: useSheen ? fabricCfg.clearcoat : 0'),
+    'Matte wool coats eliminate plastic clearcoat and gate damp tint off on performance'
+  );
   assert.ok(charMatSrc.includes('color: isEcho ? 0xe6ffff : 0xfff5e4'), 'Nocturnal eye catchlights stay legible');
 
   // 2. Sculpted Blackwood vegetation, S1 E1 landmarks & shared furniture/arcade props
@@ -6553,7 +6557,7 @@ test('Suite 79: v1.54.0 Sculptural Foundation — adjustable proportions, flagsh
     contactShadowTex: stubShadowTex,
     quality: 'balanced',
   });
-  assert.equal(marenAsset.materialProfile.anatomyProfile, 'baseline_skinned');
+  assert.equal(marenAsset.materialProfile.anatomyProfile, 'renaissance_v3');
   marenAsset.dispose();
 
   // 4. Both Gameplay and Media Studio consume the single unified provider (no competing loader)
@@ -6621,7 +6625,8 @@ test('Suite 80: v1.54.1 Faces of Blackwood — distinct faces, 10 morphs, hairli
     // Verify hair cap outer vertices sit cleanly outside cranium surface at front forehead
     const f = artBible.resolveCharacterFace(id, 1986);
     const [fhX, fhY, fhZ] = faceGeo.computeHeadSurfacePoint(0, 0.55, 0.835, f);
-    const hairMesh = rig.hairSwayGroup.children[0] as THREE.Mesh;
+    const hairMesh = (rig.hairSwayGroup.getObjectByName('merged_static_hair') ??
+      rig.hairSwayGroup.children[0]) as THREE.Mesh;
     const hPos = hairMesh.geometry.attributes.position as THREE.BufferAttribute;
     let maxFrontHairZ = -Infinity;
     for (let i = 0; i < hPos.count; i += 1) {
@@ -6930,6 +6935,406 @@ test('v1.54.3 Living Anatomy — authoritative wrist rig, skin weights, gait syn
   assert.equal(snap.input.brisk, false);
   assert.equal(snap.hasManualInput, false);
 
+  stdMat.dispose();
+  stubShadowTex.dispose();
+});
+
+test('Suite 82: v1.55.0 — Flagship Character Mastering (investigator & voss only)', () => {
+  const stdMat = new THREE.MeshStandardMaterial({ color: 0x808080 });
+  const stubMats = {
+    coat: stdMat,
+    brass: stdMat,
+    leather: stdMat,
+    paper: stdMat,
+    glass: stdMat,
+    paintedSteelDark: stdMat,
+    paintedSteelCruiser: stdMat,
+    rustedMetal: stdMat,
+    analogueElectronics: stdMat,
+    radioCyanGlow: stdMat,
+    eraAccent: stdMat,
+    temporalCorruption: stdMat,
+  } as unknown as NoirMaterialLibrary;
+  const stubShadowTex = new THREE.Texture();
+
+  const countEffectiveVisible = (root: THREE.Object3D, exclude: THREE.Object3D) => {
+    let meshes = 0;
+    let skinned = 0;
+    const isVis = (o: THREE.Object3D): boolean => {
+      let cur: THREE.Object3D | null = o;
+      while (cur) {
+        if (!cur.visible) return false;
+        if (cur === root) break;
+        cur = cur.parent;
+      }
+      return true;
+    };
+    root.traverse((o) => {
+      if (o === exclude || !isVis(o)) return;
+      if ((o as THREE.Mesh).isMesh) {
+        meshes += 1;
+        if ((o as THREE.SkinnedMesh).isSkinnedMesh) skinned += 1;
+      }
+    });
+    return { meshes, skinned };
+  };
+
+  for (const id of ['investigator', 'voss'] as const) {
+    const spec = resolveCharacterArtSpec(id, 1986);
+    const charMats = createCharacterPbrMaterials(spec, { quality: 'cinematic' });
+
+    // 1. Matte calibrated PBR skin, wool, hair & leather (zero plastic coat clearcoat)
+    assert.ok(charMats.coatMat.clearcoat <= 0.05, `${id} wool coat must have no vinyl clearcoat`);
+    assert.ok(charMats.coatMat.roughness >= 0.84, `${id} wool coat must be matte`);
+    assert.equal(charMats.coatMat.metalness, 0, `${id} wool coat metalness must be 0`);
+    assert.ok(charMats.skinMat.roughness >= 0.72, `${id} skin must be matte-calibrated`);
+    assert.equal(charMats.skinMat.metalness, 0, `${id} skin metalness must be 0`);
+    assert.ok(charMats.irisMat.clearcoat >= 0.9, `${id} iris corneal clearcoat preserved`);
+    assert.equal(charMats.coatMat.name, 'coat_wool', `${id} materials must carry semantic names`);
+    assert.equal(charMats.skinMat.name, 'skin', `${id} skin must carry semantic name`);
+
+    // 2. Build balanced & cinematic flagship rigs and verify silhouette, draw calls & invariants
+    for (const quality of ['balanced', 'cinematic'] as const) {
+      const rig = buildCharacterRig3D(id, 1986, stubMats, stubShadowTex, { quality });
+      assert.equal(rig.skinnedHandle?.skeleton.bones.length, 17, `${id}/${quality} preserves 17 bones`);
+      assert.equal(rig.skinnedHandle?.anatomyProfile, 'sculptural_v2');
+      assert.equal(
+        rig.headMorphMesh?.geometry.morphAttributes.position?.length,
+        10,
+        `${id}/${quality} preserves 10 facial morph targets`
+      );
+
+      // Static mesh consolidation cut effective visible meshes well below legacy 122
+      const eff = countEffectiveVisible(rig.root, rig.contactShadow);
+      assert.ok(
+        eff.meshes <= 76,
+        `${id}/${quality} effective visible meshes (${eff.meshes}) must be <= 76`
+      );
+      assert.equal(eff.skinned, 7, `${id}/${quality} keeps 7 continuous skinned meshes`);
+
+      // Tailored coat skirt width strictly slimmer than legacy bell-skirt (0.517 / 0.573)
+      const skirtMesh = rig.skinnedHandle?.skinnedMeshes.find(
+        (m) => m.name === 'skinned_coat_skirt'
+      );
+      assert.ok(skirtMesh, `${id} missing skinned_coat_skirt`);
+      skirtMesh.geometry.computeBoundingBox();
+      const skirtBox = skirtMesh.geometry.boundingBox!;
+      const skirtWidth = skirtBox.max.x - skirtBox.min.x;
+      const maxWidth = id === 'investigator' ? 0.44 : 0.46;
+      assert.ok(
+        skirtWidth < maxWidth,
+        `${id}/${quality} skirtWidth (${skirtWidth.toFixed(3)}m) must be < ${maxWidth}m`
+      );
+
+      // Facial features stand proud of sculpted face surface (never buried inside muzzle/brow)
+      assert.ok(
+        rig.mouthLine.position.z >= 0.114,
+        `${id} mouthLine.z (${rig.mouthLine.position.z}) must sit proud of sculpted muzzle`
+      );
+      assert.ok(
+        rig.leftBrow.position.z >= 0.114 && rig.rightBrow.position.z >= 0.114,
+        `${id} brows must sit proud of sculpted brow ridge`
+      );
+
+      const disposeRig = (r: ReturnType<typeof buildCharacterRig3D>) => {
+        r.geometriesToDispose.forEach((g) => g.dispose());
+        r.materialsToDispose.forEach((m) => m.dispose());
+        r.skinnedHandle?.dispose();
+      };
+      disposeRig(rig);
+    }
+    charMats.materialsToDispose.forEach((m) => m.dispose());
+  }
+
+  // 3. v1.56.0: All 7 remaining characters migrated to sculptural_v2
+  const migratedCast = ['maren', 'emil', 'hannah', 'daniel', 'lukas', 'jonas', 'operator'] as const;
+  for (const id of migratedCast) {
+    const rig = buildCharacterRig3D(id, 1986, stubMats, stubShadowTex, { quality: 'balanced' });
+    const expectedProfile = id === 'maren' ? 'renaissance_v3' : 'sculptural_v2';
+    assert.equal(
+      rig.skinnedHandle?.anatomyProfile,
+      expectedProfile,
+      `Migrated character ${id} must use ${expectedProfile}`
+    );
+    rig.geometriesToDispose.forEach((g) => g.dispose());
+    rig.materialsToDispose.forEach((m) => m.dispose());
+    rig.skinnedHandle?.dispose();
+  }
+
+  stdMat.dispose();
+  stubShadowTex.dispose();
+});
+
+test('83. v1.56.0 — Faces, Forms & Fabrics (Full Cast Migration, Era Silhouettes & Media Studio Access)', () => {
+
+  const ALL_CAST = [
+    'investigator',
+    'voss',
+    'maren',
+    'emil',
+    'hannah',
+    'daniel',
+    'lukas',
+    'jonas',
+    'operator',
+  ] as const;
+
+  const stdMat = new THREE.MeshStandardMaterial({ color: 0x444444 });
+  const stubMats = new Proxy(
+    {},
+    { get: () => stdMat }
+  ) as unknown as import('../src/assets/3d/materials/noirMaterials').NoirMaterialLibrary;
+  const stubShadowTex = new THREE.Texture();
+
+  // 1. Distinct parametric facial profiles & garment patterns across cast
+  const faceSignatures = new Set<string>();
+  const garmentPatterns = new Set<string>();
+  const fabricTypes = new Set<string>();
+
+  for (const id of ALL_CAST) {
+    const spec = resolveCharacterArtSpec(id, 1986);
+    const f = spec.face;
+    faceSignatures.add(
+      [
+        f.craniumHeight?.toFixed(2),
+        f.craniumWidth?.toFixed(2),
+        f.jawWidth.toFixed(2),
+        f.noseProjection?.toFixed(2),
+        f.browArch?.toFixed(2),
+        f.eyeLidShape,
+        f.hairTexture,
+      ].join('|')
+    );
+    if (spec.garmentPattern) garmentPatterns.add(spec.garmentPattern);
+    if (spec.fabricType) fabricTypes.add(spec.fabricType);
+
+    const rig = buildCharacterRig3D(id, 1986, stubMats, stubShadowTex, { quality: 'balanced' });
+    const expectedProfile = id === 'maren' ? 'renaissance_v3' : 'sculptural_v2';
+    assert.equal(rig.skinnedHandle?.anatomyProfile, expectedProfile, `${id} must be ${expectedProfile}`);
+    assert.ok(rig.torso.getObjectByName('wardrobe_outer_coat'), `${id} must expose wardrobe_outer_coat for layer isolation`);
+
+    // Count effective draw calls (visible meshes) & verify grounded sole
+    let meshCount = 0;
+    rig.root.updateMatrixWorld(true);
+    const box = new THREE.Box3();
+    rig.root.traverse((obj) => {
+      if (obj === rig.contactShadow) return;
+      if (obj instanceof THREE.Mesh && obj.visible) {
+        // Skip hidden inactive props for draw-call count and bounding box
+        let p: THREE.Object3D | null = obj;
+        let vis = true;
+        while (p) {
+          if (!p.visible) {
+            vis = false;
+            break;
+          }
+          p = p.parent;
+        }
+        if (vis) {
+          meshCount += 1;
+          box.expandByObject(obj);
+        }
+      }
+    });
+    assert.ok(meshCount <= 80, `${id} balanced mesh count (${meshCount}) exceeded <= 80 budget`);
+    assert.ok(Math.abs(box.min.y) <= 0.03, `${id} sole minY=${box.min.y.toFixed(4)} must remain grounded near 0`);
+
+    rig.geometriesToDispose.forEach((g) => g.dispose());
+    rig.materialsToDispose.forEach((m) => m.dispose());
+    rig.skinnedHandle?.dispose();
+  }
+
+  assert.equal(faceSignatures.size, ALL_CAST.length, 'Every character must have a unique parametric facial signature');
+  assert.ok(garmentPatterns.size >= 6, `Expected >= 6 distinct garment patterns across cast, got ${garmentPatterns.size}`);
+  assert.ok(fabricTypes.size >= 4, `Expected >= 4 distinct fabric types across cast, got ${fabricTypes.size}`);
+
+  // 2. Era-authentic garment & headwear silhouette differentiation
+  const inv1920 = resolveCharacterArtSpec('investigator', 1920);
+  const inv1953 = resolveCharacterArtSpec('investigator', 1953);
+  const inv2019 = resolveCharacterArtSpec('investigator', 2019);
+  assert.notEqual(inv1920.garmentPattern, inv2019.garmentPattern, 'Investigator 1920 & 2019 must differ in garment cut');
+  assert.notEqual(inv1953.fabricType, inv2019.fabricType, 'Investigator 1953 & 2019 must differ in fabric response');
+
+  const voss1953 = resolveCharacterArtSpec('voss', 1953);
+  const voss1986 = resolveCharacterArtSpec('voss', 1986);
+  assert.equal(voss1953.headwear, 'fedora');
+  assert.equal(voss1986.headwear, 'police_cap');
+
+  // 3. Media Studio accessible in App.tsx (un-gated), LandingAndMeta.tsx, and Cast 4 lineup present
+  const root = process.cwd();
+  const appSrc = fs.readFileSync(path.join(root, 'src/App.tsx'), 'utf8');
+  const landingSrc = fs.readFileSync(path.join(root, 'src/components/screens/LandingAndMeta.tsx'), 'utf8');
+  const panelsSrc = fs.readFileSync(path.join(root, 'src/components/studio/PromotionalStudioPanels.tsx'), 'utf8');
+  assert.ok(appSrc.includes('{mediaStudioOpen && (') && !appSrc.includes('{import.meta.env.DEV && mediaStudioOpen && ('), 'Media Studio modal must be reachable outside dev builds');
+  assert.ok(appSrc.includes('isDevCreator={Boolean(import.meta.env.DEV)}'), 'Spoiler-safety isDevCreator flag must remain gated to DEV');
+  assert.ok(landingSrc.includes('onOpenMediaStudio'), 'LandingScreen must expose Media Studio access');
+  assert.ok(panelsSrc.includes("cast_lineup") && panelsSrc.includes('Hide Coat'), 'Inspection Lab must expose Cast 4 lineup and layer isolation toggles');
+
+  stdMat.dispose();
+  stubShadowTex.dispose();
+});
+
+test('84. Renaissance 2.0 — GLB 10-Point Validator, Maren v3 Prototype & Character Default Poses', async () => {
+  const gltfAdapter = await import('../src/assets/3d/animations/gltfClipAdapter');
+  const mediaEngine = await import('../src/logic/mediaStudioEngine');
+
+  // 1. Asset-first registry stays strictly empty without real hosted GLB models
+  assert.equal(
+    Object.keys(gltfAdapter.CHARACTER_GLTF_ASSET_MAP).length,
+    0,
+    'CHARACTER_GLTF_ASSET_MAP must remain empty with no fabricated GLBs'
+  );
+  assert.equal(
+    Object.keys(gltfAdapter.CHARACTER_GLTF_PROVENANCE_REGISTRY).length,
+    0,
+    'CHARACTER_GLTF_PROVENANCE_REGISTRY must remain empty without verified external assets'
+  );
+
+  // 2. 10-point GLB validator runs cleanly & rejects unverified missing provenance
+  const stdMat = new THREE.MeshStandardMaterial({ color: 0x555555 });
+  const stubMats = new Proxy(
+    {},
+    { get: () => stdMat }
+  ) as unknown as import('../src/assets/3d/materials/noirMaterials').NoirMaterialLibrary;
+  const stubShadowTex = new THREE.Texture();
+
+  const marenV3 = buildCharacterRig3D('maren', 1986, stubMats, stubShadowTex, {
+    quality: 'balanced',
+    characterPrototype: 'v3_maren_prototype',
+  });
+  const marenV2 = buildCharacterRig3D('maren', 1986, stubMats, stubShadowTex, {
+    quality: 'balanced',
+    characterPrototype: 'v2',
+  });
+
+  const report = gltfAdapter.validateGltfCharacterAsset({
+    archetype: 'maren',
+    scene: marenV3.root,
+    animations: [],
+    tier: 'balanced',
+    provenance: null,
+  });
+  const expectedChecks = [
+    'skeleton_compatibility',
+    'bind_pose',
+    'orientation_and_scale',
+    'animation_compatibility',
+    'facial_morph_targets',
+    'material_compatibility',
+    'equipment_sockets',
+    'geometry_complexity',
+    'texture_dimensions',
+    'licensing_and_provenance',
+  ];
+  assert.equal(report.checks.length, 10, 'Validator must execute all 10 production checks');
+  for (const cid of expectedChecks) {
+    assert.ok(
+      report.checks.some((c) => c.id === cid),
+      `Missing validator check: ${cid}`
+    );
+  }
+  assert.equal(
+    report.approvedForProduction,
+    false,
+    'Asset without provenance & animation clips must NOT pass production approval'
+  );
+  const provCheck = report.checks.find((c) => c.id === 'licensing_and_provenance');
+  assert.equal(provCheck?.status, 'fail', 'Missing provenance must explicitly fail check');
+
+  // 3. Maren v3 prototype vs v2 structural differences
+  assert.equal(marenV3.skinnedHandle?.anatomyProfile, 'renaissance_v3');
+  assert.equal(marenV2.skinnedHandle?.anatomyProfile, 'sculptural_v2');
+
+  // Maren v3 integrates nose directly into head topology (no floating primitive nose mesh)
+  assert.equal(
+    marenV3.headGroup.getObjectByName('sculpted_nose'),
+    undefined,
+    'Maren v3 must integrate nose bridge/tip/nostrils directly into head mesh'
+  );
+  assert.ok(marenV3.headMorphMesh, 'Maren v3 must expose headMorphMesh');
+  assert.equal(
+    marenV3.headMorphMesh.geometry.morphAttributes.position?.length,
+    10,
+    'Maren v3 indexed head must retain all 10 canonical morph targets'
+  );
+  const nAttr = marenV3.headMorphMesh.geometry.attributes.normal;
+  assert.ok(nAttr && nAttr.count > 1000, 'Maren v3 indexed head must provide high-density smooth normals');
+  for (let i = 0; i < nAttr.count; i++) {
+    assert.ok(Number.isFinite(nAttr.getX(i)) && Number.isFinite(nAttr.getY(i)) && Number.isFinite(nAttr.getZ(i)));
+  }
+
+  // Separate wearable garment structures
+  assert.ok(marenV3.torso.getObjectByName('maren_inner_blouse'), 'Maren v3 must expose separate inner knit blouse');
+  assert.ok(marenV3.torso.getObjectByName('wardrobe_outer_coat'), 'Maren v3 must expose separate structured outer coat');
+  assert.ok(marenV3.torso.getObjectByName('maren_folded_scarf'), 'Maren v3 must expose separate continuous folded cloth scarf');
+  assert.ok(marenV3.headGroup.getObjectByName('cast_headwear_pince_nez'), 'Maren v3 must expose wire spectacles');
+
+  // Conflicting single-shell torso/coat cone meshes must be hidden on Maren v3
+  for (const sm of marenV3.skinnedHandle?.skinnedMeshes ?? []) {
+    if (sm.name === 'skinned_torso_shoulders' || sm.name === 'skinned_coat_skirt') {
+      assert.equal(sm.visible, false, `${sm.name} must be hidden behind Maren v3 separate coat & blouse`);
+    }
+  }
+
+  // Hairpin MUST sit strictly in the rear chignon bun (z < -0.10), never protruding from forehead
+  const hairMesh = marenV3.hairSwayGroup.children.find((c) => c.name === 'merged_static_hair') ?? marenV3.hairSwayGroup.children[0];
+  assert.ok(hairMesh, 'Maren v3 hair group must contain merged sculptural hair locks');
+  const pinBox = new THREE.Box3();
+  let hasRearHairpin = false;
+  marenV3.hairSwayGroup.traverse((o) => {
+    if (o.name === 'maren_rear_hairpin') {
+      hasRearHairpin = true;
+      pinBox.setFromObject(o);
+    }
+  });
+  if (hasRearHairpin) {
+    assert.ok(pinBox.max.z < -0.09, `Maren rear hairpin must stay behind skull, got max.z=${pinBox.max.z.toFixed(4)}`);
+  }
+
+  // Grounded sole check
+  marenV3.root.updateMatrixWorld(true);
+  const v3Box = new THREE.Box3();
+  marenV3.root.traverse((obj) => {
+    if (obj === marenV3.contactShadow) return;
+    if (obj instanceof THREE.Mesh && obj.visible) {
+      let p: THREE.Object3D | null = obj;
+      let vis = true;
+      while (p) {
+        if (!p.visible) {
+          vis = false;
+          break;
+        }
+        p = p.parent;
+      }
+      if (vis) v3Box.expandByObject(obj);
+    }
+  });
+  assert.ok(Math.abs(v3Box.min.y) <= 0.03, `Maren v3 sole minY=${v3Box.min.y.toFixed(4)} must remain grounded near 0`);
+
+  // 4. Character-specific default poses (stop giving everyone a flashlight)
+  assert.deepEqual(mediaEngine.getDefaultStudioPresentation('maren'), {
+    pose: 'notebook_read',
+    equipment: 'notebook',
+  });
+  assert.deepEqual(mediaEngine.getDefaultStudioPresentation('emil'), {
+    pose: 'operate_tool',
+    equipment: 'tool',
+  });
+  assert.deepEqual(mediaEngine.getDefaultStudioPresentation('voss'), {
+    pose: 'idle',
+    equipment: 'none',
+  });
+  assert.deepEqual(mediaEngine.getDefaultStudioPresentation('investigator'), {
+    pose: 'flashlight_aim',
+    equipment: 'flashlight',
+  });
+
+  // Dispose cleanly
+  for (const r of [marenV3, marenV2]) {
+    r.geometriesToDispose.forEach((g) => g.dispose());
+    r.materialsToDispose.forEach((m) => m.dispose());
+    r.skinnedHandle?.dispose();
+  }
   stdMat.dispose();
   stubShadowTex.dispose();
 });

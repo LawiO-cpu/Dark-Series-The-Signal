@@ -172,6 +172,7 @@ import {
   BookOpen,
   Briefcase,
   ChevronDown,
+  Camera,
   ChevronLeft,
   ChevronRight,
   Clock,
@@ -1043,7 +1044,7 @@ export default function App() {
         return;
       }
 
-      if (import.meta.env.DEV && (e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'm') {
+      if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'm') {
         e.preventDefault();
         setMediaStudioOpen((o) => !o);
         return;
@@ -3510,6 +3511,7 @@ export default function App() {
             onOpenGlobalMap={() => setGlobalMapOpen(true)}
             onOpenBreakMode={() => setBreakModeOpen(true)}
             onOpenFullArcade={openArcadeWithTransition}
+            onOpenMediaStudio={() => setMediaStudioOpen(true)}
           />
         )}
 
@@ -3904,6 +3906,15 @@ export default function App() {
                       >
                         <Terminal className="h-4 w-4" />
                       </button>
+                      <button
+                        type="button"
+                        onClick={() => setMediaStudioOpen(true)}
+                        className="flex w-full items-center justify-center border border-[#4f3e22] bg-[#14110b] p-2 text-[#f4cf8b] transition-colors hover:border-[#eab867] hover:bg-[#1e180d]"
+                        title="Media Studio (Ctrl/Cmd+Shift+M)"
+                        aria-label="Media Studio"
+                      >
+                        <Camera className="h-4 w-4" />
+                      </button>
                     </div>
                   ) : (
                     <>
@@ -3996,6 +4007,20 @@ export default function App() {
                         </span>
                         <kbd className="border border-[#3f7a7e] bg-[#061215] px-1.5 py-0 font-mono text-[10px] leading-tight text-[#a6ece5]">
                           `
+                        </kbd>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setMediaStudioOpen(true)}
+                        className="flex w-full items-center justify-between gap-2 border border-[#5a4522] bg-[#16120b] px-2.5 py-2 text-xs font-medium text-[#f7dfad] transition-colors hover:border-[#eab867] hover:bg-[#20190e]"
+                        title="Character & Media Studio (Ctrl/Cmd+Shift+M)"
+                      >
+                        <span className="flex items-center gap-2">
+                          <Camera className="h-4 w-4 shrink-0 text-[#eab867]" />
+                          <span>Media Studio</span>
+                        </span>
+                        <kbd className="border border-[#614a25] bg-[#0d0a06] px-1.5 py-0 font-mono text-[10px] leading-tight text-[#eab867]">
+                          ⇧M
                         </kbd>
                       </button>
                     </>
@@ -4546,6 +4571,17 @@ export default function App() {
                         <Terminal className="h-4 w-4 shrink-0 text-[#7ce0d7]" />
                         <span>Terminal</span>
                       </button>
+                      <button
+                        type="button"
+                        onClick={() => { setMobileMoreOpen(false); setMediaStudioOpen(true); }}
+                        className="col-span-2 flex items-center justify-between gap-2 border border-[#5a4522] bg-[#16120b] px-3 py-2.5 text-left font-medium text-[#f7dfad]"
+                      >
+                        <span className="flex items-center gap-2">
+                          <Camera className="h-4 w-4 shrink-0 text-[#eab867]" />
+                          <span>Media Studio</span>
+                        </span>
+                        <span className="font-mono text-[10px] text-[#eab867]">3D CAST</span>
+                      </button>
                     </div>
                   </div>
 
@@ -4878,18 +4914,7 @@ export default function App() {
         />
       )}
 
-      {import.meta.env.DEV && screen !== 'landing' && !mediaStudioOpen && (
-        <button
-          type="button"
-          onClick={() => setMediaStudioOpen(true)}
-          title="Developer Media Studio (Ctrl/Cmd+Shift+M)"
-          className="fixed bottom-3 right-3 z-[60] hidden border border-amber-400/35 bg-[#070c14]/94 px-2.5 py-1 font-mono text-[10px] tracking-[0.16em] text-amber-300/90 uppercase transition hover:border-amber-400 hover:text-amber-100 md:inline-flex"
-        >
-          Media Studio (Dev)
-        </button>
-      )}
-
-      {import.meta.env.DEV && mediaStudioOpen && (
+      {mediaStudioOpen && (
         <SectionErrorBoundary label="Media Studio">
           <Suspense fallback={null}>
             <DeveloperMediaStudioModal

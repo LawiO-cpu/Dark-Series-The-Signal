@@ -31,6 +31,32 @@ export type CharacterFacialHairId =
   | 'trimmed_mustache'
   | 'full_beard';
 
+export type CharacterHairTextureId =
+  | 'straight'
+  | 'wavy'
+  | 'curly'
+  | 'coarse'
+  | 'fine'
+  | 'graying';
+
+export type CharacterGarmentPatternId =
+  | 'trench_double_breasted'
+  | 'police_uniform'
+  | 'wool_overcoat'
+  | 'bomber_jacket'
+  | 'parka'
+  | 'artisan_apron_waistcoat'
+  | 'utility_jacket'
+  | 'spectral_coat';
+
+export type CharacterFabricTypeId =
+  | 'wool'
+  | 'cotton'
+  | 'waxed_cotton'
+  | 'nylon_parka'
+  | 'leather_apron'
+  | 'spectral';
+
 export interface CharacterExpressionTendency {
   /** Resting vertical brow bias (meters; negative = subtly stern/guarded). */
   browRestBias: number;
@@ -79,6 +105,22 @@ export type CharacterFacialBuild = {
   asymmetry: number;
   /** Nasolabial & glabella age modeling strength (0..1). */
   ageWrinkleDepth: number;
+  /** v1.56.0 — Faces, Forms & Fabrics extended parametric face controls. */
+  craniumHeight?: number;
+  craniumWidth?: number;
+  templeWidth?: number;
+  browArch?: number;
+  /** -0.35 hooded/heavy .. 0 neutral .. +0.35 open/almond. */
+  eyeLidShape?: number;
+  noseProjection?: number;
+  cheekboneHeight?: number;
+  cheekFullness?: number;
+  jawAngle?: number;
+  neckWidth?: number;
+  earHeight?: number;
+  hairTexture?: CharacterHairTextureId;
+  /** 0 = fresh/even skin tone, 1 = pronounced mature undereye/crease tint. */
+  skinAgeTone?: number;
   expressionTendency: CharacterExpressionTendency;
 };
 
@@ -86,9 +128,10 @@ export type CharacterAgeClass = 'youth' | 'adult' | 'mature' | 'elder';
 export type CharacterPhysiqueClass = 'slender' | 'average' | 'broad' | 'heavy';
 
 /**
- * Adjustable anatomical proportion controls (v1.54.0 — Sculptural Foundation).
+ * Adjustable anatomical proportion controls (v1.54.0 base, extended v1.56.0).
  * Consumed by `skinnedCharacterBuilder.ts` so silhouettes, cross-sections,
- * trapezius slope, and stance vary coherently without altering collision bounds.
+ * trapezius slope, limb lengths, ribcage/pelvis shape, and stance vary coherently
+ * without breaking grounded soles at y=0.00m.
  */
 export interface CharacterProportionProfile {
   age: CharacterAgeClass;
@@ -101,6 +144,15 @@ export interface CharacterProportionProfile {
   shoulderSlope: number;
   /** Subtle resting pelvis tilt bias (radians). */
   pelvisTilt: number;
+  /** v1.56.0 — Distinct skeletal form controls (default 1.0). */
+  torsoLength?: number;
+  armLength?: number;
+  legLength?: number;
+  limbThickness?: number;
+  handScale?: number;
+  footScale?: number;
+  ribCageShape?: number;
+  pelvicWidth?: number;
 }
 
 export interface CharacterEraVariant {
@@ -108,11 +160,18 @@ export interface CharacterEraVariant {
   coatSheenHex: number;
   coatAccentHex?: number;
   sleeveHex?: number;
+  scarfHex?: number;
+  trousersHex?: number;
+  leatherHex?: number;
   hairHex: number;
   skinHex: number;
   skinUndertoneHex: number;
   headwear: CharacterHeadwearId;
   hairStyle: CharacterHairStyleId;
+  garmentPattern?: CharacterGarmentPatternId;
+  fabricType?: CharacterFabricTypeId;
+  shortJacket?: boolean;
+  hasScarf?: boolean;
   garmentWear: number;
   eraNote: string;
   proportions?: Partial<CharacterProportionProfile>;
@@ -132,6 +191,8 @@ export interface CharacterArtSpec {
   headScale: number;
   shortJacket: boolean;
   hasScarf: boolean;
+  garmentPattern?: CharacterGarmentPatternId;
+  fabricType?: CharacterFabricTypeId;
   scarfHex: number;
   trousersHex: number;
   leatherHex: number;
@@ -187,6 +248,8 @@ export const CHARACTER_ART_BIBLE: Record<CharacterArchetypeId, CharacterArtSpec>
     headScale: 1.0,
     shortJacket: false,
     hasScarf: true,
+    garmentPattern: 'trench_double_breasted',
+    fabricType: 'wool',
     scarfHex: 0x2c4857,
     trousersHex: 0x121a24,
     leatherHex: 0x3b2a1e,
@@ -229,6 +292,19 @@ export const CHARACTER_ART_BIBLE: Record<CharacterArchetypeId, CharacterArtSpec>
       facialHair: 'stubble',
       asymmetry: 0.35,
       ageWrinkleDepth: 0.38,
+      craniumHeight: 1.03,
+      craniumWidth: 0.99,
+      templeWidth: 0.96,
+      browArch: 0.14,
+      eyeLidShape: -0.08,
+      noseProjection: 1.06,
+      cheekboneHeight: 0.08,
+      cheekFullness: 0.88,
+      jawAngle: 0.25,
+      neckWidth: 0.98,
+      earHeight: 0.0,
+      hairTexture: 'straight',
+      skinAgeTone: 0.32,
       expressionTendency: {
         browRestBias: -0.001,
         squintRestBias: 0.08,
@@ -244,6 +320,8 @@ export const CHARACTER_ART_BIBLE: Record<CharacterArchetypeId, CharacterArtSpec>
         coatHex: 0x2d241a,
         coatSheenHex: 0x736049,
         sleeveHex: 0x2d241a,
+        garmentPattern: 'wool_overcoat',
+        fabricType: 'waxed_cotton',
         garmentWear: 0.44,
         eraNote: 'Waxed sepia field macintosh adapted for 1920 lantern rain.',
       },
@@ -251,6 +329,8 @@ export const CHARACTER_ART_BIBLE: Record<CharacterArchetypeId, CharacterArtSpec>
         coatHex: 0x1d2b30,
         coatSheenHex: 0x56747d,
         sleeveHex: 0x1d2b30,
+        garmentPattern: 'trench_double_breasted',
+        fabricType: 'wool',
         garmentWear: 0.38,
         eraNote: 'Muted slate wool trench blending into mid-century archives.',
       },
@@ -258,8 +338,11 @@ export const CHARACTER_ART_BIBLE: Record<CharacterArchetypeId, CharacterArtSpec>
         coatHex: 0x192331,
         coatSheenHex: 0x4d6b85,
         sleeveHex: 0x192331,
+        garmentPattern: 'parka',
+        fabricType: 'nylon_parka',
+        shortJacket: false,
         garmentWear: 0.3,
-        eraNote: 'Storm-weathered midnight wool coat with crisp rim contrast.',
+        eraNote: 'Technical storm-shell field parka with crisp contemporary rim contrast.',
       },
     },
   },
@@ -276,6 +359,8 @@ export const CHARACTER_ART_BIBLE: Record<CharacterArchetypeId, CharacterArtSpec>
     headScale: 0.99,
     shortJacket: false,
     hasScarf: false,
+    garmentPattern: 'police_uniform',
+    fabricType: 'wool',
     scarfHex: 0x2a3540,
     trousersHex: 0x101720,
     leatherHex: 0x261d17,
@@ -318,6 +403,19 @@ export const CHARACTER_ART_BIBLE: Record<CharacterArchetypeId, CharacterArtSpec>
       facialHair: 'weathered_stubble',
       asymmetry: -0.55,
       ageWrinkleDepth: 0.72,
+      craniumHeight: 0.99,
+      craniumWidth: 1.05,
+      templeWidth: 1.04,
+      browArch: -0.18,
+      eyeLidShape: -0.26,
+      noseProjection: 1.18,
+      cheekboneHeight: -0.05,
+      cheekFullness: 1.06,
+      jawAngle: 0.58,
+      neckWidth: 1.14,
+      earHeight: -0.02,
+      hairTexture: 'graying',
+      skinAgeTone: 0.74,
       expressionTendency: {
         browRestBias: -0.003,
         squintRestBias: 0.18,
@@ -337,13 +435,17 @@ export const CHARACTER_ART_BIBLE: Record<CharacterArchetypeId, CharacterArtSpec>
         skinHex: 0xc29c83,
         headwear: 'fedora',
         hairStyle: 'swept_temples',
+        garmentPattern: 'trench_double_breasted',
+        fabricType: 'wool',
         garmentWear: 0.3,
-        eraNote: 'Younger 1953 Voss with darker temples and brimmed clinical fedora.',
+        eraNote: 'Younger 1953 Voss with darker temples, double-breasted detective trench, and snap-brim fedora.',
         faceOverrides: {
           hairlineHeight: 0.052,
           hairlineRecession: 0.25,
           facialHair: 'none',
           ageWrinkleDepth: 0.28,
+          hairTexture: 'wavy',
+          skinAgeTone: 0.28,
           cheekboneProminence: 1.08,
         },
       },
@@ -362,6 +464,8 @@ export const CHARACTER_ART_BIBLE: Record<CharacterArchetypeId, CharacterArtSpec>
     headScale: 1.02,
     shortJacket: false,
     hasScarf: true,
+    garmentPattern: 'wool_overcoat',
+    fabricType: 'wool',
     scarfHex: 0x82303c,
     trousersHex: 0x161c24,
     leatherHex: 0x452d20,
@@ -404,6 +508,19 @@ export const CHARACTER_ART_BIBLE: Record<CharacterArchetypeId, CharacterArtSpec>
       facialHair: 'none',
       asymmetry: 0.25,
       ageWrinkleDepth: 0.32,
+      craniumHeight: 1.02,
+      craniumWidth: 0.96,
+      templeWidth: 0.94,
+      browArch: 0.34,
+      eyeLidShape: 0.16,
+      noseProjection: 0.94,
+      cheekboneHeight: 0.24,
+      cheekFullness: 0.92,
+      jawAngle: -0.22,
+      neckWidth: 0.88,
+      earHeight: 0.02,
+      hairTexture: 'wavy',
+      skinAgeTone: 0.24,
       expressionTendency: {
         browRestBias: 0.001,
         squintRestBias: 0.04,
@@ -421,10 +538,13 @@ export const CHARACTER_ART_BIBLE: Record<CharacterArchetypeId, CharacterArtSpec>
         sleeveHex: 0x263c40,
         hairHex: 0x35251e,
         skinHex: 0xd1af98,
-        eraNote: 'Younger 1953 archival scholar in deep petrol wool.',
+        garmentPattern: 'wool_overcoat',
+        fabricType: 'cotton',
+        eraNote: 'Younger 1953 archival scholar in crisp tailored petrol coat.',
         faceOverrides: {
           ageWrinkleDepth: 0.14,
           lipFullness: 1.08,
+          skinAgeTone: 0.1,
         },
       },
       2019: {
@@ -434,12 +554,17 @@ export const CHARACTER_ART_BIBLE: Record<CharacterArchetypeId, CharacterArtSpec>
         hairHex: 0x7b828d,
         skinHex: 0xbe9a84,
         skinUndertoneHex: 0x916758,
+        garmentPattern: 'wool_overcoat',
+        fabricType: 'wool',
         garmentWear: 0.34,
         eraNote: 'Silver-streaked 2019 elder Maren carrying decades of records.',
         faceOverrides: {
           ageWrinkleDepth: 0.88,
           cheekboneProminence: 1.24,
           eyeDepth: 1.18,
+          hairTexture: 'graying',
+          skinAgeTone: 0.86,
+          cheekFullness: 0.78,
           expressionTendency: {
             browRestBias: 0.002,
             squintRestBias: 0.12,
@@ -463,6 +588,8 @@ export const CHARACTER_ART_BIBLE: Record<CharacterArchetypeId, CharacterArtSpec>
     headScale: 1.01,
     shortJacket: false,
     hasScarf: false,
+    garmentPattern: 'artisan_apron_waistcoat',
+    fabricType: 'leather_apron',
     scarfHex: 0x453528,
     trousersHex: 0x1b1611,
     leatherHex: 0x462d1c,
@@ -505,6 +632,19 @@ export const CHARACTER_ART_BIBLE: Record<CharacterArchetypeId, CharacterArtSpec>
       facialHair: 'full_beard',
       asymmetry: 0.48,
       ageWrinkleDepth: 0.68,
+      craniumHeight: 1.04,
+      craniumWidth: 1.03,
+      templeWidth: 0.98,
+      browArch: 0.08,
+      eyeLidShape: -0.18,
+      noseProjection: 1.2,
+      cheekboneHeight: 0.04,
+      cheekFullness: 0.96,
+      jawAngle: 0.34,
+      neckWidth: 1.08,
+      earHeight: -0.02,
+      hairTexture: 'coarse',
+      skinAgeTone: 0.64,
       expressionTendency: {
         browRestBias: 0.002,
         squintRestBias: 0.14,
@@ -529,6 +669,8 @@ export const CHARACTER_ART_BIBLE: Record<CharacterArchetypeId, CharacterArtSpec>
     headScale: 1.03,
     shortJacket: true,
     hasScarf: true,
+    garmentPattern: 'bomber_jacket',
+    fabricType: 'cotton',
     scarfHex: 0x5c3e68,
     trousersHex: 0x1d1b28,
     leatherHex: 0x332229,
@@ -571,6 +713,19 @@ export const CHARACTER_ART_BIBLE: Record<CharacterArchetypeId, CharacterArtSpec>
       facialHair: 'none',
       asymmetry: -0.2,
       ageWrinkleDepth: 0.1,
+      craniumHeight: 0.97,
+      craniumWidth: 0.99,
+      templeWidth: 1.01,
+      browArch: 0.28,
+      eyeLidShape: 0.24,
+      noseProjection: 0.86,
+      cheekboneHeight: 0.16,
+      cheekFullness: 1.14,
+      jawAngle: -0.32,
+      neckWidth: 0.86,
+      earHeight: 0.03,
+      hairTexture: 'fine',
+      skinAgeTone: 0.06,
       expressionTendency: {
         browRestBias: 0.001,
         squintRestBias: 0.0,
@@ -595,6 +750,8 @@ export const CHARACTER_ART_BIBLE: Record<CharacterArchetypeId, CharacterArtSpec>
     headScale: 1.08,
     shortJacket: true,
     hasScarf: true,
+    garmentPattern: 'parka',
+    fabricType: 'nylon_parka',
     scarfHex: 0x997038,
     trousersHex: 0x1b222d,
     leatherHex: 0x38281c,
@@ -637,6 +794,19 @@ export const CHARACTER_ART_BIBLE: Record<CharacterArchetypeId, CharacterArtSpec>
       facialHair: 'none',
       asymmetry: 0.18,
       ageWrinkleDepth: 0.05,
+      craniumHeight: 0.98,
+      craniumWidth: 1.01,
+      templeWidth: 1.03,
+      browArch: 0.22,
+      eyeLidShape: 0.28,
+      noseProjection: 0.84,
+      cheekboneHeight: 0.06,
+      cheekFullness: 1.18,
+      jawAngle: -0.36,
+      neckWidth: 0.84,
+      earHeight: 0.04,
+      hairTexture: 'curly',
+      skinAgeTone: 0.04,
       expressionTendency: {
         browRestBias: 0.003,
         squintRestBias: 0.0,
@@ -661,6 +831,8 @@ export const CHARACTER_ART_BIBLE: Record<CharacterArchetypeId, CharacterArtSpec>
     headScale: 0.99,
     shortJacket: false,
     hasScarf: false,
+    garmentPattern: 'utility_jacket',
+    fabricType: 'waxed_cotton',
     scarfHex: 0x2b3a47,
     trousersHex: 0x1a1f27,
     leatherHex: 0x3f2c1f,
@@ -703,6 +875,19 @@ export const CHARACTER_ART_BIBLE: Record<CharacterArchetypeId, CharacterArtSpec>
       facialHair: 'trimmed_mustache',
       asymmetry: -0.32,
       ageWrinkleDepth: 0.34,
+      craniumHeight: 1.01,
+      craniumWidth: 0.97,
+      templeWidth: 0.96,
+      browArch: 0.06,
+      eyeLidShape: -0.1,
+      noseProjection: 1.08,
+      cheekboneHeight: 0.1,
+      cheekFullness: 0.86,
+      jawAngle: 0.18,
+      neckWidth: 0.96,
+      earHeight: 0.0,
+      hairTexture: 'wavy',
+      skinAgeTone: 0.36,
       expressionTendency: {
         browRestBias: 0.0,
         squintRestBias: 0.06,
@@ -727,6 +912,8 @@ export const CHARACTER_ART_BIBLE: Record<CharacterArchetypeId, CharacterArtSpec>
     headScale: 0.98,
     shortJacket: false,
     hasScarf: false,
+    garmentPattern: 'parka',
+    fabricType: 'nylon_parka',
     scarfHex: 0x283036,
     trousersHex: 0x14181d,
     leatherHex: 0x2e231c,
@@ -769,6 +956,19 @@ export const CHARACTER_ART_BIBLE: Record<CharacterArchetypeId, CharacterArtSpec>
       facialHair: 'weathered_stubble',
       asymmetry: 0.62,
       ageWrinkleDepth: 0.66,
+      craniumHeight: 0.96,
+      craniumWidth: 1.08,
+      templeWidth: 1.06,
+      browArch: -0.22,
+      eyeLidShape: -0.3,
+      noseProjection: 1.12,
+      cheekboneHeight: -0.08,
+      cheekFullness: 1.12,
+      jawAngle: 0.68,
+      neckWidth: 1.2,
+      earHeight: -0.03,
+      hairTexture: 'coarse',
+      skinAgeTone: 0.62,
       expressionTendency: {
         browRestBias: -0.0035,
         squintRestBias: 0.22,
@@ -793,6 +993,8 @@ export const CHARACTER_ART_BIBLE: Record<CharacterArchetypeId, CharacterArtSpec>
     headScale: 1.0,
     shortJacket: false,
     hasScarf: false,
+    garmentPattern: 'spectral_coat',
+    fabricType: 'spectral',
     scarfHex: 0x245e66,
     trousersHex: 0x0e2228,
     leatherHex: 0x162f36,
@@ -835,6 +1037,19 @@ export const CHARACTER_ART_BIBLE: Record<CharacterArchetypeId, CharacterArtSpec>
       facialHair: 'none',
       asymmetry: 0.0,
       ageWrinkleDepth: 0.22,
+      craniumHeight: 1.06,
+      craniumWidth: 0.94,
+      templeWidth: 0.92,
+      browArch: 0.12,
+      eyeLidShape: 0.0,
+      noseProjection: 1.02,
+      cheekboneHeight: 0.28,
+      cheekFullness: 0.76,
+      jawAngle: 0.12,
+      neckWidth: 0.92,
+      earHeight: 0.01,
+      hairTexture: 'straight',
+      skinAgeTone: 0.18,
       expressionTendency: {
         browRestBias: 0.0,
         squintRestBias: 0.0,
@@ -862,6 +1077,14 @@ const DEFAULT_PROPORTIONS_BY_ID: Record<CharacterArchetypeId, CharacterProportio
     postureForwardLean: 0.035,
     shoulderSlope: 0.98,
     pelvisTilt: 0.015,
+    torsoLength: 1.01,
+    armLength: 1.02,
+    legLength: 1.02,
+    limbThickness: 0.98,
+    handScale: 1.0,
+    footScale: 1.0,
+    ribCageShape: 1.0,
+    pelvicWidth: 0.98,
   },
   voss: {
     age: 'mature',
@@ -870,6 +1093,14 @@ const DEFAULT_PROPORTIONS_BY_ID: Record<CharacterArchetypeId, CharacterProportio
     postureForwardLean: 0.012,
     shoulderSlope: 0.88,
     pelvisTilt: 0.0,
+    torsoLength: 1.03,
+    armLength: 1.0,
+    legLength: 0.99,
+    limbThickness: 1.08,
+    handScale: 1.08,
+    footScale: 1.06,
+    ribCageShape: 1.1,
+    pelvicWidth: 1.02,
   },
   maren: {
     age: 'adult',
@@ -878,6 +1109,14 @@ const DEFAULT_PROPORTIONS_BY_ID: Record<CharacterArchetypeId, CharacterProportio
     postureForwardLean: 0.025,
     shoulderSlope: 1.08,
     pelvisTilt: 0.02,
+    torsoLength: 0.98,
+    armLength: 0.99,
+    legLength: 1.04,
+    limbThickness: 0.9,
+    handScale: 0.92,
+    footScale: 0.93,
+    ribCageShape: 0.92,
+    pelvicWidth: 1.06,
   },
   emil: {
     age: 'mature',
@@ -886,6 +1125,14 @@ const DEFAULT_PROPORTIONS_BY_ID: Record<CharacterArchetypeId, CharacterProportio
     postureForwardLean: 0.05,
     shoulderSlope: 1.04,
     pelvisTilt: 0.01,
+    torsoLength: 1.04,
+    armLength: 0.98,
+    legLength: 0.94,
+    limbThickness: 1.1,
+    handScale: 1.1,
+    footScale: 1.04,
+    ribCageShape: 1.12,
+    pelvicWidth: 1.06,
   },
   hannah: {
     age: 'youth',
@@ -894,6 +1141,14 @@ const DEFAULT_PROPORTIONS_BY_ID: Record<CharacterArchetypeId, CharacterProportio
     postureForwardLean: 0.02,
     shoulderSlope: 1.1,
     pelvisTilt: 0.02,
+    torsoLength: 0.96,
+    armLength: 0.98,
+    legLength: 1.04,
+    limbThickness: 0.88,
+    handScale: 0.9,
+    footScale: 0.92,
+    ribCageShape: 0.9,
+    pelvicWidth: 1.02,
   },
   daniel: {
     age: 'youth',
@@ -902,6 +1157,14 @@ const DEFAULT_PROPORTIONS_BY_ID: Record<CharacterArchetypeId, CharacterProportio
     postureForwardLean: 0.04,
     shoulderSlope: 1.12,
     pelvisTilt: 0.015,
+    torsoLength: 0.94,
+    armLength: 0.94,
+    legLength: 1.0,
+    limbThickness: 0.85,
+    handScale: 0.88,
+    footScale: 0.9,
+    ribCageShape: 0.88,
+    pelvicWidth: 0.92,
   },
   lukas: {
     age: 'adult',
@@ -910,6 +1173,14 @@ const DEFAULT_PROPORTIONS_BY_ID: Record<CharacterArchetypeId, CharacterProportio
     postureForwardLean: 0.02,
     shoulderSlope: 1.0,
     pelvisTilt: 0.01,
+    torsoLength: 1.0,
+    armLength: 1.04,
+    legLength: 1.05,
+    limbThickness: 0.94,
+    handScale: 0.98,
+    footScale: 1.0,
+    ribCageShape: 0.96,
+    pelvicWidth: 0.96,
   },
   jonas: {
     age: 'mature',
@@ -918,6 +1189,14 @@ const DEFAULT_PROPORTIONS_BY_ID: Record<CharacterArchetypeId, CharacterProportio
     postureForwardLean: 0.03,
     shoulderSlope: 0.85,
     pelvisTilt: 0.0,
+    torsoLength: 1.06,
+    armLength: 0.97,
+    legLength: 0.92,
+    limbThickness: 1.16,
+    handScale: 1.12,
+    footScale: 1.1,
+    ribCageShape: 1.16,
+    pelvicWidth: 1.1,
   },
   operator: {
     age: 'adult',
@@ -926,16 +1205,24 @@ const DEFAULT_PROPORTIONS_BY_ID: Record<CharacterArchetypeId, CharacterProportio
     postureForwardLean: -0.01,
     shoulderSlope: 1.02,
     pelvisTilt: 0.0,
+    torsoLength: 1.02,
+    armLength: 1.06,
+    legLength: 1.06,
+    limbThickness: 0.86,
+    handScale: 0.96,
+    footScale: 0.96,
+    ribCageShape: 0.92,
+    pelvicWidth: 0.92,
   },
 };
 
 const ERA_PROPORTION_OVERRIDES: Partial<Record<CharacterArchetypeId, Partial<Record<YearKey, Partial<CharacterProportionProfile>>>>> = {
   voss: {
-    1953: { age: 'adult', physique: 'average', shoulderSlope: 0.94, postureForwardLean: 0.02 },
+    1953: { age: 'adult', physique: 'average', shoulderSlope: 0.94, postureForwardLean: 0.02, limbThickness: 1.02, ribCageShape: 1.04 },
   },
   maren: {
     1953: { age: 'youth', postureForwardLean: 0.015 },
-    2019: { age: 'elder', postureForwardLean: 0.055, shoulderSlope: 1.14 },
+    2019: { age: 'elder', postureForwardLean: 0.055, shoulderSlope: 1.14, limbThickness: 0.88 },
   },
 };
 
@@ -950,13 +1237,22 @@ export function resolveCharacterProportions(
 ): CharacterProportionProfile {
   const base = CHARACTER_ART_BIBLE[id]?.proportions ?? DEFAULT_PROPORTIONS_BY_ID[id] ?? DEFAULT_PROPORTIONS_BY_ID.investigator;
   const eraOv = CHARACTER_ART_BIBLE[id]?.eraOverrides?.[year]?.proportions ?? ERA_PROPORTION_OVERRIDES[id]?.[year];
+  const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
   const merged: CharacterProportionProfile = {
     age: overrides?.age ?? eraOv?.age ?? base.age,
     physique: overrides?.physique ?? eraOv?.physique ?? base.physique,
-    limbLength: Math.min(1.12, Math.max(0.88, overrides?.limbLength ?? eraOv?.limbLength ?? base.limbLength)),
-    postureForwardLean: Math.min(0.14, Math.max(-0.08, overrides?.postureForwardLean ?? eraOv?.postureForwardLean ?? base.postureForwardLean)),
-    shoulderSlope: Math.min(1.25, Math.max(0.8, overrides?.shoulderSlope ?? eraOv?.shoulderSlope ?? base.shoulderSlope)),
-    pelvisTilt: Math.min(0.08, Math.max(-0.08, overrides?.pelvisTilt ?? eraOv?.pelvisTilt ?? base.pelvisTilt)),
+    limbLength: clamp(overrides?.limbLength ?? eraOv?.limbLength ?? base.limbLength, 0.88, 1.12),
+    postureForwardLean: clamp(overrides?.postureForwardLean ?? eraOv?.postureForwardLean ?? base.postureForwardLean, -0.08, 0.14),
+    shoulderSlope: clamp(overrides?.shoulderSlope ?? eraOv?.shoulderSlope ?? base.shoulderSlope, 0.8, 1.25),
+    pelvisTilt: clamp(overrides?.pelvisTilt ?? eraOv?.pelvisTilt ?? base.pelvisTilt, -0.08, 0.08),
+    torsoLength: clamp(overrides?.torsoLength ?? eraOv?.torsoLength ?? base.torsoLength ?? 1.0, 0.9, 1.12),
+    armLength: clamp(overrides?.armLength ?? eraOv?.armLength ?? base.armLength ?? 1.0, 0.9, 1.12),
+    legLength: clamp(overrides?.legLength ?? eraOv?.legLength ?? base.legLength ?? 1.0, 0.9, 1.12),
+    limbThickness: clamp(overrides?.limbThickness ?? eraOv?.limbThickness ?? base.limbThickness ?? 1.0, 0.82, 1.22),
+    handScale: clamp(overrides?.handScale ?? eraOv?.handScale ?? base.handScale ?? 1.0, 0.84, 1.18),
+    footScale: clamp(overrides?.footScale ?? eraOv?.footScale ?? base.footScale ?? 1.0, 0.86, 1.18),
+    ribCageShape: clamp(overrides?.ribCageShape ?? eraOv?.ribCageShape ?? base.ribCageShape ?? 1.0, 0.85, 1.2),
+    pelvicWidth: clamp(overrides?.pelvicWidth ?? eraOv?.pelvicWidth ?? base.pelvicWidth ?? 1.0, 0.88, 1.18),
   };
   return merged;
 }
@@ -1003,11 +1299,18 @@ export function resolveCharacterArtSpec(
     coatHex: ov.coatHex ?? base.coatHex,
     coatSheenHex: ov.coatSheenHex ?? base.coatSheenHex,
     sleeveHex: ov.sleeveHex ?? base.sleeveHex,
+    scarfHex: ov.scarfHex ?? base.scarfHex,
+    trousersHex: ov.trousersHex ?? base.trousersHex,
+    leatherHex: ov.leatherHex ?? base.leatherHex,
     hairHex: ov.hairHex ?? base.hairHex,
     skinHex: ov.skinHex ?? base.skinHex,
     skinUndertoneHex: ov.skinUndertoneHex ?? base.skinUndertoneHex,
     headwear: ov.headwear ?? base.headwear,
     hairStyle: ov.hairStyle ?? base.hairStyle,
+    garmentPattern: ov.garmentPattern ?? base.garmentPattern,
+    fabricType: ov.fabricType ?? base.fabricType,
+    shortJacket: ov.shortJacket ?? base.shortJacket,
+    hasScarf: ov.hasScarf ?? base.hasScarf,
     garmentWear: ov.garmentWear ?? base.garmentWear,
     year,
     eraNote: ov.eraNote ?? 'Canonical era variant.',

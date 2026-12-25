@@ -3,6 +3,7 @@ import type { GraphicsPreset } from '../../../types/game';
 import type { CharacterPhysiqueClass, ResolvedCharacterArtSpec } from './characterArtBible';
 import type { CharacterPbrMaterials } from '../materials/characterMaterials3D';
 import type { CharacterRig3D } from './characterRig';
+import { buildTailoredCoatSkirtGeometry } from './flagshipCharacterMaster';
 
 /**
  * Canonical 17-bone anatomical skeleton used by flagship continuous-mesh characters
@@ -38,8 +39,8 @@ export interface SkinnedCharacterHandle {
   skinnedMeshes: THREE.SkinnedMesh[];
   vertexCount: number;
   triangleCount: number;
-  /** v1.54.0 anatomical tier: flagship benchmark vs baseline continuous skinned body. */
-  anatomyProfile: 'sculptural_v2' | 'baseline_skinned';
+  /** v1.54.0 / Renaissance 2.0 anatomical tier: Maren v3 prototype, sculptural v2, or baseline. */
+  anatomyProfile: 'renaissance_v3' | 'sculptural_v2' | 'baseline_skinned';
   syncFromRigTransforms: (rig: CharacterRig3D) => void;
   geometriesToDispose: THREE.BufferGeometry[];
   materialsToDispose: THREE.Material[];
@@ -247,27 +248,34 @@ export function buildArticulatedHandGroup(
   skinMat: THREE.Material,
   quality: GraphicsPreset,
   castShadow: boolean,
-  trackGeo: <T extends THREE.BufferGeometry>(g: T) => T
+  trackGeo: <T extends THREE.BufferGeometry>(g: T) => T,
+  handScale = 1.0
 ): ArticulatedHandRig {
   const handGroup = new THREE.Group();
   handGroup.name = `${side}_articulated_hand`;
+  handGroup.scale.setScalar(handScale);
   const sign = side === 'left' ? 1 : -1; // thumb points inward toward torso (+X on left hand)
   const seg = quality === 'performance' ? 6 : quality === 'cinematic' ? 10 : 8;
 
-  // Sculpted metacarpal palm arch (wider across knuckles, tapered cleanly at wrist)
-  const palmGeo = trackGeo(new THREE.BoxGeometry(0.056, 0.058, 0.028, 3, 3, 2));
+  // Sculpted metacarpal palm arch (wider across knuckles, tapered cleanly at wrist, soft bevel contour)
+  const palmGeo = trackGeo(new THREE.BoxGeometry(0.055, 0.058, 0.027, 4, 4, 2));
   const pPos = palmGeo.attributes.position as THREE.BufferAttribute;
   for (let i = 0; i < pPos.count; i += 1) {
     let x = pPos.getX(i);
     const y = pPos.getY(i);
     let z = pPos.getZ(i);
     const wristT = THREE.MathUtils.clamp((y + 0.029) / 0.058, 0, 1); // 0=knuckles, 1=wrist
-    x *= 1.04 - wristT * 0.24;
-    // Slight palmar hollowing on +Z grip side, convex knuckle arch on back
-    const edge = Math.abs(x) / 0.029;
-    z *= 0.85 + (1 - edge * edge) * 0.28;
-    if (z > 0 && wristT < 0.7) {
-      z -= (1 - edge * 0.6) * 0.004;
+    x *= 1.03 - wristT * 0.28;
+    const edge = Math.abs(x) / 0.0285;
+    // Soften box edges into organic oval palmar/dorsal contour
+    z *= 0.82 + Math.sqrt(Math.max(0.05, 1 - edge * edge * 0.86)) * 0.3;
+    // Subtle palmar hollowing on +Z grip side
+    if (z > 0 && wristT < 0.72) {
+      z -= (1 - edge * 0.65) * 0.0042;
+    }
+    // Subtle thenar muscle mound on thumb side (+sign * x)
+    if (z > 0 && x * sign > 0.006 && wristT > 0.35 && wristT < 0.88) {
+      z += 0.0032 * Math.sin(((wristT - 0.35) / 0.53) * Math.PI);
     }
     pPos.setXYZ(i, x, y, z);
   }
@@ -390,10 +398,9 @@ export function buildFlagshipSkinnedBody(
   quality: GraphicsPreset,
   castShadow: boolean
 ): SkinnedCharacterHandle {
-  const isFlagshipV2 = spec.id === 'investigator' || spec.id === 'voss';
-  const anatomyProfile: SkinnedCharacterHandle['anatomyProfile'] = isFlagshipV2
-    ? 'sculptural_v2'
-    : 'baseline_skinned';
+  // v1.56.0 Faces, Forms & Fabrics: ALL 9 canonical characters use `sculptural_v2`
+  const isFlagshipV2 = true;
+  const anatomyProfile: SkinnedCharacterHandle['anatomyProfile'] = 'sculptural_v2';
 
   const radSegs = quality === 'performance' ? 14 : quality === 'cinematic' ? 28 : 22;
   const limbSegs = quality === 'performance' ? 12 : quality === 'cinematic' ? 22 : 16;
@@ -401,16 +408,18 @@ export function buildFlagshipSkinnedBody(
   const props = spec.proportions;
   const phys = PHYSIQUE_VOLUME[props.physique] ?? PHYSIQUE_VOLUME.average;
   const ageLimbTaper = props.age === 'youth' ? 0.94 : props.age === 'elder' ? 0.96 : 1.0;
-  const limbVol = isFlagshipV2 ? phys.limb * ageLimbTaper : 1.0;
-  const shoulderSlope = isFlagshipV2 ? props.shoulderSlope : 1.0;
+  const limbVol = phys.limb * ageLimbTaper * (props.limbThickness ?? 1.0);
+  const shoulderSlope = props.shoulderSlope;
   const postureLean = props.postureForwardLean;
   const pelvisTilt = props.pelvisTilt;
-  const wristOvalX = isFlagshipV2 ? 0.86 : 1.0; // authentic flat-oval human wrist (narrower X than Z)
-  const wristOvalZ = isFlagshipV2 ? 1.06 : 1.0;
+  const ribCage = props.ribCageShape ?? 1.0;
+  const pelvicW = props.pelvicWidth ?? 1.0;
+  const wristOvalX = 0.86; // authentic flat-oval human wrist (narrower X than Z)
+  const wristOvalZ = 1.06;
 
-  const hipScale = spec.hipWidthScale;
-  const waistScale = spec.waistTaperScale * (isFlagshipV2 ? phys.waist * 0.98 : 1.0);
-  const chestScale = spec.chestWidthScale * (isFlagshipV2 ? Math.min(1.06, phys.torso) : 1.0);
+  const hipScale = spec.hipWidthScale * pelvicW;
+  const waistScale = spec.waistTaperScale * phys.waist * 0.98;
+  const chestScale = spec.chestWidthScale * Math.min(1.08, phys.torso) * (0.94 + ribCage * 0.06);
   const shoulderScale = spec.shoulderWidthScale;
 
   // 1. Construct real 17-bone anatomical skeleton matching `characterRig.ts` exact metrics
@@ -440,7 +449,7 @@ export function buildFlagshipSkinnedBody(
   const rightElbow = makeBone('right_elbow', 0, -0.23, 0, rightShoulder);
   makeBone('right_wrist', 0, -0.205, 0, rightElbow);
 
-  const hipX = 0.088 * hipScale;
+  const hipX = 0.088 * spec.hipWidthScale;
   const leftHip = makeBone('left_hip', -hipX, -0.02, 0, pelvis); // world y = 0.70
   const leftKnee = makeBone('left_knee', 0, -0.34, 0, leftHip); // world y = 0.36
   makeBone('left_ankle', 0, -0.31, 0, leftKnee); // world y = 0.05
@@ -506,22 +515,24 @@ export function buildFlagshipSkinnedBody(
       },
       {
         y: 0.94,
-        rx: 0.168 * Math.max(waistScale, shoulderScale * 0.92) * chestScale,
-        rz: 0.123,
+        cx: isFlagshipV2 ? (spec.id === 'voss' ? 0.002 : -0.0015) : 0,
+        rx: 0.166 * Math.max(waistScale, shoulderScale * 0.91) * chestScale,
+        rz: 0.122,
         shape: (t) =>
           1 +
-          Math.max(0, Math.cos(t)) * (isFlagshipV2 ? 0.056 : 0.045) +
-          (isFlagshipV2 ? Math.pow(Math.abs(Math.sin(t)), 2.2) * 0.035 : 0), // latissimus & ribcage flare
+          Math.max(0, Math.cos(t)) * (isFlagshipV2 ? 0.054 : 0.045) +
+          (isFlagshipV2 ? Math.pow(Math.abs(Math.sin(t)), 2.2) * 0.032 : 0), // latissimus & ribcage flare
         weights: [[b.spine, 0.36], [b.chest, 0.64]],
       },
       {
         y: 1.03,
-        rx: 0.184 * shoulderScale * chestScale,
-        rz: 0.128,
+        cx: isFlagshipV2 ? (spec.id === 'voss' ? 0.0028 : -0.0022) : 0,
+        rx: 0.181 * shoulderScale * chestScale,
+        rz: 0.127,
         shape: (t) =>
           1 +
-          Math.max(0, Math.cos(t)) * (isFlagshipV2 ? 0.072 : 0.06) -
-          Math.max(0, -Math.cos(t)) * (isFlagshipV2 ? 0.02 : 0.015), // pectoral plane + subtle upper-back contour
+          Math.max(0, Math.cos(t)) * (isFlagshipV2 ? 0.068 : 0.06) -
+          Math.max(0, -Math.cos(t)) * (isFlagshipV2 ? 0.022 : 0.015), // pectoral plane + subtle upper-back contour
         zOffset: isFlagshipV2
           ? (t) => Math.max(0, Math.cos(t)) * 0.008 - Math.exp(-Math.pow(Math.sin(t) * 3.2, 2)) * Math.max(0, -Math.cos(t)) * 0.006
           : undefined,
@@ -529,17 +540,18 @@ export function buildFlagshipSkinnedBody(
       },
       {
         y: 1.12,
-        rx: 0.198 * shoulderScale * chestScale,
-        rz: 0.12,
+        cx: isFlagshipV2 ? (spec.id === 'voss' ? 0.0025 : -0.002) : 0,
+        rx: (isFlagshipV2 ? 0.191 : 0.198) * shoulderScale * chestScale,
+        rz: 0.118,
         shape: (t) =>
-          1 + Math.pow(Math.abs(Math.sin(t)), 1.5) * (isFlagshipV2 ? 0.078 : 0.065), // clavicle & deltoid shelf
+          1 + Math.pow(Math.abs(Math.sin(t)), 1.5) * (isFlagshipV2 ? 0.066 : 0.065), // natural clavicle & deltoid curve
         weights: [[b.chest, 0.88], [b.neck, 0.12]],
       },
       {
         // Trapezius slope height adapts subtly with `proportions.shoulderSlope`
         y: 1.175 + (1 - shoulderSlope) * 0.018,
-        rx: 0.172 * shoulderScale * chestScale,
-        rz: 0.104,
+        rx: (isFlagshipV2 ? 0.166 : 0.172) * shoulderScale * chestScale,
+        rz: 0.102,
         weights: [[b.chest, 0.68], [b.neck, 0.28], [b.head, 0.04]],
       },
       {
@@ -573,35 +585,21 @@ export function buildFlagshipSkinnedBody(
   );
   makeSkinned('skinned_neck', neckGeo, charMats.skinShadowMat);
 
-  // 4. CONTINUOUS TAILORED COAT SKIRT (weighted to pelvis + gentle leg follow so legs avoid harsh clipping)
+  // 4. CONTINUOUS TAILORED COAT SKIRT (weighted to pelvis + gentle leg follow, matched to garmentPattern)
   const isShort = spec.shortJacket;
-  const skirtTopY = 0.82;
-  const skirtBotY = isShort ? 0.655 : 0.47;
-  const skirtRings: LoftRingSpec[] = [];
-  const skirtSteps = isShort ? 4 : 7;
-  for (let i = 0; i <= skirtSteps; i += 1) {
-    const t = i / skirtSteps; // 0 = waist, 1 = hem
-    const y = THREE.MathUtils.lerp(skirtTopY, skirtBotY, t);
-    const rx = THREE.MathUtils.lerp(0.156 * waistScale * chestScale, (isShort ? 0.19 : 0.242) * chestScale, Math.pow(t, 0.86));
-    const rz = THREE.MathUtils.lerp(0.118, isShort ? 0.14 : 0.184, Math.pow(t, 0.88));
-    // Smooth organic heavy-wool drape ripples growing toward lower hem
-    const legFollow = Math.pow(t, 1.3) * 0.28;
-    skirtRings.push({
-      y,
-      rx,
-      rz,
-      shape: (th) => {
-        const fold =
-          (Math.sin(th * 5 + 0.45) * 0.036 + Math.cos(th * 9 - 0.7) * 0.016) * t * t;
-        return 1 + fold;
-      },
-      weights:
-        t < 0.25
-          ? [[b.pelvis, 0.82], [b.spine, 0.18]]
-          : [[b.pelvis, 1 - legFollow * 2], [b.left_hip, legFollow], [b.right_hip, legFollow]],
-    });
-  }
-  const skirtGeo = buildSkinnedLoftGeometry(skirtRings, radSegs, { vScale: 1.0 });
+  const skirtGeo = buildTailoredCoatSkirtGeometry({
+    waistScale,
+    chestScale,
+    hipScale,
+    radialSegments: radSegs,
+    isShort,
+    bonePelvis: b.pelvis,
+    boneSpine: b.spine,
+    boneLeftHip: b.left_hip,
+    boneRightHip: b.right_hip,
+    isVoss: spec.id === 'voss',
+    garmentPattern: spec.garmentPattern,
+  });
   makeSkinned('skinned_coat_skirt', skirtGeo, charMats.coatMat);
 
   // 5. CONTINUOUS LEFT & RIGHT ARMS (deltoid -> biceps -> smooth cubital/elbow -> forearm -> wrist cuff)

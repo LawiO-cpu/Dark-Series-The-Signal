@@ -77,10 +77,16 @@ export function computeHeadSurfacePoint(
   const eyeDepth = face.eyeDepth ?? 1.0;
   const asym = face.asymmetry ?? 0.0;
   const wrinkle = face.ageWrinkleDepth ?? 0.3;
+  const craniumH = face.craniumHeight ?? 1.0;
+  const craniumW = face.craniumWidth ?? 1.0;
+  const templeW = face.templeWidth ?? 1.0;
+  const cheekH = face.cheekboneHeight ?? 0.0;
+  const cheekFull = face.cheekFullness ?? 1.0;
+  const jawAngleBias = face.jawAngle ?? 0.0;
 
-  // Base anatomical ovoid proportions (mature human cranium ~1:1.30:1.10)
-  let x = ux * 0.092 * fWidth * (0.94 + 0.06 * jawW);
-  let y = uy * 0.125 * (uy > 0 ? 0.96 + fhHeight * 0.04 : 1.0);
+  // Base anatomical ovoid proportions (individually shaped cranium, never a uniformly scaled sphere)
+  let x = ux * 0.092 * fWidth * craniumW * (0.94 + 0.06 * jawW);
+  let y = uy * 0.125 * (uy > 0 ? (0.96 + fhHeight * 0.04) * craniumH : 1.0);
   let z = uz * 0.107;
 
   // Fuller occipital back of skull for believable profile silhouette
@@ -90,23 +96,23 @@ export function computeHeadSurfacePoint(
     x *= 1 + occiput * 0.035;
   }
 
-  // Natural slight narrowing at temples above zygomatic arch
+  // Natural slight narrowing/widening at temples above zygomatic arch
   const templeMask =
     smooth01(0.14, 0.48, uy) *
     smooth01(0.92, 0.56, uy) *
     smooth01(0.28, 0.78, ax) *
     smooth01(-0.05, 0.55, uz);
-  x -= Math.sign(ux) * templeMask * 0.0075;
+  x -= Math.sign(ux) * templeMask * (0.0075 - (templeW - 1) * 0.045);
 
   // Subtle cranium parietal fullness behind temples
   const parietal = gauss3(ax, uy, uz, 0.68, 0.46, -0.25, 0.36, 0.34, 0.42);
-  x += Math.sign(ux) * parietal * 0.0055;
+  x += Math.sign(ux) * parietal * 0.0055 * craniumW;
 
   // Sculpted lower face: mandibular taper, gonion jaw angle & chin projection
   if (uy < 0.08) {
     const lowerT = smooth01(0.08, -0.94, uy);
     const chinBias = smooth01(-0.45, -0.96, uy) * (1 - chinW) * 0.16;
-    const jawTaper = Math.max(0.42, 1 - lowerT * (0.37 - (jawW - 1) * 0.22 + chinBias));
+    const jawTaper = Math.max(0.42, 1 - lowerT * (0.37 - (jawW - 1) * 0.22 - jawAngleBias * 0.08 + chinBias));
     x *= jawTaper;
 
     // Defined chin length
@@ -121,9 +127,9 @@ export function computeHeadSurfacePoint(
       z += smooth01(-0.45, -0.96, uy) * smooth01(0.28, -0.48, uz) * 0.032;
     }
 
-    // Distinct gonion jaw corner (stronger on Voss, Jonas, Emil; softer on Hannah, Daniel, Maren)
+    // Distinct gonion jaw corner driven by jawWidth + jawAngle
     const jawCorner = gauss3(ax, uy, uz, 0.72, -0.44, 0.14, 0.24, 0.21, 0.3);
-    x += Math.sign(ux) * jawCorner * 0.0135 * jawW;
+    x += Math.sign(ux) * jawCorner * (0.0135 * jawW + jawAngleBias * 0.008);
   }
 
   // Front facial planes & orbital architecture
@@ -131,6 +137,12 @@ export function computeHeadSurfacePoint(
     // Broad sculpted frontal bone (slightly flatter/stronger than toy sphere)
     const forehead = gauss3(ax, uy, uz, 0, 0.48, 0.82, 0.56, 0.3, 0.4);
     z += forehead * 0.0085 * fhHeight;
+
+    // Subtle horizontal forehead creases for mature/elder identities
+    if (wrinkle > 0.42 && uy > 0.34 && uy < 0.62 && ax < 0.5) {
+      const fMask = (1 - smooth01(0.28, 0.5, ax)) * Math.sin(((uy - 0.34) / 0.28) * Math.PI);
+      z -= Math.cos((uy - 0.36) * 58) * 0.00095 * (wrinkle - 0.35) * fMask;
+    }
 
     // Subtle frontal bossing above temples
     const boss = gauss3(ax, uy, uz, 0.34, 0.5, 0.78, 0.26, 0.18, 0.3);
@@ -149,19 +161,25 @@ export function computeHeadSurfacePoint(
     const socket = gauss3(ax, uy, uz, 0.33 * eyeSp, 0.09, 0.92, 0.18, 0.125, 0.23);
     z -= socket * 0.0195 * eyeDepth;
 
-    // Subtle infraorbital rim beneath socket preventing flat cheek drop-off
+    // Subtle infraorbital rim + age tear-trough hollow beneath socket
     const lowerRim = gauss3(ax, uy, uz, 0.33 * eyeSp, -0.055, 0.9, 0.17, 0.055, 0.22);
     z += lowerRim * 0.0038;
+    if (wrinkle > 0.35) {
+      const trough = gauss3(ax, uy, uz, 0.28 * eyeSp, -0.085, 0.91, 0.13, 0.048, 0.18);
+      z -= trough * (wrinkle - 0.3) * 0.0036;
+    }
 
-    // Pronounced zygomatic cheekbones catching side key & rim light
-    const cheekBone = gauss3(ax, uy, uz, 0.56, -0.09, 0.74, 0.27, 0.16, 0.28);
+    // Pronounced zygomatic cheekbones shifted vertically by `cheekboneHeight`
+    const cheekY = -0.09 + cheekH * 0.12;
+    const cheekBone = gauss3(ax, uy, uz, 0.56, cheekY, 0.74, 0.27, 0.16, 0.28);
     z += cheekBone * 0.013 * cheek;
     x += Math.sign(ux) * cheekBone * 0.0105 * cheek;
 
-    // Buccal hollow beneath cheekbone (more mature/gaunt sculpt than rounded toy face)
+    // Buccal fullness/hollow beneath cheekbone (youthful fullness vs mature gauntness)
     const hollow = gauss3(ax, uy, uz, 0.54, -0.37, 0.66, 0.23, 0.18, 0.26);
-    x -= Math.sign(ux) * hollow * (0.0068 + wrinkle * 0.0022);
-    z -= hollow * (0.005 + wrinkle * 0.002);
+    const fullnessDelta = (cheekFull - 1.0) * 0.011;
+    x -= Math.sign(ux) * hollow * (0.0068 + wrinkle * 0.0022 - fullnessDelta);
+    z -= hollow * (0.005 + wrinkle * 0.002 - fullnessDelta * 0.75);
 
     // Integrated nose bridge root leading seamlessly into nose mesh
     const bridgeRoot = gauss3(ax, uy, uz, 0, 0.11, 0.96, 0.115, 0.19, 0.2);
@@ -338,6 +356,7 @@ export function createSculptedNoseGeometry(
   const noseLength = isFaceObj ? faceOrWidth.noseLength : (typeof noseLengthOrQuality === 'number' ? noseLengthOrQuality : 1);
   const bridgeCurve = isFaceObj ? (faceOrWidth.noseBridgeCurve ?? 0) : 0;
   const nostrilFlare = isFaceObj ? (faceOrWidth.nostrilFlare ?? 1) : 1;
+  const noseProj = isFaceObj ? (faceOrWidth.noseProjection ?? 1) : 1;
   const quality: GraphicsPreset = isFaceObj
     ? (typeof noseLengthOrQuality === 'string' ? noseLengthOrQuality : 'balanced')
     : (maybeQuality ?? 'balanced');
@@ -357,13 +376,13 @@ export function createSculptedNoseGeometry(
     const widthProfile = (0.52 + botT * 0.58 - topT * 0.28) * noseWidth;
     let x = ux * 0.0155 * widthProfile;
     let y = uy * 0.03 * noseLength;
-    let z = uz * 0.0185;
+    let z = uz * 0.0185 * (0.85 + noseProj * 0.15);
 
     if (uz > 0) {
       // Natural slope down nasal dorsum + sculpted Roman/straight/upturned bridge curvature
       const tipSlope = smooth01(0.95, -0.45, uy);
       const bridgeBump = Math.exp(-Math.pow((uy - 0.18) / 0.36, 2)) * bridgeCurve * 0.0068;
-      z += tipSlope * 0.0165 * noseLength + bridgeBump;
+      z += tipSlope * 0.0165 * noseLength * noseProj + bridgeBump;
       // Defined nasal tip & gentle columella undercut
       if (uy < -0.5) {
         const under = smooth01(-0.5, -0.95, uy);
@@ -451,7 +470,8 @@ export function createSculptedMouthCreaseGeometry(
 export function createSculptedEyebrowGeometry(
   thickness: number,
   quality: GraphicsPreset,
-  side: 'left' | 'right'
+  side: 'left' | 'right',
+  browArch = 0
 ): THREE.BufferGeometry {
   const seg = quality === 'performance' ? 6 : 12;
   const geo = new THREE.BoxGeometry(0.036, 0.0072 * thickness, 0.0095, seg, 2, 2);
@@ -461,7 +481,8 @@ export function createSculptedEyebrowGeometry(
     const x = pos.getX(i);
     // t = 0 medial inner head, t = 1 lateral tail
     const t = Math.max(0, Math.min(1, ((x * dir) / 0.018 + 1) * 0.5));
-    const archY = Math.sin(t * Math.PI * 0.92) * 0.0048 - t * 0.0018;
+    const archAmp = 0.0048 + browArch * 0.0055;
+    const archY = Math.sin(t * Math.PI * 0.92) * archAmp - t * 0.0018;
     const taper = 1.0 - smooth01(0.45, 1.0, t) * 0.58;
     const curveZ = -t * t * 0.0095;
     pos.setXYZ(i, x, pos.getY(i) * taper + archY, pos.getZ(i) * (0.75 + 0.25 * taper) + curveZ);
@@ -555,8 +576,9 @@ export function createSculptedNeckTransitionGeometry(
   const seg = quality === 'performance' ? 10 : quality === 'cinematic' ? 20 : 16;
   const hSeg = quality === 'performance' ? 4 : 8;
   const jawW = face.jawWidth ?? 1.0;
-  const rTop = 0.044 * (0.94 + jawW * 0.08);
-  const rBot = 0.064 * (0.94 + jawW * 0.08);
+  const neckW = face.neckWidth ?? 1.0;
+  const rTop = 0.044 * (0.94 + jawW * 0.08) * neckW;
+  const rBot = 0.064 * (0.94 + jawW * 0.08) * neckW;
   const geo = new THREE.CylinderGeometry(rTop, rBot, 0.125, seg, hSeg, false);
   const pos = geo.attributes.position as THREE.BufferAttribute;
 
@@ -663,10 +685,14 @@ export function createSculptedHairCapGeometry(
     const ax = Math.abs(ux);
     const ang = Math.atan2(ux, uz);
 
-    // Subtle directional strand crown volume ridges
-    const strand = Math.sin(ang * 14) * 0.0022 * (1 - uy * 0.45);
-    const crownLift = smooth01(0.25, 0.9, uy) * (style === 'slicked_part' ? 0.011 : 0.008);
-    const sidePad = isBob ? 0.012 : 0.0065;
+    // Directional strand crown volume ridges driven by hairTexture
+    const texKind = face?.hairTexture ?? 'straight';
+    const ridgeFreq = texKind === 'curly' ? 22 : texKind === 'wavy' ? 16 : texKind === 'coarse' ? 18 : 14;
+    const ridgeAmp = texKind === 'curly' ? 0.0046 : texKind === 'wavy' ? 0.0034 : texKind === 'coarse' ? 0.0032 : texKind === 'fine' ? 0.0016 : 0.0022;
+    const waveMod = texKind === 'curly' ? Math.cos(uy * 18 + ang * 3) * 0.0016 : texKind === 'wavy' ? Math.sin(uy * 10 + ang * 2) * 0.001 : 0;
+    const strand = (Math.sin(ang * ridgeFreq) * ridgeAmp + waveMod) * (1 - uy * 0.42);
+    const crownLift = smooth01(0.25, 0.9, uy) * (style === 'slicked_part' ? 0.011 : texKind === 'curly' ? 0.013 : 0.008);
+    const sidePad = isBob ? 0.012 : texKind === 'curly' ? 0.01 : 0.0065;
 
     // Sample exact underlying head skin surface in headGroup frame, centered at (0, 0.148, 0.004)
     let sx = ux * 0.095 * fWidth;
@@ -685,20 +711,23 @@ export function createSculptedHairCapGeometry(
         ? smooth01(0.18, 0.62, ax) * smooth01(0.88, 0.56, ax) * smooth01(0.08, 0.52, uz) * recession * 0.022
         : 0;
 
-    // Lift front hairline cleanly above brows (headGroup y >= 0.195..0.225)
+    // Lift front hairline cleanly above brows (headGroup y >= 0.195..0.225) and smoothly blend temples above ears
     let y = sy + crownLift;
     let frontLifted = false;
-    if (uz > 0.04) {
-      const frontMask = smooth01(0.04, 0.62, uz);
+    const isShortHair = !isBob;
+    if (uz > -0.18) {
+      const frontMask = smooth01(-0.18, 0.56, uz);
       const lowMask = smooth01(0.55, -0.35, uy);
-      const floorLift = Math.max(y, 0.042 + frontMask * (hairlineH - 0.042 + 0.012));
-      const nextY = floorLift + frontMask * lowMask * 0.016 + templeRecess;
+      const sideMinY = isShortHair ? 0.012 : -0.03;
+      const targetFloor = THREE.MathUtils.lerp(sideMinY, hairlineH + 0.012, frontMask);
+      const floorLift = Math.max(y, targetFloor);
+      const nextY = floorLift + Math.max(0, uz) * lowMask * 0.016 + templeRecess;
       if (Math.abs(nextY - y) > 1e-4) frontLifted = true;
       y = nextY;
     }
     // Lower rear nape contour sweeps smoothly behind ears
     if (uz < -0.2) {
-      y -= smooth01(-0.2, -0.85, uz) * (isBob ? 0.036 : 0.02);
+      y -= smooth01(-0.2, -0.85, uz) * (isBob ? 0.036 : 0.018);
     }
 
     // Re-project lifted hairline vertices back onto the sloping forehead cranium so the hair hugs the skull
@@ -706,7 +735,8 @@ export function createSculptedHairCapGeometry(
       const rLen = Math.hypot(sx, y, sz) || 1e-6;
       const [hx2, hy2, hz2] = computeHeadSurfacePoint(sx / rLen, y / rLen, sz / rLen, face);
       sx = hx2;
-      y = Math.max(hy2 - 0.148 + crownLift * 0.5, 0.042);
+      const minProj = uz > 0.04 ? 0.042 : isShortHair ? 0.01 : -0.03;
+      y = Math.max(hy2 - 0.148 + crownLift * 0.5, minProj);
       sz = hz2 - 0.004;
     }
 

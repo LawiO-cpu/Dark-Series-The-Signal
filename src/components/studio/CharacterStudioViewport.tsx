@@ -11,6 +11,15 @@ import {
   type CharacterRig3D,
 } from '../../assets/3d/characters/characterRig';
 import {
+  applyInspectionShadingMode,
+  buildFacialLandmarkMarkers,
+  buildInspectionSocketGizmos,
+  disposeInspectionDebugMaterials,
+  INSPECTION_STRESS_SEQUENCE,
+  type InspectionMaterialFilter,
+  type InspectionShadingMode,
+} from '../../assets/3d/characters/flagshipCharacterMaster';
+import {
   createUnifiedCharacterAsset,
   tryUpgradeCharacterAssetWithGltf,
   type UnifiedCharacterAssetHandle,
@@ -30,6 +39,7 @@ import type { CharacterPose } from '../../types/exploration';
 import type { YearKey } from '../../types/game';
 import {
   computeAutoFramedCamera,
+  getDefaultStudioPresentation,
   resolveShadowMapSize,
   STUDIO_LIGHTING_PRESETS,
   type CharacterCameraPresetId,
@@ -59,7 +69,60 @@ export interface CharacterStudioViewportHandle {
     vertices: number;
     triangles: number;
     meshes: number;
+    skinnedMeshes: number;
+    uniqueMaterials: number;
+    buildTimeMs?: number;
   } | null;
+}
+
+export interface CharacterInspectionLabState {
+  neutralAnatomy: boolean;
+  shadingMode: InspectionShadingMode;
+  materialFilter: InspectionMaterialFilter;
+  showSkeleton: boolean;
+  showLandmarks: boolean;
+  showSockets: boolean;
+  stressTest: boolean;
+  hideHeadwear?: boolean;
+  hideEquipment?: boolean;
+  hideOuterCoat?: boolean;
+  hideScarf?: boolean;
+}
+
+const CAST_LINEUP_IDS: CharacterArchetypeId[] = ['investigator', 'voss', 'maren', 'emil'];
+const CAST_LINEUP_X = [-1.15, -0.38, 0.38, 1.15];
+
+function applyLayerIsolation(rig: CharacterRig3D | null, lab?: CharacterInspectionLabState): void {
+  if (!rig) return;
+  const hideHeadwear = Boolean(lab?.hideHeadwear);
+  const hideEquipment = Boolean(lab?.hideEquipment);
+  const hideOuterCoat = Boolean(lab?.hideOuterCoat);
+  const hideScarf = Boolean(lab?.hideScarf);
+  rig.root.traverse((obj) => {
+    if (obj.name.startsWith('flagship_headwear_') || obj.name.startsWith('cast_headwear_')) {
+      obj.visible = !hideHeadwear;
+    } else if (obj.name === 'wardrobe_outer_coat' || obj.name === 'skinned_coat_skirt') {
+      obj.visible = !hideOuterCoat;
+    } else if (
+      obj.name === 'maren_folded_scarf' ||
+      obj.name === 'scarf_seg_1' ||
+      obj.name === 'scarf_seg_2'
+    ) {
+      obj.visible = !hideScarf;
+    } else if (
+      hideEquipment &&
+      (obj === rig.flashlightProp ||
+        obj === rig.radioProp ||
+        obj === rig.evidenceProp ||
+        obj === rig.cameraProp ||
+        obj === rig.notebookProp ||
+        obj === rig.cassetteProp ||
+        obj === rig.compassProp ||
+        obj === rig.toolProp)
+    ) {
+      obj.visible = false;
+    }
+  });
 }
 
 export interface CharacterStudioViewportProps {
@@ -74,6 +137,7 @@ export interface CharacterStudioViewportProps {
   turntableSpeed: number;
   animationPlaying: boolean;
   renderSettings: StudioRenderSettings;
+  inspectionLab?: CharacterInspectionLabState;
   className?: string;
 }
 
@@ -223,11 +287,17 @@ export const CharacterStudioViewport = forwardRef<
     turntableSpeed,
     animationPlaying,
     renderSettings,
+    inspectionLab,
     className = '',
   },
   ref
 ) {
   const hostRef = useRef<HTMLDivElement | null>(null);
+  const debugOverlaysRef = useRef<{
+    skeletonHelper: THREE.SkeletonHelper | null;
+    landmarksGroup: THREE.Group | null;
+    socketGizmos: THREE.Object3D[];
+  }>({ skeletonHelper: null, landmarksGroup: null, socketGizmos: [] });
   const [contextLost, setContextLost] = useState(false);
 
   const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
@@ -242,6 +312,7 @@ export const CharacterStudioViewport = forwardRef<
   const rigParentRef = useRef<THREE.Group | null>(null);
   const primaryAssetRef = useRef<UnifiedCharacterAssetHandle | null>(null);
   const secondaryAssetRef = useRef<UnifiedCharacterAssetHandle | null>(null);
+  const extraAssetsRef = useRef<Array<{ id: CharacterArchetypeId; asset: UnifiedCharacterAssetHandle }>>([]);
   const primaryRigRef = useRef<CharacterRig3D | null>(null);
   const secondaryRigRef = useRef<CharacterRig3D | null>(null);
 
@@ -273,6 +344,7 @@ export const CharacterStudioViewport = forwardRef<
     turntableSpeed,
     animationPlaying,
     renderSettings,
+    inspectionLab,
   });
   stateRef.current = {
     characterId,
@@ -286,6 +358,7 @@ export const CharacterStudioViewport = forwardRef<
     turntableSpeed,
     animationPlaying,
     renderSettings,
+    inspectionLab,
   };
 
   const cameraGoalRef = useRef<{
@@ -470,11 +543,29 @@ export const CharacterStudioViewport = forwardRef<
       let totalVerts = 0;
       let totalTris = 0;
       let totalMeshes = 0;
+      let skinnedMeshes = 0;
+      const matsSet = new Set<THREE.Material>();
+      const isEffectivelyVisible = (obj: THREE.Object3D): boolean => {
+        let cur: THREE.Object3D | null = obj;
+        while (cur) {
+          if (!cur.visible) return false;
+          if (cur === r.root) break;
+          cur = cur.parent;
+        }
+        return true;
+      };
       r.root.traverse((obj) => {
-        if (obj === r.contactShadow || !obj.visible) return;
+        if (obj === r.contactShadow || !isEffectivelyVisible(obj)) return;
+        if (obj.name.startsWith('inspection_')) return;
         const m = obj as THREE.Mesh;
         if (m.isMesh && m.geometry) {
           totalMeshes += 1;
+          if ((m as THREE.SkinnedMesh).isSkinnedMesh) skinnedMeshes += 1;
+          if (Array.isArray(m.material)) {
+            m.material.forEach((mat) => matsSet.add(mat));
+          } else if (m.material) {
+            matsSet.add(m.material);
+          }
           const pos = m.geometry.attributes.position;
           if (pos) totalVerts += pos.count;
           totalTris += m.geometry.index
@@ -490,6 +581,8 @@ export const CharacterStudioViewport = forwardRef<
         vertices: Math.round(totalVerts),
         triangles: Math.round(totalTris),
         meshes: totalMeshes,
+        skinnedMeshes,
+        uniqueMaterials: matsSet.size,
       };
     },
   }));
@@ -680,35 +773,43 @@ export const CharacterStudioViewport = forwardRef<
       rig: CharacterRig3D,
       id: CharacterArchetypeId,
       dt: number,
-      s: typeof stateRef.current
+      s: typeof stateRef.current,
+      overrides?: {
+        pose?: CharacterStudioPoseId;
+        equipment?: CharacterEquipmentOptionId;
+        expression?: CharacterExpressionId;
+      }
     ) => {
       rig.root.visible = s.renderSettings.showCharacter;
-      const mappedPose = mapStudioPoseToCharacterPose(s.pose);
-      const walking = mappedPose === 'walk';
+      const activePoseId: CharacterStudioPoseId = s.inspectionLab?.stressTest
+        ? INSPECTION_STRESS_SEQUENCE[Math.floor(timeSec / 2.2) % INSPECTION_STRESS_SEQUENCE.length]
+        : overrides?.pose ?? s.pose;
+      const mappedPose = mapStudioPoseToCharacterPose(activePoseId);
       const isNpc = id !== 'investigator';
-      const eq = s.equipment;
-      const showTorch = eq === 'flashlight' || s.pose === 'flashlight_aim';
+      const eq = overrides?.equipment ?? s.equipment;
+      const expr = overrides?.expression ?? s.expression;
+      const showTorch = eq === 'flashlight' || activePoseId === 'flashlight_aim';
       const hasRightProp =
         showTorch ||
         eq === 'radio' ||
-        s.pose === 'radio_listen' ||
+        activePoseId === 'radio_listen' ||
         eq === 'evidence' ||
-        s.pose === 'evidence_hold' ||
+        activePoseId === 'evidence_hold' ||
         eq === 'camera' ||
-        s.pose === 'camera_frame' ||
+        activePoseId === 'camera_frame' ||
         eq === 'cassette' ||
         eq === 'compass' ||
         eq === 'tool' ||
-        s.pose === 'operate_tool';
+        activePoseId === 'operate_tool';
       const targets = isNpc
         ? computeNpcTargets({
             archetype: id,
             breathPhase: timeSec * 1.4,
             timeSec,
-            expression: s.expression,
+            expression: expr,
             isTalking: false,
             isEcho: id === 'operator',
-            emote: s.expression === 'fear' || s.expression === 'grief' ? 'shaken' : 'idle',
+            emote: expr === 'fear' || expr === 'grief' ? 'shaken' : 'idle',
             idleActivity: id === 'operator' ? 'echo_float' : 'stand',
             holdingProp: hasRightProp,
             flashlightOn: showTorch,
@@ -718,23 +819,23 @@ export const CharacterStudioViewport = forwardRef<
             stridePhase,
             breathPhase: timeSec * 1.35,
             flashlightOn: showTorch,
-            actualSpeedMps: s.pose === 'walk' && s.animationPlaying ? 1.85 : 0,
+            actualSpeedMps: activePoseId === 'walk' && s.animationPlaying ? 1.85 : 0,
             archetype: 'investigator',
             locomotionState: currentLoco,
-            expression: s.expression,
+            expression: expr,
             timeSec,
           });
 
       applyMotionTargetsToRig(rig, targets, dt, 'right', {
         showFlashlight: showTorch,
         flashlightOn: showTorch,
-        showRadio: eq === 'radio' || s.pose === 'radio_listen',
-        showEvidenceProp: eq === 'evidence' || s.pose === 'evidence_hold',
-        showCamera: eq === 'camera' || s.pose === 'camera_frame',
-        showNotebook: eq === 'notebook' || s.pose === 'notebook_read',
+        showRadio: eq === 'radio' || activePoseId === 'radio_listen',
+        showEvidenceProp: eq === 'evidence' || activePoseId === 'evidence_hold',
+        showCamera: eq === 'camera' || activePoseId === 'camera_frame',
+        showNotebook: eq === 'notebook' || activePoseId === 'notebook_read',
         showCassette: eq === 'cassette',
         showCompass: eq === 'compass',
-        showTool: eq === 'tool' || s.pose === 'operate_tool',
+        showTool: eq === 'tool' || activePoseId === 'operate_tool',
       });
       rig.root.rotation.y = 0;
       rig.contactShadow.visible = s.renderSettings.backgroundMode !== 'transparent';
@@ -802,17 +903,49 @@ export const CharacterStudioViewport = forwardRef<
         dt
       );
 
+      const modeNow = s.renderSettings.presentationMode;
+      const isCastMode = modeNow === 'cast_lineup';
+      const isMarenCmp = modeNow === 'maren_compare';
       if (primaryRigRef.current) {
-        animateRigInstance(primaryRigRef.current, s.characterId, dt, s);
+        const primaryId = isCastMode
+          ? CAST_LINEUP_IDS[0]
+          : isMarenCmp
+          ? 'maren'
+          : s.characterId;
+        const primaryOverrides = isCastMode
+          ? getDefaultStudioPresentation(primaryId)
+          : isMarenCmp
+          ? { ...getDefaultStudioPresentation('maren'), expression: s.expression }
+          : undefined;
+        animateRigInstance(primaryRigRef.current, primaryId, dt, s, primaryOverrides);
+        applyLayerIsolation(primaryRigRef.current, s.inspectionLab);
       }
       if (secondaryRigRef.current) {
-        const secondaryId: CharacterArchetypeId =
-          s.renderSettings.presentationMode === 'lineup'
-            ? s.characterId === 'voss'
-              ? 'investigator'
-              : 'voss'
-            : s.characterId;
-        animateRigInstance(secondaryRigRef.current, secondaryId, dt, s);
+        const secondaryId: CharacterArchetypeId = isMarenCmp
+          ? 'maren'
+          : modeNow === 'lineup'
+          ? s.characterId === 'voss'
+            ? 'investigator'
+            : 'voss'
+          : s.characterId;
+        const secondaryOverrides =
+          modeNow === 'lineup'
+            ? getDefaultStudioPresentation(secondaryId)
+            : isMarenCmp
+            ? { ...getDefaultStudioPresentation('maren'), expression: s.expression }
+            : undefined;
+        animateRigInstance(secondaryRigRef.current, secondaryId, dt, s, secondaryOverrides);
+        applyLayerIsolation(secondaryRigRef.current, s.inspectionLab);
+      }
+      for (const extra of extraAssetsRef.current) {
+        animateRigInstance(
+          extra.asset.rig,
+          extra.id,
+          dt,
+          s,
+          getDefaultStudioPresentation(extra.id)
+        );
+        applyLayerIsolation(extra.asset.rig, s.inspectionLab);
       }
 
       if (envSceneRef.current && envGroupRef.current?.visible) {
@@ -842,7 +975,8 @@ export const CharacterStudioViewport = forwardRef<
       const useComposer =
         Boolean(composerRef.current) &&
         s.renderSettings.depthOfField &&
-        s.renderSettings.backgroundMode !== 'transparent';
+        s.renderSettings.backgroundMode !== 'transparent' &&
+        !s.inspectionLab?.neutralAnatomy;
       if (useComposer && composerRef.current && bokehPassRef.current) {
         const uniforms = bokehPassRef.current.uniforms as Record<string, { value: number }>;
         if (uniforms.focus) uniforms.focus.value = s.renderSettings.dofFocus;
@@ -867,6 +1001,10 @@ export const CharacterStudioViewport = forwardRef<
       secondaryAssetRef.current?.dispose();
       secondaryAssetRef.current = null;
       secondaryRigRef.current = null;
+      for (const extra of extraAssetsRef.current) {
+        extra.asset.dispose();
+      }
+      extraAssetsRef.current = [];
       envSceneRef.current?.dispose();
       envSceneRef.current = null;
       cyc.geo.dispose();
@@ -912,34 +1050,56 @@ export const CharacterStudioViewport = forwardRef<
     secondaryAssetRef.current = null;
     secondaryRigRef.current = null;
 
+    for (const extra of extraAssetsRef.current) {
+      parent.remove(extra.asset.rig.root);
+      extra.asset.dispose();
+    }
+    extraAssetsRef.current = [];
+
     const mode = renderSettings.presentationMode;
+    const isCastLineup = mode === 'cast_lineup';
+    const isMarenCompare = mode === 'maren_compare';
+    const primaryId: CharacterArchetypeId = isCastLineup
+      ? CAST_LINEUP_IDS[0]
+      : isMarenCompare
+      ? 'maren'
+      : characterId;
     const primaryAsset = createUnifiedCharacterAsset({
-      archetype: characterId,
+      archetype: primaryId,
       year,
       mats,
       contactShadowTex: shadowTex,
-      isEcho: characterId === 'operator',
+      isEcho: primaryId === 'operator',
       castShadow: !isSoftRef.current,
-      quality: isSoftRef.current ? 'performance' : 'cinematic',
+      quality: isSoftRef.current ? 'performance' : isCastLineup ? 'balanced' : 'cinematic',
+      characterPrototype: isMarenCompare ? 'v2' : undefined,
     });
     const primary = primaryAsset.rig;
-    primary.root.position.set(mode === 'solo' ? 0 : -0.46, 0, 0);
+    primary.root.position.set(isCastLineup ? CAST_LINEUP_X[0] : mode === 'solo' ? 0 : -0.46, 0, 0);
     parent.add(primary.root);
     primaryAssetRef.current = primaryAsset;
     primaryRigRef.current = primary;
-    void tryUpgradeCharacterAssetWithGltf(primaryAsset, {
-      castShadow: !isSoftRef.current,
-      isCancelled: () => cancelled,
-      onAttached: (inst) => {
-        inst.scene.position.copy(primary.root.position);
-        parent.add(inst.scene);
-      },
-    });
+    if (!isCastLineup && !isMarenCompare) {
+      void tryUpgradeCharacterAssetWithGltf(primaryAsset, {
+        castShadow: !isSoftRef.current,
+        isCancelled: () => cancelled,
+        onAttached: (inst) => {
+          inst.scene.position.copy(primary.root.position);
+          parent.add(inst.scene);
+        },
+      });
+    }
 
-    if (mode === 'lineup' || mode === 'quality_compare') {
-      const secondId: CharacterArchetypeId =
-        mode === 'lineup' ? (characterId === 'voss' ? 'investigator' : 'voss') : characterId;
-      const secondQuality = mode === 'quality_compare' ? 'performance' : isSoftRef.current ? 'performance' : 'cinematic';
+    if (mode === 'lineup' || mode === 'quality_compare' || isMarenCompare) {
+      const secondId: CharacterArchetypeId = isMarenCompare
+        ? 'maren'
+        : mode === 'lineup'
+        ? characterId === 'voss'
+          ? 'investigator'
+          : 'voss'
+        : characterId;
+      const secondQuality =
+        mode === 'quality_compare' ? 'performance' : isSoftRef.current ? 'performance' : 'cinematic';
       const secondaryAsset = createUnifiedCharacterAsset({
         archetype: secondId,
         year,
@@ -948,12 +1108,29 @@ export const CharacterStudioViewport = forwardRef<
         isEcho: secondId === 'operator',
         castShadow: !isSoftRef.current,
         quality: secondQuality,
+        characterPrototype: isMarenCompare ? 'v3_maren_prototype' : undefined,
       });
       const secondary = secondaryAsset.rig;
       secondary.root.position.set(0.46, 0, 0);
       parent.add(secondary.root);
       secondaryAssetRef.current = secondaryAsset;
       secondaryRigRef.current = secondary;
+    } else if (isCastLineup) {
+      for (let i = 1; i < CAST_LINEUP_IDS.length; i += 1) {
+        const cid = CAST_LINEUP_IDS[i];
+        const extraAsset = createUnifiedCharacterAsset({
+          archetype: cid,
+          year,
+          mats,
+          contactShadowTex: shadowTex,
+          isEcho: false,
+          castShadow: !isSoftRef.current,
+          quality: isSoftRef.current ? 'performance' : 'balanced',
+        });
+        extraAsset.rig.root.position.set(CAST_LINEUP_X[i], 0, 0);
+        parent.add(extraAsset.rig.root);
+        extraAssetsRef.current.push({ id: cid, asset: extraAsset });
+      }
     }
 
     // Apply current wireframe / roughness / shadow strength immediately
@@ -969,6 +1146,17 @@ export const CharacterStudioViewport = forwardRef<
       renderSettings.roughnessScale,
       renderSettings.contactShadowStrength
     );
+    for (const extra of extraAssetsRef.current) {
+      applyMaterialTuning(
+        extra.asset.rig,
+        renderSettings.wireframeOverlay,
+        renderSettings.roughnessScale,
+        renderSettings.contactShadowStrength
+      );
+      applyLayerIsolation(extra.asset.rig, inspectionLab);
+    }
+    applyLayerIsolation(primaryRigRef.current, inspectionLab);
+    applyLayerIsolation(secondaryRigRef.current, inspectionLab);
 
     // Auto-frame new subject bounds smoothly so heads/feet/equipment are never cropped
     frameCameraToBounds(cameraPresetId, false);
@@ -1021,12 +1209,34 @@ export const CharacterStudioViewport = forwardRef<
       lights.key.shadow.map = null;
     }
 
+    const isNeutralLab = Boolean(inspectionLab?.neutralAnatomy);
     const bgMode = renderSettings.backgroundMode;
     const showBg = renderSettings.showBackground && bgMode !== 'transparent';
-    const wantPedestal = showBg && bgMode !== 'environment' && renderSettings.showPedestal;
-    const wantCyc = showBg && bgMode !== 'environment' && renderSettings.seamlessStudioBg;
+    const wantPedestal = !isNeutralLab && showBg && bgMode !== 'environment' && renderSettings.showPedestal;
+    const wantCyc = !isNeutralLab && showBg && bgMode !== 'environment' && renderSettings.seamlessStudioBg;
 
-    if (bgMode === 'transparent' || !showBg) {
+    if (isNeutralLab) {
+      // Neutral flat anatomy calibration lighting (zero mood tint, zero fog, zero pedestal distraction)
+      lights.key.color.setHex(0xffffff);
+      lights.key.intensity = 1.65;
+      lights.key.position.set(2.2, 2.8, 3.2);
+      lights.fill.color.setHex(0xf2f4f8);
+      lights.fill.intensity = 1.05;
+      lights.fill.position.set(-2.6, 1.8, 2.2);
+      lights.rim.color.setHex(0xe8eef5);
+      lights.rim.intensity = 0.72;
+      lights.rim.position.set(-1.5, 2.2, -2.8);
+      lights.hemi.color.setHex(0xf4f6f9);
+      lights.hemi.groundColor.setHex(0x6e737b);
+      lights.hemi.intensity = 0.9;
+      scene.environmentIntensity = 0.45;
+      renderer.toneMappingExposure = 1.0;
+      scene.background = new THREE.Color(0x5f6875);
+      scene.fog = null;
+      if (plinth) plinth.visible = false;
+      if (cyc) cyc.group.visible = false;
+      if (envGroup) envGroup.visible = false;
+    } else if (bgMode === 'transparent' || !showBg) {
       scene.background = null;
       scene.fog = null;
       renderer.setClearColor(0x000000, 0);
@@ -1082,6 +1292,8 @@ export const CharacterStudioViewport = forwardRef<
       if (envGroup) envGroup.visible = false;
     }
 
+    const shadingMode: InspectionShadingMode = inspectionLab?.shadingMode ?? 'pbr';
+    const matFilter: InspectionMaterialFilter = inspectionLab?.materialFilter ?? 'all';
     applyMaterialTuning(
       primaryRigRef.current,
       renderSettings.wireframeOverlay,
@@ -1094,7 +1306,92 @@ export const CharacterStudioViewport = forwardRef<
       renderSettings.roughnessScale,
       renderSettings.contactShadowStrength
     );
-  }, [lightingPresetId, renderSettings, year]);
+    if (primaryRigRef.current) {
+      applyInspectionShadingMode(
+        primaryRigRef.current,
+        shadingMode,
+        matFilter,
+        renderSettings.roughnessScale,
+        renderSettings.wireframeOverlay
+      );
+    }
+    if (secondaryRigRef.current) {
+      applyInspectionShadingMode(
+        secondaryRigRef.current,
+        shadingMode,
+        matFilter,
+        renderSettings.roughnessScale,
+        renderSettings.wireframeOverlay
+      );
+    }
+    for (const extra of extraAssetsRef.current) {
+      applyMaterialTuning(
+        extra.asset.rig,
+        renderSettings.wireframeOverlay,
+        renderSettings.roughnessScale,
+        renderSettings.contactShadowStrength
+      );
+      applyInspectionShadingMode(
+        extra.asset.rig,
+        shadingMode,
+        matFilter,
+        renderSettings.roughnessScale,
+        renderSettings.wireframeOverlay
+      );
+      applyLayerIsolation(extra.asset.rig, inspectionLab);
+    }
+    applyLayerIsolation(primaryRigRef.current, inspectionLab);
+    applyLayerIsolation(secondaryRigRef.current, inspectionLab);
+  }, [lightingPresetId, renderSettings, year, inspectionLab]);
+
+  // 3b. Manage dev-only Inspection Lab 3D debug overlays (skeleton, facial landmarks, socket gizmos)
+  useEffect(() => {
+    const scene = sceneRef.current;
+    const primary = primaryRigRef.current;
+    const overlays = debugOverlaysRef.current;
+
+    if (overlays.skeletonHelper) {
+      scene?.remove(overlays.skeletonHelper);
+      overlays.skeletonHelper.dispose();
+      overlays.skeletonHelper = null;
+    }
+    if (overlays.landmarksGroup) {
+      overlays.landmarksGroup.parent?.remove(overlays.landmarksGroup);
+      overlays.landmarksGroup.traverse((c) => {
+        if (c instanceof THREE.Mesh) {
+          c.geometry.dispose();
+          if (c.material instanceof THREE.Material) c.material.dispose();
+        }
+      });
+      overlays.landmarksGroup = null;
+    }
+    if (overlays.socketGizmos.length > 0) {
+      for (const g of overlays.socketGizmos) {
+        g.parent?.remove(g);
+        if (g instanceof THREE.AxesHelper) g.dispose();
+      }
+      overlays.socketGizmos = [];
+    }
+
+    if (!scene || !primary || !inspectionLab) return;
+
+    if (inspectionLab.showSkeleton && primary.skinnedHandle?.rootGroup) {
+      const skel = new THREE.SkeletonHelper(primary.skinnedHandle.rootGroup);
+      skel.name = 'inspection_skeleton_helper';
+      scene.add(skel);
+      overlays.skeletonHelper = skel;
+    }
+    if (inspectionLab.showLandmarks) {
+      overlays.landmarksGroup = buildFacialLandmarkMarkers(primary);
+    }
+    if (inspectionLab.showSockets) {
+      overlays.socketGizmos = buildInspectionSocketGizmos(primary);
+    }
+
+    return () => {
+      disposeInspectionDebugMaterials(primary);
+    };
+  }, [inspectionLab, characterId, year, renderSettings.presentationMode]);
 
   // 4. Re-frame cleanly using live Box3 bounds whenever cameraPresetId changes
   useEffect(() => {

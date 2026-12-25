@@ -9,17 +9,34 @@ import {
   type CharacterArchetypeId,
   type CharacterRig3D,
 } from '../characters/characterRig';
+import {
+  CHARACTER_GLTF_PROVENANCE_REGISTRY,
+  CHARACTER_GLTF_VALIDATION_BUDGETS,
+  validateGltfCharacterAsset,
+  type CharacterAssetProvenance,
+  type CharacterAssetValidationReport,
+} from '../characters/characterAssetValidator';
 import type { LocomotionStateId } from './locomotionBlender';
 
+export {
+  CHARACTER_GLTF_PROVENANCE_REGISTRY,
+  CHARACTER_GLTF_VALIDATION_BUDGETS,
+  validateGltfCharacterAsset,
+  type CharacterAssetProvenance,
+  type CharacterAssetValidationReport,
+};
+
 /**
- * Optional glTF Skeletal Animation Adapter (v1.48.3 — Character Studio).
+ * Optional glTF Skeletal Animation Adapter (v1.48.3 / Renaissance 2.0).
  *
  * Notice: Blender CLI tooling is NOT available in the current runtime environment, so
- * `CHARACTER_GLTF_ASSET_MAP` stays empty by default (zero failed network fetches / 404s)
- * and the procedural `CharacterRig3D` pipeline remains the live authoritative fallback.
+ * `CHARACTER_GLTF_ASSET_MAP` stays strictly EMPTY (zero failed network fetches / 404s,
+ * zero fabricated model files) and the procedural `CharacterRig3D` pipeline remains the
+ * reliable authoritative fallback.
  *
- * When original Blender-exported `.glb/.gltf` character rigs are hosted and registered
- * in `CHARACTER_GLTF_ASSET_MAP`, this adapter loads them via `GLTFLoader`, binds a
+ * When original sculpted `.glb/.gltf` character rigs are hosted and registered with a
+ * matching entry in `CHARACTER_GLTF_PROVENANCE_REGISTRY`, this adapter loads them via
+ * `GLTFLoader`, runs the 10-point validator (`validateGltfCharacterAsset`), binds a
  * `THREE.AnimationMixer`, and crossfades skeletal clips directly from the shared
  * `LocomotionStateId` state machine.
  */
@@ -74,6 +91,7 @@ export interface GltfCharacterInstance {
   actions: Map<string, THREE.AnimationAction>;
   clipNames: string[];
   activeClip: string | null;
+  validationReport: CharacterAssetValidationReport;
   sockets: {
     rightHand: THREE.Object3D | null;
     leftHand: THREE.Object3D | null;
@@ -86,11 +104,17 @@ export interface GltfCharacterInstance {
 /**
  * Attempts to load an optional registered glTF skeletal rig for an archetype.
  * Returns `null` immediately when no asset URL is registered (zero network 404s)
- * or gracefully falls back to `null` if loading fails.
+ * or gracefully falls back to `null` if loading or production validation fails.
  */
 export async function loadOptionalGltfCharacter(
   archetype: CharacterArchetypeId,
-  options: { assetMap?: Partial<Record<CharacterArchetypeId, string>>; castShadow?: boolean } = {}
+  options: {
+    assetMap?: Partial<Record<CharacterArchetypeId, string>>;
+    castShadow?: boolean;
+    tier?: GraphicsPreset;
+    provenance?: CharacterAssetProvenance | null;
+    requireValidationPass?: boolean;
+  } = {}
 ): Promise<GltfCharacterInstance | null> {
   const map = options.assetMap ?? CHARACTER_GLTF_ASSET_MAP;
   const url = map[archetype];
@@ -100,6 +124,25 @@ export async function loadOptionalGltfCharacter(
   try {
     const gltf = await loader.loadAsync(url);
     const root = gltf.scene;
+    const validationReport = validateGltfCharacterAsset({
+      archetype,
+      scene: root,
+      animations: gltf.animations ?? [],
+      tier: options.tier ?? 'balanced',
+      provenance: options.provenance,
+    });
+    if (options.requireValidationPass !== false && !validationReport.approvedForProduction) {
+      root.traverse((obj) => {
+        const mesh = obj as THREE.Mesh;
+        if (mesh.isMesh) {
+          mesh.geometry?.dispose();
+          if (Array.isArray(mesh.material)) mesh.material.forEach((m) => m.dispose());
+          else mesh.material?.dispose();
+        }
+      });
+      return null;
+    }
+
     root.traverse((obj) => {
       const mesh = obj as THREE.Mesh;
       if (mesh.isMesh) {
@@ -133,8 +176,8 @@ export async function loadOptionalGltfCharacter(
     };
 
     const sockets = {
-      rightHand: findBone(['righthand', 'hand_r', 'hand.r']),
-      leftHand: findBone(['lefthand', 'hand_l', 'hand.l']),
+      rightHand: findBone(['righthand', 'hand_r', 'hand.r', 'right_hand_socket']),
+      leftHand: findBone(['lefthand', 'hand_l', 'hand.l', 'left_hand_socket']),
       head: findBone(['head']),
     };
 
@@ -182,6 +225,7 @@ export async function loadOptionalGltfCharacter(
       get activeClip() {
         return activeClip;
       },
+      validationReport,
       sockets,
       update,
       dispose,
@@ -217,6 +261,8 @@ export interface CharacterAssetRequest {
   castShadow?: boolean;
   /** Strictly for before/after QA comparison against legacy segmented rigs. */
   forceProcedural?: boolean;
+  /** Renaissance 2.0 prototype override (`v2` vs `v3_maren_prototype`). */
+  characterPrototype?: 'v2' | 'v3_maren_prototype';
   /** Optional runtime overrides for age, physique, limbLength, posture & shoulder slope. */
   proportionOverrides?: Partial<CharacterProportionProfile>;
 }
@@ -242,7 +288,7 @@ export interface UnifiedCharacterAssetHandle {
     tier: GraphicsPreset;
     isEcho: boolean;
     usesPbrMaps: boolean;
-    anatomyProfile: 'sculptural_v2' | 'baseline_skinned' | 'legacy_procedural';
+    anatomyProfile: 'renaissance_v3' | 'sculptural_v2' | 'baseline_skinned' | 'legacy_procedural';
   };
   /** Updates optional glTF mixer when active (procedural motion remains driven by locomotionBlender). */
   updateGltf: (stateId: LocomotionStateId, dt: number, speedScale?: number) => void;
@@ -269,6 +315,7 @@ export function createUnifiedCharacterAsset(
     castShadow: req.castShadow ?? true,
     quality,
     forceProcedural: req.forceProcedural,
+    characterPrototype: req.characterPrototype,
     proportionOverrides: req.proportionOverrides,
   });
 
@@ -375,6 +422,7 @@ export async function tryUpgradeCharacterAssetWithGltf(
   const inst = await loadOptionalGltfCharacter(handle.archetype, {
     assetMap: options.assetMap,
     castShadow: options.castShadow,
+    tier: handle.quality,
   });
   if (!inst) return false;
   if (options.isCancelled?.()) {

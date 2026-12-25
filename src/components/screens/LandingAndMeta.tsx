@@ -216,6 +216,7 @@ export function LandingScreen({
   onOpenSignalRunTeaser,
   onOpenBreakMode,
   onOpenFullArcade,
+  onOpenMediaStudio,
 }: {
   state: GameState;
   hasSave: boolean;
@@ -240,6 +241,7 @@ export function LandingScreen({
   onOpenSignalRunTeaser?: () => void;
   onOpenBreakMode?: () => void;
   onOpenFullArcade?: () => void;
+  onOpenMediaStudio?: () => void;
 }) {
   const { t } = useLanguage();
   const ep = EPISODES[state.currentEpisodeIndex] ?? EPISODES[0];
@@ -1190,8 +1192,8 @@ export function LandingScreen({
                 );
               })}
 
-              {/* Ending Gallery link */}
-              <div className="flex items-center justify-between px-3.5 pt-1 font-mono text-[10px] tracking-[0.12em] text-[#a9bbd0] uppercase">
+              {/* Ending Gallery & Media Studio links */}
+              <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-3.5 pt-1 font-mono text-[10px] tracking-[0.12em] text-[#a9bbd0] uppercase">
                 <button
                   type="button"
                   onClick={onOpenGallery}
@@ -1199,6 +1201,15 @@ export function LandingScreen({
                 >
                   {t.landing.endingGallery || 'Ending Gallery'} ({state.unlockedEndings.length}/{ENDINGS.length})
                 </button>
+                {onOpenMediaStudio && (
+                  <button
+                    type="button"
+                    onClick={onOpenMediaStudio}
+                    className="inline-flex min-h-[30px] items-center underline-offset-4 text-[#f2cb7e] hover:text-[#fde6a8] hover:underline"
+                  >
+                    Media Studio
+                  </button>
+                )}
                 {onOpenGlobalMap && !isDesktopCabinetViewport && (
                   <span className="truncate text-[9px] text-[#7fa4b8]">
                     {topRelayNode

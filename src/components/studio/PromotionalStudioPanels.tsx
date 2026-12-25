@@ -33,6 +33,7 @@ import {
   ENVIRONMENT_FLYTHROUGH_PATHS,
   getAvailableStudioCharacters,
   getAvailableStudioEnvironments,
+  getDefaultStudioPresentation,
   resolveStudioExportFormat,
   SHOWCASE_TEMPLATES,
   STUDIO_EXPORT_FORMATS,
@@ -61,8 +62,13 @@ import {
 } from '../../utils/studioExport';
 import {
   CharacterStudioViewport,
+  type CharacterInspectionLabState,
   type CharacterStudioViewportHandle,
 } from './CharacterStudioViewport';
+import type {
+  InspectionMaterialFilter,
+  InspectionShadingMode,
+} from '../../assets/3d/characters/flagshipCharacterMaster';
 import {
   EnvironmentStudioViewport,
   type EnvironmentStudioViewportHandle,
@@ -151,8 +157,12 @@ export const PromotionalStudioPanels: React.FC<PromotionalStudioPanelsProps> = (
   // Character Studio state
   const [characterId, setCharacterId] = useState<CharacterArchetypeId>('investigator');
   const [charYear, setCharYear] = useState<YearKey>(1986);
-  const [charPose, setCharPose] = useState<CharacterStudioPoseId>('idle');
-  const [charEquipment, setCharEquipment] = useState<CharacterEquipmentOptionId>('flashlight');
+  const [charPose, setCharPose] = useState<CharacterStudioPoseId>(
+    () => getDefaultStudioPresentation('investigator').pose
+  );
+  const [charEquipment, setCharEquipment] = useState<CharacterEquipmentOptionId>(
+    () => getDefaultStudioPresentation('investigator').equipment
+  );
   const [charExpression, setCharExpression] = useState<CharacterExpressionId>('neutral');
   const [charLighting, setCharLighting] = useState<StudioLightingPresetId>('hero_lighting');
   const [charCamera, setCharCamera] = useState<CharacterCameraPresetId>('three_quarter');
@@ -166,7 +176,23 @@ export const PromotionalStudioPanels: React.FC<PromotionalStudioPanelsProps> = (
     vertices: number;
     triangles: number;
     meshes?: number;
+    skinnedMeshes?: number;
+    uniqueMaterials?: number;
+    buildTimeMs?: number;
   } | null>(null);
+  const [inspectionLab, setInspectionLab] = useState<CharacterInspectionLabState>({
+    neutralAnatomy: false,
+    shadingMode: 'pbr',
+    materialFilter: 'all',
+    showSkeleton: false,
+    showLandmarks: false,
+    showSockets: false,
+    stressTest: false,
+    hideHeadwear: false,
+    hideEquipment: false,
+    hideOuterCoat: false,
+    hideScarf: false,
+  });
 
   // Environment Studio state
   const initialEnv = useMemo(
@@ -789,6 +815,7 @@ export const PromotionalStudioPanels: React.FC<PromotionalStudioPanelsProps> = (
             turntableSpeed={turntableSpeed}
             animationPlaying={animationPlaying}
             renderSettings={renderSettings}
+            inspectionLab={inspectionLab}
           />
           {!hideControls && (
             <div className="pointer-events-none absolute left-3 top-3 flex max-w-[78%] flex-wrap items-center gap-x-2 gap-y-0.5 bg-[#070c14]/90 px-2.5 py-1 border border-white/12 font-mono text-[10px] text-slate-200">
@@ -861,7 +888,12 @@ export const PromotionalStudioPanels: React.FC<PromotionalStudioPanelsProps> = (
                     key={c.id}
                     type="button"
                     disabled={!c.unlocked}
-                    onClick={() => setCharacterId(c.id)}
+                    onClick={() => {
+                      const def = getDefaultStudioPresentation(c.id);
+                      setCharacterId(c.id);
+                      setCharPose(def.pose);
+                      setCharEquipment(def.equipment);
+                    }}
                     title={c.lockReason || c.role}
                     className={`flex items-center justify-between gap-1 border px-2 py-1.5 text-left font-mono text-[10px] transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-amber-400 ${
                       !c.unlocked
@@ -891,7 +923,9 @@ export const PromotionalStudioPanels: React.FC<PromotionalStudioPanelsProps> = (
               {rigStats && (
                 <p className="font-mono text-[9px] text-slate-400">
                   {rigLabel}
-                  {rigStats.meshes ? ` · ${rigStats.meshes} meshes` : ''} ·{' '}
+                  {rigStats.meshes ? ` · ${rigStats.meshes} meshes` : ''}
+                  {rigStats.skinnedMeshes ? ` (${rigStats.skinnedMeshes} skinned)` : ''}
+                  {rigStats.uniqueMaterials ? ` · ${rigStats.uniqueMaterials} mats` : ''} ·{' '}
                   {rigStats.vertices.toLocaleString()} verts ·{' '}
                   {rigStats.triangles.toLocaleString()} tris
                 </p>
@@ -904,18 +938,29 @@ export const PromotionalStudioPanels: React.FC<PromotionalStudioPanelsProps> = (
               meta={renderSettings.presentationMode.replace('_', ' ')}
               defaultOpen
             >
-              <div className="grid grid-cols-3 gap-1.5">
+              <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">
                 {(
                   [
                     ['solo', 'Solo'],
                     ['lineup', 'Lineup'],
+                    ['cast_lineup', 'Cast 4'],
+                    ['maren_compare', 'Maren v2/v3'],
                     ['quality_compare', 'Quality'],
                   ] as Array<[CharacterPresentationMode, string]>
                 ).map(([mode, label]) => (
                   <button
                     key={mode}
                     type="button"
-                    onClick={() => patchRender('presentationMode', mode)}
+                    onClick={() => {
+                      patchRender('presentationMode', mode);
+                      if (mode === 'maren_compare') {
+                        const def = getDefaultStudioPresentation('maren');
+                        setCharacterId('maren');
+                        setCharPose(def.pose);
+                        setCharEquipment(def.equipment);
+                        setCharExpression('neutral');
+                      }
+                    }}
                     className={controlBtn(renderSettings.presentationMode === mode)}
                   >
                     {label}
@@ -925,6 +970,16 @@ export const PromotionalStudioPanels: React.FC<PromotionalStudioPanelsProps> = (
               {renderSettings.presentationMode === 'lineup' && (
                 <p className="text-[10px] text-slate-400">
                   Side-by-side scale check: Investigator &amp; Inspector H. Voss.
+                </p>
+              )}
+              {renderSettings.presentationMode === 'cast_lineup' && (
+                <p className="text-[10px] text-slate-400">
+                  4-character spoiler-safe lineup with character-specific poses &amp; props.
+                </p>
+              )}
+              {renderSettings.presentationMode === 'maren_compare' && (
+                <p className="text-[10px] text-slate-400">
+                  Left: Maren v2 (sphere head) · Right: Maren v3 (indexed topology, ribbon hair, separate coat &amp; scarf).
                 </p>
               )}
               {renderSettings.presentationMode === 'quality_compare' && (
@@ -1205,6 +1260,173 @@ export const PromotionalStudioPanels: React.FC<PromotionalStudioPanelsProps> = (
                       }
                     }}
                     className={controlBtn(renderSettings.backgroundMode === mode)}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </InspectorSection>
+
+            {/* 8b. Inspection Lab (Dev) */}
+            <InspectorSection
+              title="Inspection Lab (Dev)"
+              meta={inspectionLab.neutralAnatomy ? 'Neutral' : inspectionLab.shadingMode}
+            >
+              <div className="flex flex-wrap gap-1.5">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setInspectionLab((s) => ({ ...s, neutralAnatomy: !s.neutralAnatomy }))
+                  }
+                  className={controlBtn(inspectionLab.neutralAnatomy)}
+                >
+                  Neutral Anatomy
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setInspectionLab((s) => ({ ...s, showSkeleton: !s.showSkeleton }))
+                  }
+                  className={controlBtn(inspectionLab.showSkeleton)}
+                >
+                  Skeleton
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setInspectionLab((s) => ({ ...s, showLandmarks: !s.showLandmarks }))
+                  }
+                  className={controlBtn(inspectionLab.showLandmarks)}
+                >
+                  Landmarks
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setInspectionLab((s) => ({ ...s, showSockets: !s.showSockets }))
+                  }
+                  className={controlBtn(inspectionLab.showSockets)}
+                >
+                  Sockets
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setInspectionLab((s) => ({ ...s, stressTest: !s.stressTest }))
+                  }
+                  className={controlBtn(inspectionLab.stressTest)}
+                >
+                  Stress Test
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setInspectionLab((s) => ({ ...s, hideHeadwear: !s.hideHeadwear }))
+                  }
+                  className={controlBtn(Boolean(inspectionLab.hideHeadwear))}
+                >
+                  Hide Hat
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setInspectionLab((s) => ({ ...s, hideEquipment: !s.hideEquipment }))
+                  }
+                  className={controlBtn(Boolean(inspectionLab.hideEquipment))}
+                >
+                  Hide Gear
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setInspectionLab((s) => ({ ...s, hideOuterCoat: !s.hideOuterCoat }))
+                  }
+                  className={controlBtn(Boolean(inspectionLab.hideOuterCoat))}
+                >
+                  Hide Coat
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setInspectionLab((s) => ({ ...s, hideScarf: !s.hideScarf }))
+                  }
+                  className={controlBtn(Boolean(inspectionLab.hideScarf))}
+                >
+                  Hide Scarf
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCharExpression('neutral')}
+                  className={controlBtn(charExpression === 'neutral')}
+                >
+                  Neutral Expr
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCharCamera('turnaround_front')}
+                  className={controlBtn(charCamera === 'turnaround_front')}
+                >
+                  Front
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCharCamera('turnaround_side')}
+                  className={controlBtn(charCamera === 'turnaround_side')}
+                >
+                  Side Profile
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCharCamera('three_quarter')}
+                  className={controlBtn(charCamera === 'three_quarter')}
+                >
+                  3/4 View
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCharCamera('close_up')}
+                  className={controlBtn(charCamera === 'close_up')}
+                >
+                  Close-Up
+                </button>
+              </div>
+              <label className="block text-[10px] font-mono text-slate-400">
+                Shading View
+                <select
+                  value={inspectionLab.shadingMode}
+                  onChange={(e) =>
+                    setInspectionLab((s) => ({
+                      ...s,
+                      shadingMode: e.target.value as InspectionShadingMode,
+                    }))
+                  }
+                  className="mt-1 w-full border border-white/15 bg-[#0d1522] px-2 py-1 text-[11px] text-slate-100"
+                >
+                  <option value="pbr">Final PBR</option>
+                  <option value="albedo">Albedo Only</option>
+                  <option value="wireframe">Wireframe</option>
+                  <option value="silhouette">Silhouette</option>
+                  <option value="skin_weights">Skin Weights Heatmap</option>
+                  <option value="roughness">Roughness Map</option>
+                </select>
+              </label>
+              <div className="grid grid-cols-5 gap-1">
+                {(
+                  [
+                    ['all', 'All'],
+                    ['skin', 'Skin'],
+                    ['cloth', 'Cloth'],
+                    ['leather', 'Lthr'],
+                    ['metal', 'Mtl'],
+                  ] as Array<[InspectionMaterialFilter, string]>
+                ).map(([filterId, label]) => (
+                  <button
+                    key={filterId}
+                    type="button"
+                    onClick={() =>
+                      setInspectionLab((s) => ({ ...s, materialFilter: filterId }))
+                    }
+                    className={`${controlBtn(inspectionLab.materialFilter === filterId)} px-1 text-[9px]`}
                   >
                     {label}
                   </button>

@@ -34,6 +34,7 @@ interface SharedCharacterTextureSet {
   leatherNormal: THREE.CanvasTexture | null;
   hairRoughness: THREE.CanvasTexture | null;
   hairNormal: THREE.CanvasTexture | null;
+  skinAlbedo: THREE.CanvasTexture | null;
   skinRoughness: THREE.CanvasTexture | null;
   skinNormal: THREE.CanvasTexture | null;
   irisTexture: THREE.CanvasTexture | null;
@@ -90,6 +91,7 @@ export function getSharedCharacterTextures(): SharedCharacterTextureSet {
     leatherNormal: null,
     hairRoughness: null,
     hairNormal: null,
+    skinAlbedo: null,
     skinRoughness: null,
     skinNormal: null,
     irisTexture: null,
@@ -285,6 +287,39 @@ export function getSharedCharacterTextures(): SharedCharacterTextureSet {
     empty.skinNormal = finalizeTexture(sN[0], 2, 2, false);
   }
 
+  // 5b. Subtle facial tonal albedo map (warm blush zones, cool undereye/temple shading)
+  const sA = makeCanvas(128);
+  if (sA) {
+    const [canvas, ctx] = sA;
+    ctx.fillStyle = '#f2ece8';
+    ctx.fillRect(0, 0, 128, 128);
+    // Warm subtle blush across mid-face cheeks & nose band
+    const cheekL = ctx.createRadialGradient(44, 68, 2, 44, 68, 22);
+    cheekL.addColorStop(0, 'rgba(220, 165, 148, 0.36)');
+    cheekL.addColorStop(1, 'rgba(242, 236, 232, 0)');
+    ctx.fillStyle = cheekL;
+    ctx.fillRect(0, 0, 128, 128);
+    const cheekR = ctx.createRadialGradient(84, 68, 2, 84, 68, 22);
+    cheekR.addColorStop(0, 'rgba(220, 165, 148, 0.36)');
+    cheekR.addColorStop(1, 'rgba(242, 236, 232, 0)');
+    ctx.fillStyle = cheekR;
+    ctx.fillRect(0, 0, 128, 128);
+    // Cooler muted tone along temples & lower orbital shadows
+    const eyeBand = ctx.createLinearGradient(0, 42, 0, 62);
+    eyeBand.addColorStop(0, 'rgba(182, 176, 186, 0.0)');
+    eyeBand.addColorStop(0.5, 'rgba(168, 160, 170, 0.22)');
+    eyeBand.addColorStop(1, 'rgba(182, 176, 186, 0.0)');
+    ctx.fillStyle = eyeBand;
+    ctx.fillRect(0, 38, 128, 28);
+    // Subtle chin/jaw shading floor
+    const jawShade = ctx.createLinearGradient(0, 88, 0, 128);
+    jawShade.addColorStop(0, 'rgba(195, 182, 176, 0.0)');
+    jawShade.addColorStop(1, 'rgba(176, 162, 156, 0.28)');
+    ctx.fillStyle = jawShade;
+    ctx.fillRect(0, 88, 128, 40);
+    empty.skinAlbedo = finalizeTexture(canvas, 1, 1, true);
+  }
+
   // 6. Stylized human radial iris texture (limbal ring, radial fibers, centered pupil)
   const iris = makeCanvas(64);
   if (iris) {
@@ -359,23 +394,49 @@ export function createCharacterPbrMaterials(
   const accentColor = new THREE.Color(spec.coatHex).multiplyScalar(0.74);
   const sheenColor = new THREE.Color(spec.coatSheenHex);
 
-  const wetRough = Math.max(0.64, 0.85 - spec.garmentWear * 0.14);
+  const fabric = spec.fabricType ?? 'wool';
+  const fabricCfg = (() => {
+    switch (fabric) {
+      case 'cotton':
+        return { rough: 0.93, sheen: 0.24, sheenRough: 0.88, normalScale: 0.16, clearcoat: 0 };
+      case 'waxed_cotton':
+        return { rough: 0.78, sheen: 0.22, sheenRough: 0.68, normalScale: 0.22, clearcoat: 0.05 };
+      case 'nylon_parka':
+        return { rough: 0.72, sheen: 0.28, sheenRough: 0.62, normalScale: 0.18, clearcoat: 0.06 };
+      case 'leather_apron':
+        return { rough: 0.76, sheen: 0.18, sheenRough: 0.72, normalScale: 0.3, clearcoat: 0.02 };
+      case 'spectral':
+        return { rough: 0.62, sheen: 0.0, sheenRough: 0.7, normalScale: 0.14, clearcoat: 0 };
+      case 'wool':
+      default:
+        return {
+          rough: Math.max(0.86, 0.94 - spec.garmentWear * 0.14),
+          sheen: 0.42,
+          sheenRough: 0.78,
+          normalScale: isCinematic ? 0.32 : 0.26,
+          clearcoat: spec.garmentWear >= 0.42 ? 0.04 : 0,
+        };
+    }
+  })();
+  const wetRough = fabricCfg.rough;
 
   const coatMat = track(
     new THREE.MeshPhysicalMaterial({
+      name: fabric === 'wool' ? 'coat_wool' : `coat_${fabric}`,
       color: coatColor,
       map: tex?.woolAlbedo ?? null,
       roughnessMap: tex?.woolRoughness ?? null,
       normalMap: useNormals ? (tex?.woolNormal ?? null) : null,
-      normalScale: new THREE.Vector2(isCinematic ? 0.24 : 0.18, isCinematic ? 0.24 : 0.18),
+      normalScale: new THREE.Vector2(fabricCfg.normalScale, fabricCfg.normalScale),
       roughness: wetRough,
-      metalness: 0.04,
-      sheen: useSheen ? 0.65 : 0,
-      sheenRoughness: 0.64,
+      metalness: fabric === 'nylon_parka' ? 0.04 : 0.0,
+      sheen: useSheen ? fabricCfg.sheen : 0,
+      sheenRoughness: fabricCfg.sheenRough,
       sheenColor,
-      clearcoat: useSheen && spec.garmentWear >= 0.34 ? 0.22 : 0,
-      clearcoatRoughness: 0.4,
-      envMapIntensity: isEcho ? 1.25 : 1.02,
+      // Eliminate plastic vinyl clearcoat on wool coats; whisper damp tint only on heavy wet wear / waxed cotton / parka
+      clearcoat: useSheen ? fabricCfg.clearcoat : 0,
+      clearcoatRoughness: fabric === 'waxed_cotton' || fabric === 'nylon_parka' ? 0.64 : 0.76,
+      envMapIntensity: isEcho ? 1.2 : fabric === 'nylon_parka' ? 0.78 : 0.65,
       flatShading: false,
       transparent: isEcho,
       opacity: isEcho ? 0.74 : 1,
@@ -386,16 +447,18 @@ export function createCharacterPbrMaterials(
 
   const coatAccentMat = track(
     new THREE.MeshPhysicalMaterial({
+      name: 'coat_accent',
       color: accentColor,
       map: tex?.woolAlbedo ?? null,
       roughnessMap: tex?.woolRoughness ?? null,
       normalMap: useNormals ? (tex?.woolNormal ?? null) : null,
-      normalScale: new THREE.Vector2(0.16, 0.16),
-      roughness: Math.max(0.62, wetRough - 0.05),
-      metalness: 0.07,
-      sheen: useSheen ? 0.38 : 0,
-      sheenRoughness: 0.78,
+      normalScale: new THREE.Vector2(0.28, 0.28),
+      roughness: Math.max(0.86, wetRough),
+      metalness: 0.0,
+      sheen: useSheen ? 0.28 : 0,
+      sheenRoughness: 0.84,
       sheenColor,
+      envMapIntensity: isEcho ? 1.15 : 0.6,
       flatShading: false,
       transparent: isEcho,
       opacity: isEcho ? 0.7 : 1,
@@ -406,11 +469,13 @@ export function createCharacterPbrMaterials(
 
   const trousersMat = track(
     new THREE.MeshStandardMaterial({
+      name: 'trousers_wool',
       color: spec.trousersHex,
       map: tex?.woolAlbedo ?? null,
       roughnessMap: tex?.woolRoughness ?? null,
-      roughness: 0.88,
-      metalness: 0.02,
+      roughness: 0.92,
+      metalness: 0.0,
+      envMapIntensity: 0.58,
       flatShading: false,
       transparent: isEcho,
       opacity: isEcho ? 0.72 : 1,
@@ -420,16 +485,18 @@ export function createCharacterPbrMaterials(
   const isShirtSleeve = spec.id === 'emil';
   const sleeveMat = track(
     new THREE.MeshPhysicalMaterial({
+      name: 'sleeve_wool',
       color: spec.sleeveHex,
       map: tex?.woolAlbedo ?? null,
       roughnessMap: tex?.woolRoughness ?? null,
       normalMap: useNormals ? (tex?.woolNormal ?? null) : null,
-      normalScale: new THREE.Vector2(0.16, 0.16),
-      roughness: isShirtSleeve ? 0.88 : wetRough,
-      metalness: 0.04,
-      sheen: useSheen ? (isShirtSleeve ? 0.28 : 0.48) : 0,
-      sheenRoughness: 0.78,
+      normalScale: new THREE.Vector2(0.28, 0.28),
+      roughness: isShirtSleeve ? 0.9 : wetRough,
+      metalness: 0.0,
+      sheen: useSheen ? (isShirtSleeve ? 0.22 : 0.34) : 0,
+      sheenRoughness: 0.82,
       sheenColor: isShirtSleeve ? new THREE.Color(0xcabfa8) : sheenColor,
+      envMapIntensity: isEcho ? 1.15 : 0.65,
       flatShading: false,
       transparent: isEcho,
       opacity: isEcho ? 0.74 : 1,
@@ -441,93 +508,110 @@ export function createCharacterPbrMaterials(
   const scarfBase = new THREE.Color(spec.scarfHex);
   const scarfMat = track(
     new THREE.MeshPhysicalMaterial({
+      name: 'scarf_knit',
       color: scarfBase,
       map: tex?.knitAlbedo ?? null,
       normalMap: useNormals ? (tex?.knitNormal ?? null) : null,
-      normalScale: new THREE.Vector2(0.36, 0.36),
-      roughness: 0.92,
+      normalScale: new THREE.Vector2(0.38, 0.38),
+      roughness: 0.94,
       metalness: 0.0,
-      sheen: useSheen ? 0.64 : 0,
-      sheenRoughness: 0.72,
-      sheenColor: scarfBase.clone().lerp(new THREE.Color(0xffffff), 0.32),
+      sheen: useSheen ? 0.48 : 0,
+      sheenRoughness: 0.78,
+      sheenColor: scarfBase.clone().lerp(new THREE.Color(0xffffff), 0.28),
+      envMapIntensity: 0.56,
       flatShading: false,
       transparent: isEcho,
       opacity: isEcho ? 0.76 : 1,
     })
   );
 
+  const hairTex = spec.face.hairTexture ?? 'straight';
   const hairBase = new THREE.Color(spec.hairHex);
+  if (hairTex === 'graying') {
+    hairBase.lerp(new THREE.Color(0x8e959e), 0.24);
+  }
   const hairMat = track(
     new THREE.MeshPhysicalMaterial({
+      name: 'hair',
       color: hairBase,
       roughnessMap: tex?.hairRoughness ?? null,
       normalMap: useNormals ? (tex?.hairNormal ?? null) : null,
-      normalScale: new THREE.Vector2(0.28, 0.08),
-      roughness: 0.66,
-      metalness: 0.06,
-      sheen: useSheen ? 0.42 : 0,
-      sheenRoughness: 0.48,
-      sheenColor: hairBase.clone().lerp(new THREE.Color(0xe6dec8), 0.36),
+      normalScale: new THREE.Vector2(hairTex === 'coarse' || hairTex === 'curly' ? 0.42 : 0.3, 0.08),
+      roughness: hairTex === 'coarse' ? 0.84 : hairTex === 'graying' ? 0.68 : 0.72,
+      metalness: 0.02,
+      sheen: useSheen ? (hairTex === 'graying' ? 0.44 : 0.32) : 0,
+      sheenRoughness: hairTex === 'graying' ? 0.48 : 0.56,
+      sheenColor: hairBase.clone().lerp(new THREE.Color(hairTex === 'graying' ? 0xdbe2ea : 0xe6dec8), 0.36),
+      envMapIntensity: 0.62,
       flatShading: false,
       transparent: isEcho,
       opacity: isEcho ? 0.84 : 1,
     })
   );
 
-  // Calibrated matte-satin stylized skin: subtle peach-fuzz sheen + warm undertone lift
+  // Calibrated matte stylized skin: natural tonal variation + restrained age tone & subsurface warmth (zero plastic gloss)
+  const ageTone = spec.face.skinAgeTone ?? 0.25;
   const skinColor = new THREE.Color(spec.skinHex);
   const skinShadowColor = new THREE.Color(spec.skinHex).lerp(
     new THREE.Color(spec.skinUndertoneHex),
-    0.42
+    0.4 + ageTone * 0.14
   );
 
   const skinMat = track(
     new THREE.MeshPhysicalMaterial({
+      name: 'skin',
       color: skinColor,
+      map: tex?.skinAlbedo ?? null,
       roughnessMap: tex?.skinRoughness ?? null,
       normalMap: isCinematic ? (tex?.skinNormal ?? null) : null,
-      normalScale: new THREE.Vector2(0.08, 0.08),
-      roughness: 0.64,
+      normalScale: new THREE.Vector2(0.08 + ageTone * 0.06, 0.08 + ageTone * 0.06),
+      roughness: Math.min(0.84, 0.75 + ageTone * 0.05),
       metalness: 0.0,
-      sheen: useSheen && isCinematic ? 0.22 : 0,
-      sheenRoughness: 0.65,
-      sheenColor: new THREE.Color(spec.skinUndertoneHex).lerp(new THREE.Color(0xffdfd2), 0.4),
-      envMapIntensity: isEcho ? 1.15 : 0.88,
+      sheen: useSheen && isCinematic ? 0.14 : 0,
+      sheenRoughness: 0.76,
+      sheenColor: new THREE.Color(spec.skinUndertoneHex).lerp(new THREE.Color(0xffdfd2), 0.3),
+      envMapIntensity: isEcho ? 1.1 : 0.62,
       flatShading: false,
       transparent: isEcho,
       opacity: isEcho ? 0.88 : 1,
-      emissive: isEcho ? 0x2f6c74 : new THREE.Color(spec.skinUndertoneHex).multiplyScalar(0.14),
-      emissiveIntensity: isEcho ? 0.24 : 0.1,
+      emissive: isEcho ? 0x2f6c74 : new THREE.Color(spec.skinUndertoneHex).multiplyScalar(0.12),
+      emissiveIntensity: isEcho ? 0.24 : 0.04,
     })
   );
 
   const skinShadowMat = track(
     new THREE.MeshStandardMaterial({
+      name: 'skin_shadow',
       color: skinShadowColor,
-      roughness: 0.72,
+      roughness: 0.8,
       metalness: 0.0,
+      envMapIntensity: 0.56,
       flatShading: false,
       transparent: isEcho,
       opacity: isEcho ? 0.86 : 1,
-      emissive: isEcho ? 0x1e4e54 : new THREE.Color(spec.skinUndertoneHex).multiplyScalar(0.1),
-      emissiveIntensity: isEcho ? 0.18 : 0.08,
+      emissive: isEcho ? 0x1e4e54 : new THREE.Color(spec.skinUndertoneHex).multiplyScalar(0.08),
+      emissiveIntensity: isEcho ? 0.18 : 0.04,
     })
   );
 
   const eyelidMat = track(
     new THREE.MeshStandardMaterial({
-      color: skinShadowColor.clone().lerp(skinColor, 0.35),
-      roughness: 0.68,
+      name: 'eyelid',
+      color: skinShadowColor.clone().lerp(skinColor, 0.3),
+      roughness: 0.76,
       metalness: 0.0,
+      envMapIntensity: 0.58,
       flatShading: false,
     })
   );
 
   const lipMat = track(
     new THREE.MeshStandardMaterial({
-      color: new THREE.Color(spec.lipHex).multiplyScalar(0.86),
-      roughness: 0.44,
+      name: 'lip',
+      color: new THREE.Color(spec.lipHex).multiplyScalar(0.84),
+      roughness: 0.64,
       metalness: 0.0,
+      envMapIntensity: 0.6,
       flatShading: false,
       transparent: isEcho,
       opacity: isEcho ? 0.82 : 1,
@@ -536,23 +620,25 @@ export function createCharacterPbrMaterials(
 
   const mouthCreaseMat = track(
     new THREE.MeshStandardMaterial({
-      color: new THREE.Color(spec.lipHex).multiplyScalar(0.32),
-      roughness: 0.86,
+      name: 'mouth_crease',
+      color: new THREE.Color(spec.lipHex).multiplyScalar(0.28),
+      roughness: 0.9,
       metalness: 0.0,
       flatShading: false,
       transparent: isEcho,
-      opacity: isEcho ? 0.72 : 0.92,
+      opacity: isEcho ? 0.72 : 0.95,
     })
   );
 
   const facialHairMat = track(
     new THREE.MeshStandardMaterial({
+      name: 'facial_hair',
       color:
         spec.face.facialHair === 'stubble' || spec.face.facialHair === 'weathered_stubble'
           ? skinShadowColor.clone().lerp(hairBase, spec.face.facialHair === 'weathered_stubble' ? 0.48 : 0.34)
           : hairBase.clone(),
-      roughness: 0.88,
-      metalness: 0.02,
+      roughness: 0.9,
+      metalness: 0.0,
       flatShading: false,
       transparent: spec.face.facialHair === 'stubble' || spec.face.facialHair === 'weathered_stubble',
       opacity:
@@ -566,30 +652,33 @@ export function createCharacterPbrMaterials(
 
   const leatherMat = track(
     new THREE.MeshStandardMaterial({
+      name: 'leather',
       color: spec.leatherHex,
       map: tex?.leatherAlbedo ?? null,
       roughnessMap: tex?.leatherRoughness ?? null,
       normalMap: useNormals ? (tex?.leatherNormal ?? null) : null,
-      normalScale: new THREE.Vector2(0.24, 0.24),
-      roughness: 0.46,
-      metalness: 0.12,
-      envMapIntensity: 1.2,
+      normalScale: new THREE.Vector2(0.26, 0.26),
+      roughness: 0.6,
+      metalness: 0.04,
+      envMapIntensity: 0.82,
       flatShading: false,
     })
   );
 
   const soleMat = track(
     new THREE.MeshStandardMaterial({
+      name: 'sole',
       color: spec.bootSoleHex,
-      roughness: 0.86,
-      metalness: 0.06,
-      envMapIntensity: 0.65,
+      roughness: 0.88,
+      metalness: 0.04,
+      envMapIntensity: 0.55,
       flatShading: false,
     })
   );
 
   const scleraMat = track(
     new THREE.MeshPhysicalMaterial({
+      name: 'sclera',
       color: spec.eyeScleraHex,
       roughness: 0.12,
       metalness: 0.0,
@@ -597,13 +686,14 @@ export function createCharacterPbrMaterials(
       clearcoatRoughness: 0.04,
       envMapIntensity: 1.45,
       emissive: isEcho ? 0x55d5de : 0x2a2620,
-      emissiveIntensity: isEcho ? 0.52 : 0.28,
+      emissiveIntensity: isEcho ? 0.52 : 0.24,
       flatShading: false,
     })
   );
 
   const irisMat = track(
     new THREE.MeshPhysicalMaterial({
+      name: 'iris',
       color: spec.eyeIrisHex,
       map: tex?.irisTexture ?? null,
       roughness: 0.1,
@@ -617,6 +707,7 @@ export function createCharacterPbrMaterials(
 
   const catchlightMat = track(
     new THREE.MeshBasicMaterial({
+      name: 'catchlight',
       color: isEcho ? 0xe6ffff : 0xfff5e4,
     })
   );

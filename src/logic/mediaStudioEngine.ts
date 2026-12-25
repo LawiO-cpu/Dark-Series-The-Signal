@@ -388,6 +388,38 @@ export const CHARACTER_EQUIPMENT_OPTIONS: Array<{
   { id: 'tool', label: 'Utility Tool' },
 ];
 
+/**
+ * Character-specific signature default poses & equipment for Media Studio and cast lineups.
+ * Stops defaulting every character (archivist, horologist, county inspector) to holding a flashlight.
+ */
+export function getDefaultStudioPresentation(characterId: CharacterArchetypeId): {
+  pose: CharacterStudioPoseId;
+  equipment: CharacterEquipmentOptionId;
+} {
+  switch (characterId) {
+    case 'maren':
+      return { pose: 'notebook_read', equipment: 'notebook' };
+    case 'emil':
+      return { pose: 'operate_tool', equipment: 'tool' };
+    case 'voss':
+      return { pose: 'idle', equipment: 'none' };
+    case 'investigator':
+      return { pose: 'flashlight_aim', equipment: 'flashlight' };
+    case 'hannah':
+      return { pose: 'idle', equipment: 'cassette' };
+    case 'daniel':
+      return { pose: 'radio_listen', equipment: 'radio' };
+    case 'lukas':
+      return { pose: 'evidence_hold', equipment: 'evidence' };
+    case 'jonas':
+      return { pose: 'idle', equipment: 'compass' };
+    case 'operator':
+      return { pose: 'idle', equipment: 'none' };
+    default:
+      return { pose: 'idle', equipment: 'none' };
+  }
+}
+
 export const CHARACTER_EXPRESSION_OPTIONS: Array<{ id: CharacterExpressionId; label: string }> = [
   { id: 'neutral', label: 'Neutral' },
   { id: 'suspicion', label: 'Suspicion' },
@@ -882,7 +914,12 @@ export type StudioBackgroundMode =
   | 'transparent'
   | 'environment';
 
-export type CharacterPresentationMode = 'solo' | 'lineup' | 'quality_compare';
+export type CharacterPresentationMode =
+  | 'solo'
+  | 'lineup'
+  | 'cast_lineup'
+  | 'maren_compare'
+  | 'quality_compare';
 
 export interface StudioRenderSettings {
   exposure: number;
