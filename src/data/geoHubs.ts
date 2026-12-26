@@ -318,6 +318,8 @@ const EXTRA_CITY_REGION_MAP: Record<string, string> = {
   'abuja|ng': 'FCT',
   'cape town|za': 'Western Cape',
   'durban|za': 'KwaZulu-Natal',
+  'johannesburg|za': 'Gauteng',
+  'pretoria|za': 'Gauteng',
   'delhi|in': 'Delhi',
   'new delhi|in': 'Delhi',
   'bengaluru|in': 'Karnataka',

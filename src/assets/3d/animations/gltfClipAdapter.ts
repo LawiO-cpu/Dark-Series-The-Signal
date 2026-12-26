@@ -10,37 +10,164 @@ import {
   type CharacterRig3D,
 } from '../characters/characterRig';
 import {
+  CHARACTER_GLTF_APPROVAL_REGISTRY,
   CHARACTER_GLTF_PROVENANCE_REGISTRY,
   CHARACTER_GLTF_VALIDATION_BUDGETS,
+  inspectGltfSceneInventory,
+  isCharacterApprovalReady,
+  rollbackCharacterApproval,
   validateGltfCharacterAsset,
+  type AnimationClipInventoryEntry,
+  type CharacterApprovalStatus,
+  type CharacterAssetApprovalRecord,
   type CharacterAssetProvenance,
   type CharacterAssetValidationReport,
+  type CharacterGltfVariantSpec,
+  type GltfSceneInventory,
+  type MaterialInventoryEntry,
+  type SkeletonHierarchyNode,
+  type TextureInventoryEntry,
+  type ValidationCheckStatus,
 } from '../characters/characterAssetValidator';
 import type { LocomotionStateId } from './locomotionBlender';
 
 export {
+  CHARACTER_GLTF_APPROVAL_REGISTRY,
   CHARACTER_GLTF_PROVENANCE_REGISTRY,
   CHARACTER_GLTF_VALIDATION_BUDGETS,
+  inspectGltfSceneInventory,
+  isCharacterApprovalReady,
+  rollbackCharacterApproval,
   validateGltfCharacterAsset,
+  type AnimationClipInventoryEntry,
+  type CharacterApprovalStatus,
+  type CharacterAssetApprovalRecord,
   type CharacterAssetProvenance,
   type CharacterAssetValidationReport,
+  type CharacterGltfVariantSpec,
+  type GltfSceneInventory,
+  type MaterialInventoryEntry,
+  type SkeletonHierarchyNode,
+  type TextureInventoryEntry,
+  type ValidationCheckStatus,
 };
 
 /**
- * Optional glTF Skeletal Animation Adapter (v1.48.3 / Renaissance 2.0).
+ * Optional glTF Skeletal Animation Adapter (v1.55.0 — Sculpted Asset Pipeline).
  *
- * Notice: Blender CLI tooling is NOT available in the current runtime environment, so
- * `CHARACTER_GLTF_ASSET_MAP` stays strictly EMPTY (zero failed network fetches / 404s,
- * zero fabricated model files) and the procedural `CharacterRig3D` pipeline remains the
- * reliable authoritative fallback.
- *
- * When original sculpted `.glb/.gltf` character rigs are hosted and registered with a
- * matching entry in `CHARACTER_GLTF_PROVENANCE_REGISTRY`, this adapter loads them via
- * `GLTFLoader`, runs the 10-point validator (`validateGltfCharacterAsset`), binds a
- * `THREE.AnimationMixer`, and crossfades skeletal clips directly from the shared
- * `LocomotionStateId` state machine.
+ * The articulated procedural `CharacterRig3D` pipeline is the reliable fallback
+ * architecture. `CHARACTER_GLTF_ASSET_MAP`, `CHARACTER_GLTF_VARIANT_MAP`,
+ * `CHARACTER_GLTF_PROVENANCE_REGISTRY`, and `CHARACTER_GLTF_APPROVAL_REGISTRY` stay
+ * strictly EMPTY until real sculpted `.glb/.gltf` character assets are authored,
+ * inspected in the developer Character Import Lab, and signed off across all 5 gates.
  */
 export const CHARACTER_GLTF_ASSET_MAP: Partial<Record<CharacterArchetypeId, string>> = {};
+
+/**
+ * Structured variant registry for timeline era, quality tier, and approved wardrobe GLB overrides.
+ * Intentionally EMPTY until real sculpted character variants are authored & approved.
+ */
+export const CHARACTER_GLTF_VARIANT_MAP: CharacterGltfVariantSpec[] = [];
+
+export interface ResolvedGltfAssetCandidate {
+  assetId: string;
+  archetype: CharacterArchetypeId;
+  assetUrl: string;
+  provenance: CharacterAssetProvenance | null;
+  approval: CharacterAssetApprovalRecord | null;
+  specificityScore: number;
+  variantSpec: CharacterGltfVariantSpec | null;
+}
+
+/**
+ * Deterministic resolver selecting the highest-specificity GLB asset for a character,
+ * era year, quality tier, and optional wardrobe variant.
+ *
+ * Enforces the 5-gate approval workflow by default: an asset passing file validation
+ * will NOT activate in gameplay or Media Studio unless `approval.status === 'approved'`
+ * and every sign-off gate is true.
+ */
+export function resolveApprovedGltfAsset(
+  archetype: CharacterArchetypeId,
+  options: {
+    year?: YearKey;
+    tier?: GraphicsPreset;
+    wardrobeVariant?: string;
+    assetMap?: Partial<Record<CharacterArchetypeId, string>>;
+    variantMap?: readonly CharacterGltfVariantSpec[];
+    provenanceRegistry?: Partial<Record<string, CharacterAssetProvenance>>;
+    approvalRegistry?: Partial<Record<string, CharacterAssetApprovalRecord>>;
+    requireApproval?: boolean;
+  } = {}
+): ResolvedGltfAssetCandidate | null {
+  const variants = options.variantMap ?? CHARACTER_GLTF_VARIANT_MAP;
+  const flatMap = options.assetMap ?? CHARACTER_GLTF_ASSET_MAP;
+  const provReg = options.provenanceRegistry ?? CHARACTER_GLTF_PROVENANCE_REGISTRY;
+  const apprReg = options.approvalRegistry ?? CHARACTER_GLTF_APPROVAL_REGISTRY;
+  const requireApproval = options.requireApproval ?? true;
+
+  const candidates: ResolvedGltfAssetCandidate[] = [];
+
+  for (const v of variants) {
+    if (v.archetype !== archetype || !v.assetUrl) continue;
+    // Reject mismatched scope restrictions strictly
+    if (v.year !== undefined && options.year !== undefined && v.year !== options.year) continue;
+    if (v.year !== undefined && options.year === undefined) continue;
+    if (v.tier !== undefined && options.tier !== undefined && v.tier !== options.tier) continue;
+    if (v.tier !== undefined && options.tier === undefined) continue;
+    if (
+      v.wardrobeVariant !== undefined &&
+      v.wardrobeVariant !== options.wardrobeVariant
+    ) {
+      continue;
+    }
+
+    let score = 1;
+    if (v.year !== undefined) score += 4;
+    if (v.wardrobeVariant !== undefined) score += 8;
+    if (v.tier !== undefined) score += 2;
+
+    const approval = apprReg[v.id] ?? null;
+    if (requireApproval && !isCharacterApprovalReady(approval)) continue;
+
+    const provenance =
+      (v.provenanceKey ? provReg[v.provenanceKey] : undefined) ??
+      provReg[v.id] ??
+      provReg[archetype] ??
+      null;
+
+    candidates.push({
+      assetId: v.id,
+      archetype,
+      assetUrl: v.assetUrl,
+      provenance,
+      approval,
+      specificityScore: score,
+      variantSpec: v,
+    });
+  }
+
+  // Backward-compatible flat base asset lookup
+  const baseUrl = flatMap[archetype];
+  if (baseUrl) {
+    const approval = apprReg[archetype] ?? null;
+    if (!requireApproval || isCharacterApprovalReady(approval)) {
+      candidates.push({
+        assetId: archetype,
+        archetype,
+        assetUrl: baseUrl,
+        provenance: provReg[archetype] ?? null,
+        approval,
+        specificityScore: 0,
+        variantSpec: null,
+      });
+    }
+  }
+
+  if (candidates.length === 0) return null;
+  candidates.sort((a, b) => b.specificityScore - a.specificityScore);
+  return candidates[0];
+}
 
 const CLIP_SYNONYMS: Record<LocomotionStateId, string[]> = {
   idle: ['idle', 'stand', 'breathing'],
@@ -102,44 +229,51 @@ export interface GltfCharacterInstance {
 }
 
 /**
- * Attempts to load an optional registered glTF skeletal rig for an archetype.
- * Returns `null` immediately when no asset URL is registered (zero network 404s)
+ * Attempts to load an optional registered & approved glTF skeletal rig for an archetype.
+ * Returns `null` immediately when no approved asset matches (zero network 404s)
  * or gracefully falls back to `null` if loading or production validation fails.
  */
 export async function loadOptionalGltfCharacter(
   archetype: CharacterArchetypeId,
   options: {
+    year?: YearKey;
+    wardrobeVariant?: string;
     assetMap?: Partial<Record<CharacterArchetypeId, string>>;
+    variantMap?: readonly CharacterGltfVariantSpec[];
+    provenanceRegistry?: Partial<Record<string, CharacterAssetProvenance>>;
+    approvalRegistry?: Partial<Record<string, CharacterAssetApprovalRecord>>;
     castShadow?: boolean;
     tier?: GraphicsPreset;
     provenance?: CharacterAssetProvenance | null;
     requireValidationPass?: boolean;
+    requireApproval?: boolean;
   } = {}
 ): Promise<GltfCharacterInstance | null> {
-  const map = options.assetMap ?? CHARACTER_GLTF_ASSET_MAP;
-  const url = map[archetype];
-  if (!url) return null;
+  const resolved = resolveApprovedGltfAsset(archetype, {
+    year: options.year,
+    tier: options.tier,
+    wardrobeVariant: options.wardrobeVariant,
+    assetMap: options.assetMap,
+    variantMap: options.variantMap,
+    provenanceRegistry: options.provenanceRegistry,
+    approvalRegistry: options.approvalRegistry,
+    requireApproval: options.requireApproval ?? true,
+  });
+  if (!resolved) return null;
 
   const loader = new GLTFLoader();
   try {
-    const gltf = await loader.loadAsync(url);
+    const gltf = await loader.loadAsync(resolved.assetUrl);
     const root = gltf.scene;
     const validationReport = validateGltfCharacterAsset({
       archetype,
       scene: root,
       animations: gltf.animations ?? [],
       tier: options.tier ?? 'balanced',
-      provenance: options.provenance,
+      provenance: options.provenance === undefined ? resolved.provenance : options.provenance,
     });
     if (options.requireValidationPass !== false && !validationReport.approvedForProduction) {
-      root.traverse((obj) => {
-        const mesh = obj as THREE.Mesh;
-        if (mesh.isMesh) {
-          mesh.geometry?.dispose();
-          if (Array.isArray(mesh.material)) mesh.material.forEach((m) => m.dispose());
-          else mesh.material?.dispose();
-        }
-      });
+      disposeObjectTreeResources(root);
       return null;
     }
 
@@ -235,6 +369,95 @@ export async function loadOptionalGltfCharacter(
   }
 }
 
+/**
+ * Shared recursive GPU resource disposer for imported GLB scenes and local preview rigs.
+ */
+export function disposeObjectTreeResources(root: THREE.Object3D): void {
+  const disposedGeos = new Set<THREE.BufferGeometry>();
+  const disposedMats = new Set<THREE.Material>();
+  const disposedTex = new Set<THREE.Texture>();
+  root.traverse((obj) => {
+    const mesh = obj as THREE.Mesh;
+    if (!mesh.isMesh) return;
+    if (mesh.geometry && !disposedGeos.has(mesh.geometry)) {
+      disposedGeos.add(mesh.geometry);
+      try {
+        mesh.geometry.dispose();
+      } catch {
+        // ignore double dispose
+      }
+    }
+    const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+    for (const mat of mats) {
+      if (!mat || disposedMats.has(mat)) continue;
+      disposedMats.add(mat);
+      if (mat instanceof THREE.MeshStandardMaterial || mat instanceof THREE.MeshPhysicalMaterial) {
+        for (const tex of [
+          mat.map,
+          mat.normalMap,
+          mat.roughnessMap,
+          mat.metalnessMap,
+          mat.emissiveMap,
+          mat.aoMap,
+        ]) {
+          if (tex && !disposedTex.has(tex)) {
+            disposedTex.add(tex);
+            try {
+              tex.dispose();
+            } catch {
+              // ignore double dispose
+            }
+          }
+        }
+      }
+      try {
+        mat.dispose();
+      } catch {
+        // ignore double dispose
+      }
+    }
+  });
+}
+
+export interface LocalGltfInspectionSession {
+  scene: THREE.Group;
+  animations: THREE.AnimationClip[];
+  inventory: GltfSceneInventory;
+  dispose: () => void;
+}
+
+/**
+ * Parses an authorized local `.glb`/`.gltf` ArrayBuffer entirely inside the browser
+ * for the developer-only Character Import Lab — zero network uploads or auto-registration.
+ */
+export async function parseLocalGltfCharacterBuffer(
+  buffer: ArrayBuffer,
+  options: {
+    archetype: CharacterArchetypeId;
+    tier?: GraphicsPreset;
+    provenance?: CharacterAssetProvenance | null;
+    resourcePath?: string;
+  }
+): Promise<LocalGltfInspectionSession> {
+  const loader = new GLTFLoader();
+  const gltf = await loader.parseAsync(buffer, options.resourcePath ?? '');
+  const scene = gltf.scene;
+  const animations = gltf.animations ?? [];
+  const inventory = inspectGltfSceneInventory({
+    archetype: options.archetype,
+    scene,
+    animations,
+    tier: options.tier ?? 'balanced',
+    provenance: options.provenance ?? null,
+  });
+  return {
+    scene,
+    animations,
+    inventory,
+    dispose: () => disposeObjectTreeResources(scene),
+  };
+}
+
 // ============================================================================
 // v1.54.0 — Unified Procedural & GLB Hybrid Character Asset Provider
 // Single shared contract consumed by BOTH gameplay (`Temporal3DViewport`) and
@@ -261,8 +484,10 @@ export interface CharacterAssetRequest {
   castShadow?: boolean;
   /** Strictly for before/after QA comparison against legacy segmented rigs. */
   forceProcedural?: boolean;
-  /** Renaissance 2.0 prototype override (`v2` vs `v3_maren_prototype`). */
-  characterPrototype?: 'v2' | 'v3_maren_prototype';
+  /** Renaissance 2.0 / Project HUMAN prototype override (`v2` | `v3_maren_prototype` | `human_v4`). */
+  characterPrototype?: 'v2' | 'v3_maren_prototype' | 'human_v4';
+  /** Optional approved wardrobe variant identifier for GLB variant lookup. */
+  wardrobeVariant?: string;
   /** Optional runtime overrides for age, physique, limbLength, posture & shoulder slope. */
   proportionOverrides?: Partial<CharacterProportionProfile>;
 }
@@ -288,7 +513,7 @@ export interface UnifiedCharacterAssetHandle {
     tier: GraphicsPreset;
     isEcho: boolean;
     usesPbrMaps: boolean;
-    anatomyProfile: 'renaissance_v3' | 'sculptural_v2' | 'baseline_skinned' | 'legacy_procedural';
+    anatomyProfile: 'human_v4' | 'renaissance_v3' | 'sculptural_v2' | 'baseline_skinned' | 'legacy_procedural';
   };
   /** Updates optional glTF mixer when active (procedural motion remains driven by locomotionBlender). */
   updateGltf: (stateId: LocomotionStateId, dt: number, speedScale?: number) => void;
@@ -412,7 +637,12 @@ export function createUnifiedCharacterAsset(
 export async function tryUpgradeCharacterAssetWithGltf(
   handle: UnifiedCharacterAssetHandle,
   options: {
+    wardrobeVariant?: string;
     assetMap?: Partial<Record<CharacterArchetypeId, string>>;
+    variantMap?: readonly CharacterGltfVariantSpec[];
+    provenanceRegistry?: Partial<Record<string, CharacterAssetProvenance>>;
+    approvalRegistry?: Partial<Record<string, CharacterAssetApprovalRecord>>;
+    requireApproval?: boolean;
     castShadow?: boolean;
     onAttached?: (inst: GltfCharacterInstance) => void;
     isCancelled?: () => boolean;
@@ -420,7 +650,13 @@ export async function tryUpgradeCharacterAssetWithGltf(
 ): Promise<boolean> {
   if (options.isCancelled?.()) return false;
   const inst = await loadOptionalGltfCharacter(handle.archetype, {
+    year: handle.eraYear,
+    wardrobeVariant: options.wardrobeVariant,
     assetMap: options.assetMap,
+    variantMap: options.variantMap,
+    provenanceRegistry: options.provenanceRegistry,
+    approvalRegistry: options.approvalRegistry,
+    requireApproval: options.requireApproval ?? true,
     castShadow: options.castShadow,
     tier: handle.quality,
   });

@@ -549,6 +549,7 @@ export function HorizontalBarBreakdown({
   accentColor = '#d99b43',
   emptyLabel,
   labelResolver,
+  initialVisibleCount = 10,
 }: {
   title: string;
   subtitle?: string;
@@ -556,22 +557,39 @@ export function HorizontalBarBreakdown({
   accentColor?: string;
   emptyLabel: string;
   labelResolver?: (key: string) => string;
+  initialVisibleCount?: number;
 }) {
+  const [expanded, setExpanded] = useState(false);
   const maxVal = useMemo(() => Math.max(1, ...items.map(([, v]) => v)), [items]);
   const total = useMemo(() => items.reduce((s, [, v]) => s + v, 0), [items]);
+  const visibleItems = expanded ? items : items.slice(0, initialVisibleCount);
+  const hiddenCount = Math.max(0, items.length - visibleItems.length);
 
   return (
     <div className="border border-[#1e2937] bg-[#0b1017] p-3.5 sm:p-4 lg:p-5">
-      <h4 className="font-display text-base font-semibold text-[#f0f4f8] sm:text-lg">{title}</h4>
-      {subtitle && <p className="text-xs text-[#939fae]">{subtitle}</p>}
+      <div className="flex items-start justify-between gap-2">
+        <div className="min-w-0">
+          <h4 className="font-display text-base font-semibold text-[#f0f4f8] sm:text-lg">{title}</h4>
+          {subtitle && <p className="text-xs text-[#939fae]">{subtitle}</p>}
+        </div>
+        {items.length > initialVisibleCount && (
+          <button
+            type="button"
+            onClick={() => setExpanded((v) => !v)}
+            className="shrink-0 border border-[#243244] bg-[#070b11] px-2 py-0.5 font-mono text-[10px] text-[#70c7c4] transition-colors hover:border-[#5ce1d4] hover:text-[#f0f4f8]"
+          >
+            {expanded ? `Top ${initialVisibleCount}` : `All (${items.length})`}
+          </button>
+        )}
+      </div>
 
       {items.length === 0 ? (
         <div className="mt-3.5 flex h-28 items-center justify-center border border-[#161f2b] bg-[#080c12] px-4 text-center font-mono text-xs text-[#939fae] sm:h-32">
           {emptyLabel}
         </div>
       ) : (
-        <div className="mt-3.5 space-y-2.5">
-          {items.map(([key, count]) => {
+        <div className={`mt-3.5 space-y-2.5 ${expanded ? 'max-h-72 overflow-y-auto pr-1 cockpit-scroll' : ''}`}>
+          {visibleItems.map(([key, count]) => {
             const w = Math.max(6, Math.round((count / maxVal) * 100));
             const share = total > 0 ? Math.round((count / total) * 100) : 0;
             const label = labelResolver ? labelResolver(key) : key;
@@ -594,6 +612,15 @@ export function HorizontalBarBreakdown({
               </div>
             );
           })}
+          {!expanded && hiddenCount > 0 && (
+            <button
+              type="button"
+              onClick={() => setExpanded(true)}
+              className="w-full border border-[#1c2635] bg-[#080d14] py-1.5 font-mono text-[10px] text-[#9aa7b8] transition-colors hover:border-[#5ba4a4] hover:text-[#70c7c4]"
+            >
+              Show {hiddenCount} more recorded {hiddenCount === 1 ? 'entry' : 'entries'}
+            </button>
+          )}
         </div>
       )}
     </div>
@@ -1083,20 +1110,27 @@ export function LandingGeographyPanel({
   landingGeo: LandingGeoData;
   allGeo: GeoDimensionSet;
 }) {
-  const [surfaceScope, setSurfaceScope] = useState<'landing' | 'all'>('landing');
+  const [surfaceScope, setSurfaceScope] = useState<'landing' | 'all'>('all');
   const [geoDimension, setGeoDimension] = useState<'regions' | 'countries' | 'cities' | 'macroRegions'>(
     'regions',
   );
   const [convLevel, setConvLevel] = useState<'region' | 'country'>('region');
+  const [showAllLocations, setShowAllLocations] = useState(false);
+  const [geoSearch, setGeoSearch] = useState('');
 
   const activeSet = surfaceScope === 'landing' ? landingGeo : allGeo;
   const activeRecord = activeSet[geoDimension] ?? {};
 
-  const allEntries = useMemo(
-    () => Object.entries(activeRecord).sort((a, b) => b[1] - a[1]),
-    [activeRecord],
+  const allEntries = useMemo(() => {
+    const q = geoSearch.trim().toLowerCase();
+    return Object.entries(activeRecord)
+      .filter(([label]) => !q || label.toLowerCase().includes(q))
+      .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+  }, [activeRecord, geoSearch]);
+  const barItems = useMemo(
+    () => (showAllLocations || geoSearch.trim() ? allEntries : allEntries.slice(0, 12)),
+    [allEntries, geoSearch, showAllLocations],
   );
-  const barItems = useMemo(() => allEntries.slice(0, 10), [allEntries]);
   const maxBar = useMemo(() => Math.max(1, ...barItems.map(([, v]) => v)), [barItems]);
   const totalCount = useMemo(() => allEntries.reduce((s, [, v]) => s + v, 0), [allEntries]);
 
@@ -1180,9 +1214,9 @@ export function LandingGeographyPanel({
       <div className="mt-4 grid gap-4 lg:grid-cols-2">
         {/* Left: Ranked Regions / Countries / Cities / Macro Breakdown */}
         <div className="flex flex-col border border-[#17212e] bg-[#080d14] p-3.5">
-          <div className="flex items-center justify-between gap-2 border-b border-[#161f2b] pb-2">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#161f2b] pb-2">
             <span className="font-mono text-[11px] font-semibold text-[#e2e8f0]">
-              {surfaceScope === 'landing' ? 'Homepage Visits' : 'All Sessions'} by{' '}
+              {surfaceScope === 'landing' ? 'Homepage Visits' : 'All Sessions & Beacons'} by{' '}
               {geoDimension === 'regions'
                 ? 'State / Region'
                 : geoDimension === 'countries'
@@ -1191,21 +1225,43 @@ export function LandingGeographyPanel({
                 ? 'City Hub'
                 : 'Macro-Region'}
             </span>
-            <span className="font-mono text-[10px] tabular-nums text-[#8f9cab]">
-              {allEntries.length > 10
-                ? `Top 10 of ${allEntries.length} · ${totalCount} located`
-                : `${totalCount} located`}
-            </span>
+            <div className="flex items-center gap-2">
+              <span className="font-mono text-[10px] tabular-nums text-[#8f9cab]">
+                {barItems.length < allEntries.length
+                  ? `Showing ${barItems.length} of ${allEntries.length} · ${totalCount} located`
+                  : `${allEntries.length} hubs · ${totalCount} located`}
+              </span>
+              {allEntries.length > 12 && !geoSearch.trim() && (
+                <button
+                  type="button"
+                  onClick={() => setShowAllLocations((v) => !v)}
+                  className="border border-[#243244] bg-[#070b11] px-2 py-0.5 font-mono text-[10px] text-[#70c7c4] hover:border-[#5ce1d4]"
+                >
+                  {showAllLocations ? 'Top 12' : `Show All (${allEntries.length})`}
+                </button>
+              )}
+            </div>
           </div>
+
+          <input
+            type="text"
+            value={geoSearch}
+            onChange={(e) => setGeoSearch(e.target.value)}
+            placeholder="Search city, region, or country (e.g. Johannesburg)..."
+            className="mt-2.5 w-full border border-[#1f2937] bg-[#070b11] px-2.5 py-1.5 font-mono text-[11px] text-[#f0f4f8] placeholder-[#6f7e91] focus:border-[#5ba4a4] focus:outline-none"
+          />
 
           {barItems.length === 0 ? (
             <div className="flex min-h-[160px] flex-col items-center justify-center gap-2.5 px-4 text-center font-mono text-xs text-[#939fae]">
               <span>
-                {surfaceScope === 'landing'
+                {geoSearch.trim()
+                  ? `No recorded locations match "${geoSearch.trim()}".`
+                  : surfaceScope === 'landing'
                   ? 'No landing-only location records in this filter yet.'
                   : 'Geographic signals populate as sessions connect with location sharing enabled.'}
               </span>
               {surfaceScope === 'landing' &&
+                !geoSearch.trim() &&
                 Object.values(allGeo.countries ?? {}).reduce((a, b) => a + b, 0) > 0 && (
                   <button
                     type="button"
@@ -1218,7 +1274,11 @@ export function LandingGeographyPanel({
                 )}
             </div>
           ) : (
-            <div className="mt-3 space-y-2.5">
+            <div
+              className={`mt-3 space-y-2.5 ${
+                showAllLocations || geoSearch.trim() ? 'max-h-[300px] overflow-y-auto pr-1 cockpit-scroll' : ''
+              }`}
+            >
               {barItems.map(([label, count]) => {
                 const w = Math.max(6, Math.round((count / maxBar) * 100));
                 const sharePct = totalCount > 0 ? Math.round((count / totalCount) * 100) : 0;
@@ -1244,6 +1304,15 @@ export function LandingGeographyPanel({
                   </div>
                 );
               })}
+              {!showAllLocations && !geoSearch.trim() && allEntries.length > barItems.length && (
+                <button
+                  type="button"
+                  onClick={() => setShowAllLocations(true)}
+                  className="w-full border border-[#1c2635] bg-[#070b11] py-1.5 font-mono text-[10px] text-[#70c7c4] transition-colors hover:border-[#5ce1d4]"
+                >
+                  Show all {allEntries.length} recorded hubs ({allEntries.length - barItems.length} hidden)
+                </button>
+              )}
             </div>
           )}
         </div>

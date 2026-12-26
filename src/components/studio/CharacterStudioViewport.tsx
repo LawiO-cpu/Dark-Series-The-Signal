@@ -101,7 +101,12 @@ function applyLayerIsolation(rig: CharacterRig3D | null, lab?: CharacterInspecti
   rig.root.traverse((obj) => {
     if (obj.name.startsWith('flagship_headwear_') || obj.name.startsWith('cast_headwear_')) {
       obj.visible = !hideHeadwear;
-    } else if (obj.name === 'wardrobe_outer_coat' || obj.name === 'skinned_coat_skirt') {
+    } else if (
+      obj.name === 'wardrobe_outer_coat' ||
+      obj.name === 'skinned_coat_skirt' ||
+      obj.name.startsWith('coat_panel_') ||
+      obj.name === 'coat_rear_vent_underlay'
+    ) {
       obj.visible = !hideOuterCoat;
     } else if (
       obj.name === 'maren_folded_scarf' ||
@@ -138,6 +143,7 @@ export interface CharacterStudioViewportProps {
   animationPlaying: boolean;
   renderSettings: StudioRenderSettings;
   inspectionLab?: CharacterInspectionLabState;
+  characterPrototype?: 'v2' | 'v3_maren_prototype' | 'human_v4';
   className?: string;
 }
 
@@ -165,15 +171,16 @@ function createCycloramaBackdrop(): {
   mat: THREE.MeshStandardMaterial;
   geo: THREE.BufferGeometry;
 } {
-  // Smooth curved studio L-cyclorama wall for clean seamless portraits & turntables
-  const geo = new THREE.PlaneGeometry(18, 9, 1, 24);
+  // Wide seamless studio L-cyclorama sweep eliminating sharp floor/side boundary edges
+  const geo = new THREE.PlaneGeometry(34, 15, 1, 32);
   const pos = geo.attributes.position as THREE.BufferAttribute;
   for (let i = 0; i < pos.count; i += 1) {
-    const y = pos.getY(i) + 4.5; // 0..9
-    if (y < 2.2) {
-      const t = 1 - y / 2.2;
+    const y = pos.getY(i) + 7.5; // 0..15
+    if (y < 4.4) {
+      const t = 1 - y / 4.4;
+      // Smooth continuous cosine cove transitioning floor (z=+8.2) smoothly into back wall
       pos.setY(i, Math.max(0, y - 0.14 * t));
-      pos.setZ(i, t * t * 3.8);
+      pos.setZ(i, Math.pow(t, 2.2) * 8.2);
     } else {
       pos.setY(i, y);
       pos.setZ(i, 0);
@@ -181,13 +188,13 @@ function createCycloramaBackdrop(): {
   }
   geo.computeVertexNormals();
   const mat = new THREE.MeshStandardMaterial({
-    color: 0x1e2530,
-    roughness: 0.96,
+    color: 0x262c34,
+    roughness: 0.98,
     metalness: 0.0,
     side: THREE.DoubleSide,
   });
   const mesh = new THREE.Mesh(geo, mat);
-  mesh.position.set(0, -0.02, -4.4);
+  mesh.position.set(0, -0.015, -5.8);
   mesh.receiveShadow = true;
   const group = new THREE.Group();
   group.name = 'studio_cyclorama';
@@ -288,6 +295,7 @@ export const CharacterStudioViewport = forwardRef<
     animationPlaying,
     renderSettings,
     inspectionLab,
+    characterPrototype,
     className = '',
   },
   ref
@@ -345,6 +353,7 @@ export const CharacterStudioViewport = forwardRef<
     animationPlaying,
     renderSettings,
     inspectionLab,
+    characterPrototype,
   });
   stateRef.current = {
     characterId,
@@ -359,6 +368,7 @@ export const CharacterStudioViewport = forwardRef<
     animationPlaying,
     renderSettings,
     inspectionLab,
+    characterPrototype,
   };
 
   const cameraGoalRef = useRef<{
@@ -906,23 +916,35 @@ export const CharacterStudioViewport = forwardRef<
       const modeNow = s.renderSettings.presentationMode;
       const isCastMode = modeNow === 'cast_lineup';
       const isMarenCmp = modeNow === 'maren_compare';
+      const isInvCmp = modeNow === 'investigator_compare';
       if (primaryRigRef.current) {
         const primaryId = isCastMode
           ? CAST_LINEUP_IDS[0]
           : isMarenCmp
           ? 'maren'
+          : isInvCmp
+          ? 'investigator'
           : s.characterId;
         const primaryOverrides = isCastMode
           ? getDefaultStudioPresentation(primaryId)
           : isMarenCmp
           ? { ...getDefaultStudioPresentation('maren'), expression: s.expression }
+          : isInvCmp
+          ? { pose: s.pose, equipment: s.equipment, expression: s.expression }
           : undefined;
         animateRigInstance(primaryRigRef.current, primaryId, dt, s, primaryOverrides);
         applyLayerIsolation(primaryRigRef.current, s.inspectionLab);
+        if (primaryAssetRef.current?.gltfInstance) {
+          primaryAssetRef.current.rig.root.visible = false;
+          primaryAssetRef.current.gltfInstance.scene.visible = s.renderSettings.showCharacter;
+          primaryAssetRef.current.updateGltf(s.pose === 'walk' && s.animationPlaying ? 'walk' : 'idle', dt, 1);
+        }
       }
       if (secondaryRigRef.current) {
         const secondaryId: CharacterArchetypeId = isMarenCmp
           ? 'maren'
+          : isInvCmp
+          ? 'investigator'
           : modeNow === 'lineup'
           ? s.characterId === 'voss'
             ? 'investigator'
@@ -933,9 +955,16 @@ export const CharacterStudioViewport = forwardRef<
             ? getDefaultStudioPresentation(secondaryId)
             : isMarenCmp
             ? { ...getDefaultStudioPresentation('maren'), expression: s.expression }
+            : isInvCmp
+            ? { pose: s.pose, equipment: s.equipment, expression: s.expression }
             : undefined;
         animateRigInstance(secondaryRigRef.current, secondaryId, dt, s, secondaryOverrides);
         applyLayerIsolation(secondaryRigRef.current, s.inspectionLab);
+        if (secondaryAssetRef.current?.gltfInstance) {
+          secondaryAssetRef.current.rig.root.visible = false;
+          secondaryAssetRef.current.gltfInstance.scene.visible = s.renderSettings.showCharacter;
+          secondaryAssetRef.current.updateGltf('idle', dt, 1);
+        }
       }
       for (const extra of extraAssetsRef.current) {
         animateRigInstance(
@@ -946,6 +975,11 @@ export const CharacterStudioViewport = forwardRef<
           getDefaultStudioPresentation(extra.id)
         );
         applyLayerIsolation(extra.asset.rig, s.inspectionLab);
+        if (extra.asset.gltfInstance) {
+          extra.asset.rig.root.visible = false;
+          extra.asset.gltfInstance.scene.visible = s.renderSettings.showCharacter;
+          extra.asset.updateGltf('idle', dt, 1);
+        }
       }
 
       if (envSceneRef.current && envGroupRef.current?.visible) {
@@ -976,7 +1010,8 @@ export const CharacterStudioViewport = forwardRef<
         Boolean(composerRef.current) &&
         s.renderSettings.depthOfField &&
         s.renderSettings.backgroundMode !== 'transparent' &&
-        !s.inspectionLab?.neutralAnatomy;
+        !s.inspectionLab?.neutralAnatomy &&
+        s.lightingPresetId !== 'sculpting_inspection';
       if (useComposer && composerRef.current && bokehPassRef.current) {
         const uniforms = bokehPassRef.current.uniforms as Record<string, { value: number }>;
         if (uniforms.focus) uniforms.focus.value = s.renderSettings.dofFocus;
@@ -1036,6 +1071,9 @@ export const CharacterStudioViewport = forwardRef<
     if (!parent || !mats || !shadowTex) return;
 
     let cancelled = false;
+    if (primaryAssetRef.current?.gltfInstance) {
+      parent.remove(primaryAssetRef.current.gltfInstance.scene);
+    }
     if (primaryRigRef.current) {
       parent.remove(primaryRigRef.current.root);
     }
@@ -1043,6 +1081,9 @@ export const CharacterStudioViewport = forwardRef<
     primaryAssetRef.current = null;
     primaryRigRef.current = null;
 
+    if (secondaryAssetRef.current?.gltfInstance) {
+      parent.remove(secondaryAssetRef.current.gltfInstance.scene);
+    }
     if (secondaryRigRef.current) {
       parent.remove(secondaryRigRef.current.root);
     }
@@ -1051,6 +1092,7 @@ export const CharacterStudioViewport = forwardRef<
     secondaryRigRef.current = null;
 
     for (const extra of extraAssetsRef.current) {
+      if (extra.asset.gltfInstance) parent.remove(extra.asset.gltfInstance.scene);
       parent.remove(extra.asset.rig.root);
       extra.asset.dispose();
     }
@@ -1059,27 +1101,34 @@ export const CharacterStudioViewport = forwardRef<
     const mode = renderSettings.presentationMode;
     const isCastLineup = mode === 'cast_lineup';
     const isMarenCompare = mode === 'maren_compare';
+    const isInvestigatorCompare = mode === 'investigator_compare';
     const primaryId: CharacterArchetypeId = isCastLineup
       ? CAST_LINEUP_IDS[0]
       : isMarenCompare
       ? 'maren'
       : characterId;
+    const primaryYear: YearKey = year;
     const primaryAsset = createUnifiedCharacterAsset({
       archetype: primaryId,
-      year,
+      year: primaryYear,
       mats,
       contactShadowTex: shadowTex,
       isEcho: primaryId === 'operator',
       castShadow: !isSoftRef.current,
       quality: isSoftRef.current ? 'performance' : isCastLineup ? 'balanced' : 'cinematic',
-      characterPrototype: isMarenCompare ? 'v2' : undefined,
+      characterPrototype:
+        isMarenCompare || isInvestigatorCompare
+          ? 'v2'
+          : mode === 'solo'
+          ? stateRef.current.characterPrototype
+          : undefined,
     });
     const primary = primaryAsset.rig;
     primary.root.position.set(isCastLineup ? CAST_LINEUP_X[0] : mode === 'solo' ? 0 : -0.46, 0, 0);
     parent.add(primary.root);
     primaryAssetRef.current = primaryAsset;
     primaryRigRef.current = primary;
-    if (!isCastLineup && !isMarenCompare) {
+    if (!isMarenCompare && !isInvestigatorCompare && stateRef.current.characterPrototype !== 'human_v4') {
       void tryUpgradeCharacterAssetWithGltf(primaryAsset, {
         castShadow: !isSoftRef.current,
         isCancelled: () => cancelled,
@@ -1090,9 +1139,11 @@ export const CharacterStudioViewport = forwardRef<
       });
     }
 
-    if (mode === 'lineup' || mode === 'quality_compare' || isMarenCompare) {
+    if (mode === 'lineup' || mode === 'quality_compare' || isMarenCompare || isInvestigatorCompare) {
       const secondId: CharacterArchetypeId = isMarenCompare
         ? 'maren'
+        : isInvestigatorCompare
+        ? characterId
         : mode === 'lineup'
         ? characterId === 'voss'
           ? 'investigator'
@@ -1108,13 +1159,27 @@ export const CharacterStudioViewport = forwardRef<
         isEcho: secondId === 'operator',
         castShadow: !isSoftRef.current,
         quality: secondQuality,
-        characterPrototype: isMarenCompare ? 'v3_maren_prototype' : undefined,
+        characterPrototype: isMarenCompare
+          ? 'v3_maren_prototype'
+          : isInvestigatorCompare
+          ? 'human_v4'
+          : undefined,
       });
       const secondary = secondaryAsset.rig;
       secondary.root.position.set(0.46, 0, 0);
       parent.add(secondary.root);
       secondaryAssetRef.current = secondaryAsset;
       secondaryRigRef.current = secondary;
+      if (!isMarenCompare && !isInvestigatorCompare) {
+        void tryUpgradeCharacterAssetWithGltf(secondaryAsset, {
+          castShadow: !isSoftRef.current,
+          isCancelled: () => cancelled,
+          onAttached: (inst) => {
+            inst.scene.position.copy(secondary.root.position);
+            parent.add(inst.scene);
+          },
+        });
+      }
     } else if (isCastLineup) {
       for (let i = 1; i < CAST_LINEUP_IDS.length; i += 1) {
         const cid = CAST_LINEUP_IDS[i];
@@ -1130,6 +1195,14 @@ export const CharacterStudioViewport = forwardRef<
         extraAsset.rig.root.position.set(CAST_LINEUP_X[i], 0, 0);
         parent.add(extraAsset.rig.root);
         extraAssetsRef.current.push({ id: cid, asset: extraAsset });
+        void tryUpgradeCharacterAssetWithGltf(extraAsset, {
+          castShadow: !isSoftRef.current,
+          isCancelled: () => cancelled,
+          onAttached: (inst) => {
+            inst.scene.position.copy(extraAsset.rig.root.position);
+            parent.add(inst.scene);
+          },
+        });
       }
     }
 
@@ -1164,7 +1237,7 @@ export const CharacterStudioViewport = forwardRef<
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [characterId, year, renderSettings.presentationMode]);
+  }, [characterId, year, renderSettings.presentationMode, characterPrototype]);
 
   // 3. Apply studio lighting preset, multipliers, background, cyclorama & pedestal
   useEffect(() => {
@@ -1210,10 +1283,18 @@ export const CharacterStudioViewport = forwardRef<
     }
 
     const isNeutralLab = Boolean(inspectionLab?.neutralAnatomy);
+    const isBenchmarkLighting =
+      lightingPresetId === 'sculpting_inspection' || lightingPresetId === 'handcrafted_noir';
     const bgMode = renderSettings.backgroundMode;
     const showBg = renderSettings.showBackground && bgMode !== 'transparent';
-    const wantPedestal = !isNeutralLab && showBg && bgMode !== 'environment' && renderSettings.showPedestal;
-    const wantCyc = !isNeutralLab && showBg && bgMode !== 'environment' && renderSettings.seamlessStudioBg;
+    const wantPedestal =
+      !isNeutralLab &&
+      !isBenchmarkLighting &&
+      showBg &&
+      bgMode !== 'environment' &&
+      renderSettings.showPedestal;
+    const wantCyc =
+      !isNeutralLab && showBg && bgMode !== 'environment' && renderSettings.seamlessStudioBg;
 
     if (isNeutralLab) {
       // Neutral flat anatomy calibration lighting (zero mood tint, zero fog, zero pedestal distraction)

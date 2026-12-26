@@ -694,11 +694,28 @@ export const Temporal3DViewport = forwardRef<Temporal3DViewportHandle, Temporal3
       quality: activePreset,
     });
     let npcRig = npcAsset.rig;
+    let npcGltf: GltfCharacterInstance | null = null;
+    let npcSwapGen = 0;
+    const attachNpcGltfUpgrade = (asset: UnifiedCharacterAssetHandle, gen: number) => {
+      void tryUpgradeCharacterAssetWithGltf(asset, {
+        castShadow: allowShadows,
+        isCancelled: () => disposed || gen !== npcSwapGen,
+        onAttached: (inst) => {
+          npcGltf = inst;
+          inst.scene.visible = npcRig.root.visible;
+          inst.scene.position.copy(npcRig.root.position);
+          inst.scene.rotation.y = npcRig.root.rotation.y;
+          scene.add(inst.scene);
+        },
+      });
+    };
     scene.add(npcRig.root);
+    attachNpcGltfUpgrade(npcAsset, npcSwapGen);
 
     // Optional Secondary NPC (for dual-presence climax in Origin Chamber s3e5)
     let secondaryNpcAsset: UnifiedCharacterAssetHandle | null = null;
     let secondaryNpcRig: UnifiedCharacterAssetHandle['rig'] | null = null;
+    let secondaryNpcGltf: GltfCharacterInstance | null = null;
     if (scene3D.secondaryNpcAnchor) {
       const secId = resolveArchetype(scene3D.secondaryNpcAnchor.speakerId);
       secondaryNpcAsset = createUnifiedCharacterAsset({
@@ -714,6 +731,18 @@ export const Temporal3DViewport = forwardRef<Temporal3DViewportHandle, Temporal3
       const sec3 = worldPctTo3D(scene3D.secondaryNpcAnchor.x, scene3D.secondaryNpcAnchor.depth, initRoom);
       secondaryNpcRig.root.position.set(sec3.x, sec3.y, sec3.z);
       scene.add(secondaryNpcRig.root);
+      const secAssetRef = secondaryNpcAsset;
+      const secRigRef = secondaryNpcRig;
+      void tryUpgradeCharacterAssetWithGltf(secAssetRef, {
+        castShadow: allowShadows,
+        isCancelled: () => disposed,
+        onAttached: (inst) => {
+          secondaryNpcGltf = inst;
+          inst.scene.position.copy(secRigRef.root.position);
+          inst.scene.rotation.y = secRigRef.root.rotation.y;
+          scene.add(inst.scene);
+        },
+      });
     }
 
     // Goal waypoint ring mesh on ground
@@ -1112,6 +1141,11 @@ export const Temporal3DViewport = forwardRef<Temporal3DViewportHandle, Temporal3
       // 2. Primary NPC Rig (hot-swap archetype without rebuilding WebGL context / scene!)
       const desiredNpcArchetype = resolveArchetype(p.speakerId);
       if (desiredNpcArchetype !== currentNpcArchetype) {
+        npcSwapGen += 1;
+        if (npcGltf) {
+          scene.remove(npcGltf.scene);
+          npcGltf = null;
+        }
         scene.remove(npcRig.root);
         npcAsset.dispose();
         currentNpcArchetype = desiredNpcArchetype;
@@ -1126,11 +1160,11 @@ export const Temporal3DViewport = forwardRef<Temporal3DViewportHandle, Temporal3
         });
         npcRig = npcAsset.rig;
         scene.add(npcRig.root);
+        attachNpcGltfUpgrade(npcAsset, npcSwapGen);
       }
 
       let npcWorldX = p3.x;
       if (p.showNpc && p.npcAnchor && (p.episodeId !== 's1e1' || p.cruiserVisible)) {
-        npcRig.root.visible = true;
         const n3 = worldPctTo3D(p.npcAnchor.x, p.npcAnchor.depth, p.roomId);
         npcWorldX = n3.x;
         npcRig.root.position.set(n3.x, n3.y, n3.z);
@@ -1156,8 +1190,18 @@ export const Temporal3DViewport = forwardRef<Temporal3DViewportHandle, Temporal3
           showRadio: false,
           showEvidenceProp: false,
         });
+        if (npcGltf) {
+          npcRig.root.visible = false;
+          npcGltf.scene.visible = true;
+          npcGltf.scene.position.copy(npcRig.root.position);
+          npcGltf.scene.rotation.y = npcRig.root.rotation.y;
+          npcGltf.update(p.dialogueOpen ? 'converse' : 'idle', dt, 1);
+        } else {
+          npcRig.root.visible = true;
+        }
       } else {
         npcRig.root.visible = false;
+        if (npcGltf) npcGltf.scene.visible = false;
       }
 
       // Track dedicated soft Character Renaissance fill & rim lights on active player/NPC midpoint
@@ -1177,7 +1221,6 @@ export const Temporal3DViewport = forwardRef<Temporal3DViewportHandle, Temporal3
       // Optional Secondary NPC Rig (e.g. Operator waiting across Origin Chamber in s3e5)
       if (secondaryNpcRig && scene3D.secondaryNpcAnchor) {
         const secVisible = p.speakerId !== scene3D.secondaryNpcAnchor.speakerId;
-        secondaryNpcRig.root.visible = secVisible;
         if (secVisible) {
           const secDx = THREE.MathUtils.clamp((p.kinematics.x - scene3D.secondaryNpcAnchor.x) / 28, -0.42, 0.42);
           const secTargets = computeNpcTargets({
@@ -1199,6 +1242,18 @@ export const Temporal3DViewport = forwardRef<Temporal3DViewportHandle, Temporal3
             showRadio: false,
             showEvidenceProp: false,
           });
+          if (secondaryNpcGltf) {
+            secondaryNpcRig.root.visible = false;
+            secondaryNpcGltf.scene.visible = true;
+            secondaryNpcGltf.scene.position.copy(secondaryNpcRig.root.position);
+            secondaryNpcGltf.scene.rotation.y = secondaryNpcRig.root.rotation.y;
+            secondaryNpcGltf.update('idle', dt, 1);
+          } else {
+            secondaryNpcRig.root.visible = true;
+          }
+        } else {
+          secondaryNpcRig.root.visible = false;
+          if (secondaryNpcGltf) secondaryNpcGltf.scene.visible = false;
         }
       }
 
@@ -1470,6 +1525,14 @@ export const Temporal3DViewport = forwardRef<Temporal3DViewportHandle, Temporal3
       if (playerGltf) {
         scene.remove(playerGltf.scene);
         playerGltf = null;
+      }
+      if (npcGltf) {
+        scene.remove(npcGltf.scene);
+        npcGltf = null;
+      }
+      if (secondaryNpcGltf) {
+        scene.remove(secondaryNpcGltf.scene);
+        secondaryNpcGltf = null;
       }
       playerAsset.dispose();
       npcAsset.dispose();

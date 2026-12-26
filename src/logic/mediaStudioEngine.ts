@@ -192,7 +192,7 @@ export const CHARACTER_CAMERA_PRESETS: CharacterCameraPresetSpec[] = [
     azimuthRad: 0.06,
     elevationRad: 0.03,
     framingZone: 'full',
-    margin: 1.24,
+    margin: 1.3,
   },
   {
     id: 'three_quarter',
@@ -258,7 +258,7 @@ export const CHARACTER_CAMERA_PRESETS: CharacterCameraPresetSpec[] = [
     azimuthRad: 0,
     elevationRad: 0.01,
     framingZone: 'full',
-    margin: 1.24,
+    margin: 1.3,
   },
   {
     id: 'turnaround_side',
@@ -269,7 +269,7 @@ export const CHARACTER_CAMERA_PRESETS: CharacterCameraPresetSpec[] = [
     azimuthRad: Math.PI * 0.5,
     elevationRad: 0.01,
     framingZone: 'full',
-    margin: 1.26,
+    margin: 1.3,
   },
   {
     id: 'turnaround_rear',
@@ -280,7 +280,7 @@ export const CHARACTER_CAMERA_PRESETS: CharacterCameraPresetSpec[] = [
     azimuthRad: Math.PI,
     elevationRad: 0.01,
     framingZone: 'full',
-    margin: 1.24,
+    margin: 1.3,
   },
 ];
 
@@ -435,6 +435,8 @@ export const CHARACTER_EXPRESSION_OPTIONS: Array<{ id: CharacterExpressionId; la
 ];
 
 export type StudioLightingPresetId =
+  | 'sculpting_inspection'
+  | 'handcrafted_noir'
   | 'neutral_studio'
   | 'cinematic_noir'
   | 'hero_lighting'
@@ -467,6 +469,44 @@ export interface StudioLightingPresetSpec {
 }
 
 export const STUDIO_LIGHTING_PRESETS: StudioLightingPresetSpec[] = [
+  {
+    id: 'sculpting_inspection',
+    label: 'Sculpting Inspection',
+    keyColor: 0xfbfaf7,
+    keyIntensity: 2.0,
+    keyPos: [2.4, 3.0, 3.2],
+    fillColor: 0xdce3ec,
+    fillIntensity: 0.95,
+    fillPos: [-2.8, 1.9, 2.4],
+    rimColor: 0xd8dfe8,
+    rimIntensity: 0.85,
+    rimPos: [-0.8, 2.3, -3.0],
+    hemiSky: 0xeaf0f6,
+    hemiGround: 0x50555e,
+    hemiIntensity: 0.78,
+    bgColor: 0x3b414a,
+    fogDensity: 0,
+    envIntensity: 0.65,
+  },
+  {
+    id: 'handcrafted_noir',
+    label: 'Handcrafted Noir',
+    keyColor: 0xf3d4a4,
+    keyIntensity: 2.35,
+    keyPos: [2.6, 2.9, 2.5],
+    fillColor: 0x627f9b,
+    fillIntensity: 0.62,
+    fillPos: [-2.9, 1.5, 2.0],
+    rimColor: 0x73b8c0,
+    rimIntensity: 1.55,
+    rimPos: [-1.7, 2.5, -2.6],
+    hemiSky: 0x7592aa,
+    hemiGround: 0x161c24,
+    hemiIntensity: 0.46,
+    bgColor: 0x121820,
+    fogDensity: 0,
+    envIntensity: 0.72,
+  },
   {
     id: 'neutral_studio',
     label: 'Neutral Studio',
@@ -919,6 +959,7 @@ export type CharacterPresentationMode =
   | 'lineup'
   | 'cast_lineup'
   | 'maren_compare'
+  | 'investigator_compare'
   | 'quality_compare';
 
 export interface StudioRenderSettings {

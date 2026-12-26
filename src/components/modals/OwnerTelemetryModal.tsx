@@ -23,6 +23,7 @@ import {
 import { auth, db, googleProvider } from '../../firebase';
 import { OperationType, handleFirestoreError } from '../../firestoreErrors';
 import {
+  flushTelemetryOutbox,
   getRelayDiagnosticsState,
   retryPendingWorldSignal,
   type RelayDiagnosticsSnapshot,
@@ -333,6 +334,7 @@ export function OwnerTelemetryModal({ onClose }: { onClose: () => void }) {
   const [chartGranularity, setChartGranularity] = useState<TimeGranularity>('daily');
   const [clientDimension, setClientDimension] = useState<'device' | 'browser' | 'os'>('device');
   const [eventFilter, setEventFilter] = useState<string>('all');
+  const [beaconStatusFilter, setBeaconStatusFilter] = useState<'all' | 'solo' | 'matched' | 'upgraded'>('all');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [autoPulseExpress, setAutoPulseExpress] = useState(false);
   const [shareRegionalCardOpen, setShareRegionalCardOpen] = useState(false);
@@ -514,6 +516,7 @@ export function OwnerTelemetryModal({ onClose }: { onClose: () => void }) {
             const raw = d.data() as Record<string, unknown>;
             const ts = raw.createdAt as Timestamp | undefined;
             wRows.push({
+              id: d.id,
               countryCode: String(raw.countryCode || 'US'),
               countryName: String(raw.countryName || 'Unknown'),
               region: typeof raw.region === 'string' ? raw.region : undefined,
@@ -1068,6 +1071,23 @@ export function OwnerTelemetryModal({ onClose }: { onClose: () => void }) {
     });
   }, [cloudRows, cloudSummary.sessionGeoById, eventFilter, searchQuery]);
 
+  const filteredWorldSignals = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return cloudSummary.reconciledWorldSignals.filter((w) => {
+      if (beaconStatusFilter !== 'all' && w.matchStatus !== beaconStatusFilter) return false;
+      if (!q) return true;
+      return (
+        w.locationLabel.toLowerCase().includes(q) ||
+        w.city.toLowerCase().includes(q) ||
+        (w.region || '').toLowerCase().includes(q) ||
+        w.countryName.toLowerCase().includes(q) ||
+        w.countryCode.toLowerCase().includes(q) ||
+        w.episodeId.toLowerCase().includes(q) ||
+        (w.id || '').toLowerCase().includes(q)
+      );
+    });
+  }, [beaconStatusFilter, cloudSummary.reconciledWorldSignals, searchQuery]);
+
   const totalPuzzlesSolved = Object.values(mergedPuzzles).reduce((a, b) => a + b, 0);
   const totalEndingsReached = Object.values(mergedEndings).reduce((a, b) => a + b, 0);
 
@@ -1264,6 +1284,30 @@ export function OwnerTelemetryModal({ onClose }: { onClose: () => void }) {
                   Express live buffer unavailable ({expressReadError}). Showing persistent Firestore archive.
                 </div>
               )}
+              {worldSignalsReadError && (
+                <div className="border border-red-500/45 bg-red-950/30 p-2.5 font-mono text-xs text-red-200">
+                  World Signals archive read error: {worldSignalsReadError}
+                </div>
+              )}
+              {worldSignalsTotalCount !== null &&
+                worldSignalsTotalCount > worldSignalRows.length &&
+                rangePreset !== 'all' && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 border border-[#5ba4a4]/45 bg-[#0c1b1d] px-3 py-2 font-mono text-xs text-[#9ee8e4]">
+                    <span>
+                      {worldSignalsTotalCount - worldSignalRows.length} archived relay{' '}
+                      {worldSignalsTotalCount - worldSignalRows.length === 1 ? 'ping is' : 'pings are'}{' '}
+                      outside the <strong>{activeBounds.label}</strong> window ({worldSignalRows.length}{' '}
+                      / {worldSignalsTotalCount} loaded).
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => handleSelectRangePreset('all')}
+                      className="border border-[#5ce1d4]/60 bg-[#081316] px-2.5 py-1 text-[11px] font-semibold text-[#5ce1d4] hover:bg-[#5ce1d4] hover:text-[#07090d]"
+                    >
+                      Show All Time
+                    </button>
+                  </div>
+                )}
               {statusMessage && (
                 <div className="border border-[#5ba4a4]/40 bg-[#0c1b1d] p-2.5 font-mono text-xs text-[#70c7c4]">
                   {statusMessage}
@@ -1697,6 +1741,13 @@ export function OwnerTelemetryModal({ onClose }: { onClose: () => void }) {
                         <span className="mt-0.5 block text-[10px] text-[#9aa7b8] tabular-nums">
                           {cloudSummary.geoDiagnostics.matchedWorldSignals} matched ({cloudSummary.geoDiagnostics.upgradedFromBeaconSessions} upgraded) · {cloudSummary.geoDiagnostics.unmatchedWorldSignals} solo
                         </span>
+                        <button
+                          type="button"
+                          onClick={() => setActiveTab('cloud')}
+                          className="mt-1.5 font-mono text-[10px] text-[#5ce1d4] underline-offset-2 hover:underline"
+                        >
+                          Inspect all {worldSignalRows.length} relay pings →
+                        </button>
                       </div>
                     </div>
 
@@ -1782,24 +1833,27 @@ export function OwnerTelemetryModal({ onClose }: { onClose: () => void }) {
                     />
                     <HorizontalBarBreakdown
                       title="Top Regions / States"
-                      subtitle="Landing & active session regions"
-                      items={topEntries(mergedRegions, 8)}
+                      subtitle="All landing & active session regions"
+                      items={topEntries(mergedRegions, 250)}
                       accentColor="#e5a94c"
                       emptyLabel="Regional breakdown populates with location sharing."
+                      initialVisibleCount={10}
                     />
                     <HorizontalBarBreakdown
                       title="Top Countries"
                       subtitle="Coarse IP & world signal relay breakdown"
-                      items={topEntries(mergedCountries, 8)}
+                      items={topEntries(mergedCountries, 250)}
                       accentColor="#70c7c4"
                       emptyLabel="No country signals recorded in this window."
+                      initialVisibleCount={10}
                     />
                     <HorizontalBarBreakdown
                       title="Top City Relays"
-                      subtitle="Anonymized city-level hubs"
-                      items={topEntries(mergedCities, 8)}
+                      subtitle="All anonymized city-level hubs"
+                      items={topEntries(mergedCities, 250)}
                       accentColor="#d99b43"
                       emptyLabel="City hubs appear as players connect with location pulse."
+                      initialVisibleCount={10}
                     />
                     <HorizontalBarBreakdown
                       title="Referrer Hostnames"
@@ -2079,128 +2133,224 @@ export function OwnerTelemetryModal({ onClose }: { onClose: () => void }) {
 
               {/* TAB 5: FIRESTORE CLOUD ARCHIVE */}
               {activeTab === 'cloud' && (
-                <div className="border border-[#1e2937] bg-[#0b1017] p-3.5 sm:p-5">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div>
-                      <h4 className="font-display text-base font-semibold text-[#f0f4f8] sm:text-lg">
-                        Persistent Cloud Milestone Log
-                      </h4>
-                      <p className="text-xs text-[#939fae]">
-                        Showing {filteredCloudRows.length} matching records (loaded {cloudRows.length}{' '}
-                        of {cloudRangeTotalCount} in window · {cloudAllTimeTotalCount} total Firestore
-                        events)
-                      </p>
+                <div className="space-y-4">
+                  {/* World Signal Relay Pings (1:1 parity with Global Signal Network) */}
+                  <div className="border border-[#1e2937] bg-[#0b1017] p-3.5 sm:p-5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <h4 className="font-display text-base font-semibold text-[#f0f4f8] sm:text-lg">
+                          World Signal Relay Pings (<span className="font-mono text-sm text-[#5ce1d4]">world_signals</span>)
+                        </h4>
+                        <p className="text-xs text-[#939fae]">
+                          Showing {filteredWorldSignals.length} of {worldSignalRows.length} loaded relay pings ({worldSignalsTotalCount ?? worldSignalRows.length} all-time in Firestore) — 1:1 parity with Global Signal Network.
+                        </p>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5 font-mono text-[10px]">
+                        {(
+                          [
+                            { id: 'all', label: `All (${worldSignalRows.length})` },
+                            { id: 'solo', label: `Beacon Only (${cloudSummary.geoDiagnostics.unmatchedWorldSignals})` },
+                            { id: 'matched', label: `Matched (${cloudSummary.geoDiagnostics.matchedWorldSignals - cloudSummary.geoDiagnostics.upgradedFromBeaconSessions})` },
+                            { id: 'upgraded', label: `Upgraded (${cloudSummary.geoDiagnostics.upgradedFromBeaconSessions})` },
+                          ] as const
+                        ).map((f) => (
+                          <button
+                            key={f.id}
+                            type="button"
+                            onClick={() => setBeaconStatusFilter(f.id)}
+                            className={`border px-2 py-1 transition-colors ${
+                              beaconStatusFilter === f.id
+                                ? 'border-[#5ce1d4] bg-[#0c2024] text-[#9ff3ea]'
+                                : 'border-[#243244] bg-[#070b11] text-[#9aa7b8] hover:text-[#f0f4f8]'
+                            }`}
+                          >
+                            {f.label}
+                          </button>
+                        ))}
+                      </div>
                     </div>
-                    <div className="flex flex-wrap items-center gap-2">
-                      {hasMoreCloud && cloudRows.length < CLOUD_MAX_ROWS && (
-                        <button
-                          type="button"
-                          onClick={() => void handleLoadMoreCloud()}
-                          disabled={loadingMoreCloud}
-                          className="inline-flex min-h-[40px] items-center gap-1.5 border border-[#5ba4a4]/60 bg-[#0d1c1f] px-3 py-1.5 font-mono text-xs text-[#70c7c4] hover:border-[#70c7c4] disabled:opacity-50 sm:min-h-[34px]"
-                        >
-                          {loadingMoreCloud ? 'Loading...' : 'Load Older (+1,000)'}
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        onClick={handleExportCsv}
-                        disabled={cloudRows.length === 0}
-                        className="inline-flex min-h-[40px] items-center gap-1.5 border border-[#243040] bg-[#0d141f] px-3 py-1.5 font-mono text-xs text-[#dce3ec] hover:border-[#70c7c4] disabled:opacity-50 sm:min-h-[34px]"
-                      >
-                        <FileSpreadsheet className="h-3.5 w-3.5 text-[#70c7c4]" />
-                        Export CSV
-                      </button>
-                      <button
-                        type="button"
-                        onClick={handleExportReport}
-                        disabled={!expressStats && cloudRows.length === 0}
-                        className="inline-flex min-h-[40px] items-center gap-1.5 border border-[#243040] bg-[#0d141f] px-3 py-1.5 font-mono text-xs text-[#dce3ec] hover:border-[#d99b43] disabled:opacity-50 sm:min-h-[34px]"
-                      >
-                        <Download className="h-3.5 w-3.5 text-[#d99b43]" />
-                        Export JSON
-                      </button>
+
+                    <div className="mt-3 max-h-[300px] overflow-auto cockpit-scroll">
+                      <table className="w-full min-w-[460px] text-left font-mono text-xs sm:min-w-0">
+                        <thead className="sticky top-0 bg-[#0b1017]">
+                          <tr className="border-b border-[#1c2635] text-[11px] text-[#939fae]">
+                            <th className="py-2 pr-3 font-normal">Timestamp</th>
+                            <th className="py-2 pr-3 font-normal">Location</th>
+                            <th className="py-2 pr-3 font-normal">Surface</th>
+                            <th className="py-2 pr-3 font-normal">Episode</th>
+                            <th className="py-2 pr-3 font-normal">Session Match</th>
+                            <th className="hidden py-2 text-right font-normal md:table-cell">Beacon ID</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {filteredWorldSignals.map((w, idx) => (
+                            <tr
+                              key={w.id || `${w.createdAtMs}_${w.city}_${idx}`}
+                              className="h-9 border-b border-[#131b26] text-[#dce3ec] transition-colors hover:bg-[#101722]"
+                            >
+                              <td className="py-1.5 pr-3 whitespace-nowrap tabular-nums text-[#9aa7b8]">
+                                {new Date(w.createdAtMs).toLocaleString()}
+                              </td>
+                              <td className="py-1.5 pr-3 text-[#f0f4f8]">{w.locationLabel}</td>
+                              <td className="py-1.5 pr-3 text-[#70c7c4]">{w.surface || 'legacy'}</td>
+                              <td className="py-1.5 pr-3 text-[#eab867]">{w.episodeId || '—'}</td>
+                              <td className="py-1.5 pr-3">
+                                <span
+                                  className={
+                                    w.matchStatus === 'solo'
+                                      ? 'text-[#eab867]'
+                                      : w.matchStatus === 'upgraded'
+                                      ? 'text-[#5ce1d4]'
+                                      : 'text-[#77c294]'
+                                  }
+                                >
+                                  {w.matchStatus === 'solo'
+                                    ? 'Beacon Only'
+                                    : w.matchStatus === 'upgraded'
+                                    ? 'Upgraded'
+                                    : 'Matched'}
+                                </span>
+                              </td>
+                              <td className="hidden py-1.5 text-right text-[#8f9cab] md:table-cell">
+                                {(w.id || '—').slice(0, 22)}
+                              </td>
+                            </tr>
+                          ))}
+                          {!loadingData && filteredWorldSignals.length === 0 && (
+                            <tr>
+                              <td colSpan={6} className="py-6 text-center text-[#939fae]">
+                                No relay pings match the current filter.
+                              </td>
+                            </tr>
+                          )}
+                        </tbody>
+                      </table>
                     </div>
                   </div>
 
-                  <div className="mt-3 max-h-[390px] overflow-auto cockpit-scroll">
-                    <table className="w-full min-w-[460px] text-left font-mono text-xs sm:min-w-0">
-                      <thead className="sticky top-0 bg-[#0b1017]">
-                        <tr className="border-b border-[#1c2635] text-[11px] text-[#939fae]">
-                          <th className="py-2 pr-3 font-normal">Timestamp</th>
-                          <th className="py-2 pr-3 font-normal">Event</th>
-                          <th className="py-2 pr-3 font-normal">Episode / Detail</th>
-                          <th className="hidden py-2 pr-3 font-normal lg:table-cell">Location</th>
-                          <th className="hidden py-2 pr-3 font-normal sm:table-cell">Device</th>
-                          <th className="hidden py-2 pr-3 font-normal md:table-cell">Referrer</th>
-                          <th className="py-2 text-right font-normal">Visitor</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {loadingData && cloudRows.length === 0 ? (
-                          [0, 1, 2, 3, 4].map((idx) => (
-                            <tr key={idx} className="h-10 border-b border-[#131b26]">
-                              <td colSpan={7} className="py-2">
-                                <div className="h-4 animate-pulse bg-[#131b26]" />
-                              </td>
-                            </tr>
-                          ))
-                        ) : (
-                          filteredCloudRows.map((r) => {
-                            const sGeo = r.sessionId ? cloudSummary.sessionGeoById[r.sessionId] : undefined;
-                            const locLabel = formatRowLocationLabel({
-                              city: r.city || sGeo?.city,
-                              region: r.region || sGeo?.region,
-                              countryCode: r.countryCode || sGeo?.countryCode,
-                              countryName: r.countryName || sGeo?.countryName,
-                            });
-                            return (
-                              <tr
-                                key={r.id}
-                                className="h-10 border-b border-[#131b26] text-[#dce3ec] transition-colors hover:bg-[#101722]"
-                              >
-                                <td className="py-2 pr-3 whitespace-nowrap tabular-nums text-[#9aa7b8]">
-                                  <span className="sm:hidden">
-                                    {new Date(r.createdAtMs).toLocaleString([], {
-                                      month: 'short',
-                                      day: 'numeric',
-                                      hour: '2-digit',
-                                      minute: '2-digit',
-                                    })}
-                                  </span>
-                                  <span className="hidden sm:inline">
-                                    {new Date(r.createdAtMs).toLocaleString()}
-                                  </span>
-                                </td>
-                                <td className="py-2 pr-3 text-[#eab867]">{r.eventType}</td>
-                                <td className="py-2 pr-3">
-                                  {r.episodeId || '—'} {r.detail ? `· ${r.detail}` : ''}
-                                </td>
-                                <td className="hidden py-2 pr-3 text-[#cbd5e1] lg:table-cell">
-                                  {locLabel || '—'}
-                                </td>
-                                <td className="hidden py-2 pr-3 text-[#9aa7b8] sm:table-cell">
-                                  {r.deviceType}
-                                </td>
-                                <td className="hidden py-2 pr-3 text-[#9aa7b8] md:table-cell">
-                                  {r.referrerHost}
-                                </td>
-                                <td className="py-2 text-right text-[#70c7c4]">
-                                  {r.visitorId.slice(0, 12)}
+                  <div className="border border-[#1e2937] bg-[#0b1017] p-3.5 sm:p-5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <h4 className="font-display text-base font-semibold text-[#f0f4f8] sm:text-lg">
+                          Persistent Cloud Milestone Log
+                        </h4>
+                        <p className="text-xs text-[#939fae]">
+                          Showing {filteredCloudRows.length} matching records (loaded {cloudRows.length}{' '}
+                          of {cloudRangeTotalCount} in window · {cloudAllTimeTotalCount} total Firestore
+                          events)
+                        </p>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        {hasMoreCloud && cloudRows.length < CLOUD_MAX_ROWS && (
+                          <button
+                            type="button"
+                            onClick={() => void handleLoadMoreCloud()}
+                            disabled={loadingMoreCloud}
+                            className="inline-flex min-h-[40px] items-center gap-1.5 border border-[#5ba4a4]/60 bg-[#0d1c1f] px-3 py-1.5 font-mono text-xs text-[#70c7c4] hover:border-[#70c7c4] disabled:opacity-50 sm:min-h-[34px]"
+                          >
+                            {loadingMoreCloud ? 'Loading...' : 'Load Older (+1,000)'}
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={handleExportCsv}
+                          disabled={cloudRows.length === 0}
+                          className="inline-flex min-h-[40px] items-center gap-1.5 border border-[#243040] bg-[#0d141f] px-3 py-1.5 font-mono text-xs text-[#dce3ec] hover:border-[#70c7c4] disabled:opacity-50 sm:min-h-[34px]"
+                        >
+                          <FileSpreadsheet className="h-3.5 w-3.5 text-[#70c7c4]" />
+                          Export CSV
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handleExportReport}
+                          disabled={!expressStats && cloudRows.length === 0}
+                          className="inline-flex min-h-[40px] items-center gap-1.5 border border-[#243040] bg-[#0d141f] px-3 py-1.5 font-mono text-xs text-[#dce3ec] hover:border-[#d99b43] disabled:opacity-50 sm:min-h-[34px]"
+                        >
+                          <Download className="h-3.5 w-3.5 text-[#d99b43]" />
+                          Export JSON
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="mt-3 max-h-[390px] overflow-auto cockpit-scroll">
+                      <table className="w-full min-w-[460px] text-left font-mono text-xs sm:min-w-0">
+                        <thead className="sticky top-0 bg-[#0b1017]">
+                          <tr className="border-b border-[#1c2635] text-[11px] text-[#939fae]">
+                            <th className="py-2 pr-3 font-normal">Timestamp</th>
+                            <th className="py-2 pr-3 font-normal">Event</th>
+                            <th className="py-2 pr-3 font-normal">Episode / Detail</th>
+                            <th className="hidden py-2 pr-3 font-normal lg:table-cell">Location</th>
+                            <th className="hidden py-2 pr-3 font-normal sm:table-cell">Device</th>
+                            <th className="hidden py-2 pr-3 font-normal md:table-cell">Referrer</th>
+                            <th className="py-2 text-right font-normal">Visitor</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {loadingData && cloudRows.length === 0 ? (
+                            [0, 1, 2, 3, 4].map((idx) => (
+                              <tr key={idx} className="h-10 border-b border-[#131b26]">
+                                <td colSpan={7} className="py-2">
+                                  <div className="h-4 animate-pulse bg-[#131b26]" />
                                 </td>
                               </tr>
-                            );
-                          })
-                        )}
-                        {!loadingData && filteredCloudRows.length === 0 && (
-                          <tr>
-                            <td colSpan={7} className="py-8 text-center text-[#939fae]">
-                              No Firestore milestone events match the current filter.
-                            </td>
-                          </tr>
-                        )}
-                      </tbody>
-                    </table>
+                            ))
+                          ) : (
+                            filteredCloudRows.map((r) => {
+                              const sGeo = r.sessionId ? cloudSummary.sessionGeoById[r.sessionId] : undefined;
+                              const locLabel = formatRowLocationLabel({
+                                city: r.city || sGeo?.city,
+                                region: r.region || sGeo?.region,
+                                countryCode: r.countryCode || sGeo?.countryCode,
+                                countryName: r.countryName || sGeo?.countryName,
+                              });
+                              return (
+                                <tr
+                                  key={r.id}
+                                  className="h-10 border-b border-[#131b26] text-[#dce3ec] transition-colors hover:bg-[#101722]"
+                                >
+                                  <td className="py-2 pr-3 whitespace-nowrap tabular-nums text-[#9aa7b8]">
+                                    <span className="sm:hidden">
+                                      {new Date(r.createdAtMs).toLocaleString([], {
+                                        month: 'short',
+                                        day: 'numeric',
+                                        hour: '2-digit',
+                                        minute: '2-digit',
+                                      })}
+                                    </span>
+                                    <span className="hidden sm:inline">
+                                      {new Date(r.createdAtMs).toLocaleString()}
+                                    </span>
+                                  </td>
+                                  <td className="py-2 pr-3 text-[#eab867]">{r.eventType}</td>
+                                  <td className="py-2 pr-3">
+                                    {r.episodeId || '—'} {r.detail ? `· ${r.detail}` : ''}
+                                  </td>
+                                  <td className="hidden py-2 pr-3 text-[#cbd5e1] lg:table-cell">
+                                    {locLabel || '—'}
+                                  </td>
+                                  <td className="hidden py-2 pr-3 text-[#9aa7b8] sm:table-cell">
+                                    {r.deviceType}
+                                  </td>
+                                  <td className="hidden py-2 pr-3 text-[#9aa7b8] md:table-cell">
+                                    {r.referrerHost}
+                                  </td>
+                                  <td className="py-2 text-right text-[#70c7c4]">
+                                    {r.visitorId.slice(0, 12)}
+                                  </td>
+                                </tr>
+                              );
+                            })
+                          )}
+                          {!loadingData && filteredCloudRows.length === 0 && (
+                            <tr>
+                              <td colSpan={7} className="py-8 text-center text-[#939fae]">
+                                No Firestore milestone events match the current filter.
+                              </td>
+                            </tr>
+                          )}
+                        </tbody>
+                      </table>
+                    </div>
                   </div>
                 </div>
               )}
@@ -2346,13 +2496,16 @@ export function OwnerTelemetryModal({ onClose }: { onClose: () => void }) {
                         <button
                           type="button"
                           onClick={() => {
-                            void retryPendingWorldSignal().finally(() => {
+                            void Promise.allSettled([
+                              flushTelemetryOutbox(),
+                              retryPendingWorldSignal(),
+                            ]).finally(() => {
                               setRelayDiag(getRelayDiagnosticsState());
                             });
                           }}
                           className="inline-flex min-h-[34px] items-center gap-1.5 border border-[#d99b43]/60 bg-[#171209] px-3 py-1 font-mono text-xs text-[#eab867] hover:bg-[#d99b43] hover:text-[#07090d]"
                         >
-                          Retry Pending Beacon
+                          Flush Outbox &amp; Retry
                         </button>
                       </div>
                     </div>
@@ -2366,14 +2519,12 @@ export function OwnerTelemetryModal({ onClose }: { onClose: () => void }) {
                         </span>
                       </div>
                       <div className="border border-[#192330] bg-[#070b11] p-2.5">
-                        <span className="block text-[10px] text-[#8f9cab]">ARCHIVE / LIVE STATUS</span>
-                        <strong className="mt-0.5 block text-[#70c7c4]">
-                          {relayDiag.archiveStatus} · live:{relayDiag.liveStatus}
+                        <span className="block text-[10px] text-[#8f9cab]">PERSISTENT OUTBOX</span>
+                        <strong className="mt-0.5 block text-[#70c7c4] tabular-nums">
+                          {relayDiag.outboxTotalPending} queued
                         </strong>
-                        <span className="block text-[10px] text-[#939fae]">
-                          {relayDiag.paginationTruncated || relayDiag.hasMoreArchive
-                            ? 'Pagination active (more docs)'
-                            : 'Complete window loaded'}
+                        <span className="block text-[10px] text-[#939fae] tabular-nums">
+                          Milestones: {relayDiag.milestonePendingWrites} pend · {relayDiag.milestoneFailedWrites} fail
                         </span>
                       </div>
                       <div className="border border-[#192330] bg-[#070b11] p-2.5">
@@ -2391,7 +2542,7 @@ export function OwnerTelemetryModal({ onClose }: { onClose: () => void }) {
                           R: {relayDiag.lastReadAt ? new Date(relayDiag.lastReadAt).toLocaleTimeString() : '—'}
                         </strong>
                         <span className="block truncate text-[10px] text-[#939fae]">
-                          W: {relayDiag.lastWriteAt ? new Date(relayDiag.lastWriteAt).toLocaleTimeString() : '—'}
+                          B: {relayDiag.lastWriteAt ? new Date(relayDiag.lastWriteAt).toLocaleTimeString() : '—'} · M: {relayDiag.lastMilestoneWriteAt ? new Date(relayDiag.lastMilestoneWriteAt).toLocaleTimeString() : '—'}
                         </span>
                       </div>
                     </div>
@@ -2404,12 +2555,14 @@ export function OwnerTelemetryModal({ onClose }: { onClose: () => void }) {
                           {' → '}
                           {relayDiag.latestSignalAt ? new Date(relayDiag.latestSignalAt).toLocaleDateString() : '—'}
                         </span>
+                        {' · '}Archive: <span className="text-[#70c7c4]">{relayDiag.archiveStatus}</span> · live:{relayDiag.liveStatus}
                       </p>
-                      {(worldSignalsReadError || relayDiag.lastReadError || relayDiag.lastWriteError) && (
+                      {(worldSignalsReadError || relayDiag.lastReadError || relayDiag.lastWriteError || relayDiag.lastMilestoneWriteError) && (
                         <div className="border border-red-500/35 bg-red-950/25 p-2 text-red-200">
                           {worldSignalsReadError && <p>Owner archive read error: {worldSignalsReadError}</p>}
                           {relayDiag.lastReadError && <p>Map archive read error: {relayDiag.lastReadError}</p>}
                           {relayDiag.lastWriteError && <p>Last beacon write error: {relayDiag.lastWriteError}</p>}
+                          {relayDiag.lastMilestoneWriteError && <p>Last milestone write error: {relayDiag.lastMilestoneWriteError}</p>}
                         </div>
                       )}
                     </div>

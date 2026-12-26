@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { GraphicsPreset } from '../../../types/game';
+import type { GraphicsPreset, YearKey } from '../../../types/game';
 import type { CharacterArchetypeId } from './characterRig';
 import { CHARACTER_MORPH_TARGET_NAMES } from './stylizedCharacterGeometry';
 import type { SkinnedBoneName } from './skinnedCharacterBuilder';
@@ -11,6 +11,12 @@ import type { SkinnedBoneName } from './skinnedCharacterBuilder';
  */
 export interface CharacterAssetProvenance {
   archetype: CharacterArchetypeId;
+  /** Optional era variant scope (e.g., 1920, 1953, 1986, 2019). Omit for all-era base model. */
+  year?: YearKey;
+  /** Optional quality tier scope. Omit to serve across tiers that pass budget validation. */
+  tier?: GraphicsPreset;
+  /** Optional approved wardrobe variant identifier (e.g., 'storm_shell', 'archivist_coat'). */
+  wardrobeVariant?: string;
   assetUrl: string;
   version: string;
   author: string;
@@ -22,13 +28,107 @@ export interface CharacterAssetProvenance {
 }
 
 /**
+ * Structured variant descriptor supporting per-character, timeline era,
+ * quality tier, and approved wardrobe variant GLB overrides.
+ */
+export interface CharacterGltfVariantSpec {
+  id: string;
+  archetype: CharacterArchetypeId;
+  assetUrl: string;
+  /** Optional era restriction; omit for universal era fallback. */
+  year?: YearKey;
+  /** Optional graphics tier target; omit for any tier passing budget checks. */
+  tier?: GraphicsPreset;
+  /** Optional approved wardrobe variant slug. */
+  wardrobeVariant?: string;
+  /** Human-readable label shown inside Character Import Lab & registry diagnostics. */
+  label: string;
+  provenanceKey?: string;
+}
+
+/**
+ * Multi-gate production approval state.
+ * A GLB asset passing file validation MUST NOT automatically replace a live gameplay
+ * character until visual, animation, equipment, and gameplay compatibility checks
+ * are explicitly signed off.
+ */
+export type CharacterApprovalStatus =
+  | 'draft'
+  | 'in_review'
+  | 'approved'
+  | 'rolled_back'
+  | 'rejected';
+
+export interface CharacterAssetApprovalRecord {
+  /** Matches `CharacterGltfVariantSpec.id` or base `CharacterArchetypeId`. */
+  assetId: string;
+  archetype: CharacterArchetypeId;
+  version: string;
+  status: CharacterApprovalStatus;
+  gates: {
+    fileValidationPassed: boolean;
+    visualApproved: boolean;
+    animationTested: boolean;
+    equipmentTested: boolean;
+    gameplayCompatTested: boolean;
+  };
+  reviewer?: string;
+  approvedAtIso?: string;
+  rollbackReason?: string;
+  notes?: string;
+}
+
+/**
  * Authoritative registry of verified external GLB provenance records.
  * Intentionally EMPTY until real sculpted character assets exist on disk —
  * zero placeholder URLs or fabricated asset entries.
  */
 export const CHARACTER_GLTF_PROVENANCE_REGISTRY: Partial<
-  Record<CharacterArchetypeId, CharacterAssetProvenance>
+  Record<string, CharacterAssetProvenance>
 > = {};
+
+/**
+ * Authoritative approval ledger gating runtime activation of sculpted GLB assets.
+ * Intentionally EMPTY until real sculpted assets pass all 5 sign-off gates.
+ */
+export const CHARACTER_GLTF_APPROVAL_REGISTRY: Partial<
+  Record<string, CharacterAssetApprovalRecord>
+> = {};
+
+/**
+ * Returns true strictly when an asset record is manually marked `'approved'` AND all
+ * 5 sign-off gates (validation, visual, animation, equipment, gameplay) are true.
+ */
+export function isCharacterApprovalReady(
+  record: CharacterAssetApprovalRecord | null | undefined
+): boolean {
+  if (!record || record.status !== 'approved') return false;
+  const g = record.gates;
+  return Boolean(
+    g.fileValidationPassed &&
+      g.visualApproved &&
+      g.animationTested &&
+      g.equipmentTested &&
+      g.gameplayCompatTested
+  );
+}
+
+/**
+ * Pure helper producing a rolled-back copy of an approval record so runtime resolution
+ * immediately reverts to the reliable procedural fallback rig.
+ */
+export function rollbackCharacterApproval(
+  record: CharacterAssetApprovalRecord,
+  reason: string,
+  timestampIso = new Date().toISOString()
+): CharacterAssetApprovalRecord {
+  return {
+    ...record,
+    status: 'rolled_back',
+    rollbackReason: reason.trim() || 'Manual rollback to procedural fallback',
+    notes: `${record.notes ? `${record.notes} | ` : ''}Rolled back at ${timestampIso}`,
+  };
+}
 
 /** Canonical 17-bone hierarchy expected on imported sculpted GLB rigs. */
 export const REQUIRED_CANONICAL_BONES: readonly SkinnedBoneName[] = [
@@ -488,3 +588,208 @@ export function validateGltfCharacterAsset(input: {
     checks,
   };
 }
+
+export interface SkeletonHierarchyNode {
+  name: string;
+  depth: number;
+  matchedCanonical: SkinnedBoneName | null;
+  childCount: number;
+}
+
+export interface MaterialInventoryEntry {
+  name: string;
+  type: string;
+  roughness: number | null;
+  metalness: number | null;
+  textureSlots: string[];
+  transparent: boolean;
+}
+
+export interface TextureInventoryEntry {
+  name: string;
+  width: number;
+  height: number;
+  isPowerOfTwo: boolean;
+  estimatedMb: number;
+}
+
+export interface AnimationClipInventoryEntry {
+  name: string;
+  durationSec: number;
+  trackCount: number;
+}
+
+export interface GltfSceneInventory {
+  validation: CharacterAssetValidationReport;
+  bounds: {
+    widthM: number;
+    heightM: number;
+    depthM: number;
+    minYM: number;
+    maxYM: number;
+  };
+  skeletonHierarchy: SkeletonHierarchyNode[];
+  materials: MaterialInventoryEntry[];
+  textures: TextureInventoryEntry[];
+  clips: AnimationClipInventoryEntry[];
+  morphTargets: string[];
+  sockets: {
+    rightHand: string | null;
+    leftHand: string | null;
+    head: string | null;
+    pelvis: string | null;
+    back: string | null;
+  };
+}
+
+function matchCanonicalBoneName(nodeName: string): SkinnedBoneName | null {
+  const lower = nodeName.toLowerCase();
+  for (const canonical of REQUIRED_CANONICAL_BONES) {
+    if (BONE_MATCH_ALIASES[canonical].some((alias) => lower === alias || lower.includes(alias))) {
+      return canonical;
+    }
+  }
+  return null;
+}
+
+/**
+ * Produces a complete structured inspection report for the developer-only
+ * Character Import Lab (geometry, bounds, skeleton tree, materials, textures,
+ * animation clips, morph targets, sockets, and 10-point validation).
+ */
+export function inspectGltfSceneInventory(input: {
+  archetype: CharacterArchetypeId;
+  scene: THREE.Object3D;
+  animations?: THREE.AnimationClip[];
+  tier?: GraphicsPreset;
+  provenance?: CharacterAssetProvenance | null;
+}): GltfSceneInventory {
+  const animations = input.animations ?? [];
+  const validation = validateGltfCharacterAsset({
+    archetype: input.archetype,
+    scene: input.scene,
+    animations,
+    tier: input.tier,
+    provenance: input.provenance,
+  });
+
+  input.scene.updateMatrixWorld(true);
+  const box = new THREE.Box3();
+  const skeletonHierarchy: SkeletonHierarchyNode[] = [];
+  const materialMap = new Map<THREE.Material, MaterialInventoryEntry>();
+  const textureSet = new Set<THREE.Texture>();
+  const morphSet = new Set<string>();
+
+  const walkBones = (obj: THREE.Object3D, depth: number) => {
+    const isBone = Boolean((obj as THREE.Bone).isBone);
+    if (isBone) {
+      skeletonHierarchy.push({
+        name: obj.name || '(unnamed_bone)',
+        depth,
+        matchedCanonical: matchCanonicalBoneName(obj.name),
+        childCount: obj.children.filter((c) => Boolean((c as THREE.Bone).isBone)).length,
+      });
+    }
+    for (const child of obj.children) {
+      walkBones(child, isBone ? depth + 1 : depth);
+    }
+  };
+  walkBones(input.scene, 0);
+
+  input.scene.traverse((obj) => {
+    if ((obj as THREE.Mesh).isMesh) {
+      const m = obj as THREE.Mesh;
+      if (m.visible && m.geometry?.attributes?.position) {
+        box.expandByObject(m);
+      }
+      if (m.morphTargetDictionary) {
+        Object.keys(m.morphTargetDictionary).forEach((k) => morphSet.add(k));
+      }
+      const mats = Array.isArray(m.material) ? m.material : [m.material];
+      for (const mat of mats) {
+        if (!mat || materialMap.has(mat)) continue;
+        const slots: string[] = [];
+        let roughness: number | null = null;
+        let metalness: number | null = null;
+        if (mat instanceof THREE.MeshStandardMaterial || mat instanceof THREE.MeshPhysicalMaterial) {
+          roughness = Number(mat.roughness.toFixed(2));
+          metalness = Number(mat.metalness.toFixed(2));
+          const entries: Array<[string, THREE.Texture | null]> = [
+            ['map', mat.map],
+            ['normal', mat.normalMap],
+            ['roughness', mat.roughnessMap],
+            ['metalness', mat.metalnessMap],
+            ['emissive', mat.emissiveMap],
+            ['ao', mat.aoMap],
+          ];
+          for (const [label, tex] of entries) {
+            if (tex) {
+              slots.push(label);
+              textureSet.add(tex);
+            }
+          }
+        }
+        materialMap.set(mat, {
+          name: mat.name || '(unnamed_material)',
+          type: mat.type,
+          roughness,
+          metalness,
+          textureSlots: slots,
+          transparent: Boolean(mat.transparent),
+        });
+      }
+    }
+  });
+
+  const textures: TextureInventoryEntry[] = [];
+  for (const tex of textureSet) {
+    const img = tex.image as { width?: number; height?: number } | undefined;
+    const width = Math.max(0, Number(img?.width) || 0);
+    const height = Math.max(0, Number(img?.height) || 0);
+    const info = estimateTextureBytes(tex);
+    textures.push({
+      name: tex.name || '(embedded_texture)',
+      width,
+      height,
+      isPowerOfTwo: info.isPowerOfTwo,
+      estimatedMb: Number((info.bytes / (1024 * 1024)).toFixed(3)),
+    });
+  }
+
+  const size = new THREE.Vector3();
+  if (!box.isEmpty()) box.getSize(size);
+
+  const rightHit = findMatchingObject(input.scene, ['right_hand_socket', 'righthand', 'hand_r', 'hand.r']);
+  const leftHit = findMatchingObject(input.scene, ['left_hand_socket', 'lefthand', 'hand_l', 'hand.l']);
+  const headHit = findMatchingObject(input.scene, ['head_group', 'head']);
+  const pelvisHit = findMatchingObject(input.scene, ['pelvis', 'hips', 'hip_root']);
+  const backHit = findMatchingObject(input.scene, ['back_socket', 'spine_02', 'chest', 'torso']);
+
+  return {
+    validation,
+    bounds: {
+      widthM: Number(size.x.toFixed(3)),
+      heightM: Number(size.y.toFixed(3)),
+      depthM: Number(size.z.toFixed(3)),
+      minYM: Number((box.isEmpty() ? 0 : box.min.y).toFixed(4)),
+      maxYM: Number((box.isEmpty() ? 0 : box.max.y).toFixed(4)),
+    },
+    skeletonHierarchy,
+    materials: Array.from(materialMap.values()),
+    textures,
+    clips: animations.map((c) => ({
+      name: c.name || '(unnamed_clip)',
+      durationSec: Number(c.duration.toFixed(3)),
+      trackCount: c.tracks.length,
+    })),
+    morphTargets: Array.from(morphSet).sort(),
+    sockets: {
+      rightHand: rightHit?.name || null,
+      leftHand: leftHit?.name || null,
+      head: headHit?.name || null,
+      pelvis: pelvisHit?.name || null,
+      back: backHit?.name || null,
+    },
+  };
+}
+

@@ -1,23 +1,27 @@
 import type { GraphicsPreset, YearKey } from '../../../types/game';
-import { CHARACTER_GLTF_ASSET_MAP } from '../animations/gltfClipAdapter';
+import {
+  CHARACTER_GLTF_APPROVAL_REGISTRY,
+  CHARACTER_GLTF_ASSET_MAP,
+  CHARACTER_GLTF_VARIANT_MAP,
+  isCharacterApprovalReady,
+} from '../animations/gltfClipAdapter';
 import { CHARACTER_MORPH_TARGET_NAMES } from './stylizedCharacterGeometry';
 import type { CharacterArchetypeId } from './characterRig';
 import { CHARACTER_ART_BIBLE } from './characterArtBible';
 
 /**
- * Authoritative Hybrid Character Pipeline Registry — Sculptural Character Noir (Phase 1).
+ * Authoritative Hybrid Character Pipeline Registry — v1.55.0 Sculpted Asset Pipeline.
  *
- * Unifies:
- *   - Procedural anatomical `BufferGeometry` + 17-bone GPU `SkinnedMesh` (LBS)
- *   - Articulated 5-digit hands with damped palmar grip
- *   - 5 GPU facial morph targets on Balanced & Cinematic tiers
- *   - Shared procedural PBR `MeshPhysicalMaterial` surface library
- *   - Optional glTF/GLB asset overrides (strictly empty until real hosted assets exist — zero 404s)
+ * Strategy:
+ *   - Primary production target: externally authored sculpted GLB/glTF character assets
+ *     (Blender / ZBrush / Maya), verified through the 10-point validator & 5-gate approval flow.
+ *   - Reliable fallback architecture: articulated procedural 17-bone GPU `SkinnedMesh` rigs
+ *     with 5-digit hands, 10 canonical morph targets, and shared procedural PBR materials.
  *
- * Gameplay viewports (`Temporal3DViewport`) and `CharacterStudioViewport` consume the
- * exact same `buildCharacterRig3D()` factory so promotional assets never diverge from live play.
+ * Gameplay (`Temporal3DViewport`), `CharacterStudioViewport`, and `EnvironmentStudioViewport`
+ * all consume `createUnifiedCharacterAsset()` + `tryUpgradeCharacterAssetWithGltf()`.
  */
-export const SCULPTURAL_PIPELINE_VERSION = '2.0.0-phase1';
+export const SCULPTURAL_PIPELINE_VERSION = '1.55.0-sculpted-pipeline';
 
 export type CharacterRenderBackend = 'procedural_skinned' | 'optional_gltf';
 
@@ -185,11 +189,16 @@ export const SCULPTURAL_TECH_EVALUATION: readonly SculpturalTechEvaluation[] = [
 
 export function getCharacterPipelineSummary() {
   const entries = Object.values(CHARACTER_ASSET_REGISTRY);
+  const approvedIds = Object.values(CHARACTER_GLTF_APPROVAL_REGISTRY).filter((rec) =>
+    isCharacterApprovalReady(rec)
+  );
   return {
     version: SCULPTURAL_PIPELINE_VERSION,
     totalCast: entries.length,
     skinnedCast: entries.filter((e) => e.backend === 'procedural_skinned' || e.optionalGltfUrl !== null).length,
     externalGltfAssets: entries.filter((e) => e.optionalGltfUrl !== null).length,
+    registeredVariants: CHARACTER_GLTF_VARIANT_MAP.length,
+    approvedGltfAssets: approvedIds.length,
     morphTargetsPerHead: CHARACTER_MORPH_TARGET_NAMES.length,
     canonicalBones: 17,
     renderer: 'webgl2' as const,

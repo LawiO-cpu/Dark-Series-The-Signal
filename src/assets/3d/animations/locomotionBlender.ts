@@ -1438,20 +1438,45 @@ export function applyMotionTargetsToRig(
   );
 
   const lidBase = Math.max(targets.blinkClose, (targets.lidDrop ?? 0) * 0.72, targets.eyeSquint * 0.34);
-  const lidScale = THREE.MathUtils.clamp(0.2 + lidBase * 0.92, 0.2, 1.12);
-  const lidY = 0.159 - (lidScale - 0.2) * 0.011;
-  rig.leftEyelid.scale.y = THREE.MathUtils.damp(rig.leftEyelid.scale.y, lidScale, lambdaBlink, safeDt);
-  rig.rightEyelid.scale.y = THREE.MathUtils.damp(rig.rightEyelid.scale.y, lidScale, lambdaBlink, safeDt);
-  rig.leftEyelid.position.y = THREE.MathUtils.damp(rig.leftEyelid.position.y, lidY, lambdaBlink, safeDt);
-  rig.rightEyelid.position.y = THREE.MathUtils.damp(rig.rightEyelid.position.y, lidY, lambdaBlink, safeDt);
+  const almondUpper = rig.leftEyelid.userData?.almondLid as
+    | { baseY: number; baseScaleY: number }
+    | undefined;
+  if (almondUpper) {
+    // Almond eyelid rotates gently forward/down over cornea when blinking or drooping
+    const blinkRot = lidBase * 0.56;
+    const dropY = almondUpper.baseY - lidBase * 0.0042;
+    rig.leftEyelid.rotation.x = THREE.MathUtils.damp(rig.leftEyelid.rotation.x, blinkRot, lambdaBlink, safeDt);
+    rig.rightEyelid.rotation.x = THREE.MathUtils.damp(rig.rightEyelid.rotation.x, blinkRot, lambdaBlink, safeDt);
+    rig.leftEyelid.position.y = THREE.MathUtils.damp(rig.leftEyelid.position.y, dropY, lambdaBlink, safeDt);
+    rig.rightEyelid.position.y = THREE.MathUtils.damp(rig.rightEyelid.position.y, dropY, lambdaBlink, safeDt);
+  } else {
+    const lidScale = THREE.MathUtils.clamp(0.2 + lidBase * 0.92, 0.2, 1.12);
+    const lidY = 0.159 - (lidScale - 0.2) * 0.011;
+    rig.leftEyelid.scale.y = THREE.MathUtils.damp(rig.leftEyelid.scale.y, lidScale, lambdaBlink, safeDt);
+    rig.rightEyelid.scale.y = THREE.MathUtils.damp(rig.rightEyelid.scale.y, lidScale, lambdaBlink, safeDt);
+    rig.leftEyelid.position.y = THREE.MathUtils.damp(rig.leftEyelid.position.y, lidY, lambdaBlink, safeDt);
+    rig.rightEyelid.position.y = THREE.MathUtils.damp(rig.rightEyelid.position.y, lidY, lambdaBlink, safeDt);
+  }
 
   if (rig.leftLowerLid && rig.rightLowerLid) {
-    const lowerScale = THREE.MathUtils.clamp(0.22 + targets.eyeSquint * 0.38 + (targets.mouthSmile ?? 0) * 0.16, 0.22, 0.68);
-    const lowerY = 0.144 + (lowerScale - 0.22) * 0.008;
-    rig.leftLowerLid.scale.y = THREE.MathUtils.damp(rig.leftLowerLid.scale.y, lowerScale, lambdaFace, safeDt);
-    rig.rightLowerLid.scale.y = THREE.MathUtils.damp(rig.rightLowerLid.scale.y, lowerScale, lambdaFace, safeDt);
-    rig.leftLowerLid.position.y = THREE.MathUtils.damp(rig.leftLowerLid.position.y, lowerY, lambdaFace, safeDt);
-    rig.rightLowerLid.position.y = THREE.MathUtils.damp(rig.rightLowerLid.position.y, lowerY, lambdaFace, safeDt);
+    const almondLower = rig.leftLowerLid.userData?.almondLid as
+      | { baseY: number; baseScaleY: number }
+      | undefined;
+    if (almondLower) {
+      const sq = THREE.MathUtils.clamp(targets.eyeSquint + (targets.mouthSmile ?? 0) * 0.35, 0, 1);
+      const liftY = almondLower.baseY + sq * 0.0024;
+      rig.leftLowerLid.rotation.x = THREE.MathUtils.damp(rig.leftLowerLid.rotation.x, -sq * 0.18, lambdaFace, safeDt);
+      rig.rightLowerLid.rotation.x = THREE.MathUtils.damp(rig.rightLowerLid.rotation.x, -sq * 0.18, lambdaFace, safeDt);
+      rig.leftLowerLid.position.y = THREE.MathUtils.damp(rig.leftLowerLid.position.y, liftY, lambdaFace, safeDt);
+      rig.rightLowerLid.position.y = THREE.MathUtils.damp(rig.rightLowerLid.position.y, liftY, lambdaFace, safeDt);
+    } else {
+      const lowerScale = THREE.MathUtils.clamp(0.22 + targets.eyeSquint * 0.38 + (targets.mouthSmile ?? 0) * 0.16, 0.22, 0.68);
+      const lowerY = 0.144 + (lowerScale - 0.22) * 0.008;
+      rig.leftLowerLid.scale.y = THREE.MathUtils.damp(rig.leftLowerLid.scale.y, lowerScale, lambdaFace, safeDt);
+      rig.rightLowerLid.scale.y = THREE.MathUtils.damp(rig.rightLowerLid.scale.y, lowerScale, lambdaFace, safeDt);
+      rig.leftLowerLid.position.y = THREE.MathUtils.damp(rig.leftLowerLid.position.y, lowerY, lambdaFace, safeDt);
+      rig.rightLowerLid.position.y = THREE.MathUtils.damp(rig.rightLowerLid.position.y, lowerY, lambdaFace, safeDt);
+    }
   }
 
   rig.mouthLine.scale.y = THREE.MathUtils.damp(

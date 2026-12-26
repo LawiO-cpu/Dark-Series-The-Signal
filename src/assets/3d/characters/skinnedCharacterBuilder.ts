@@ -39,8 +39,8 @@ export interface SkinnedCharacterHandle {
   skinnedMeshes: THREE.SkinnedMesh[];
   vertexCount: number;
   triangleCount: number;
-  /** v1.54.0 / Renaissance 2.0 anatomical tier: Maren v3 prototype, sculptural v2, or baseline. */
-  anatomyProfile: 'renaissance_v3' | 'sculptural_v2' | 'baseline_skinned';
+  /** v1.54.0 / Renaissance 2.0 / Project HUMAN anatomical tier. */
+  anatomyProfile: 'human_v4' | 'renaissance_v3' | 'sculptural_v2' | 'baseline_skinned';
   syncFromRigTransforms: (rig: CharacterRig3D) => void;
   geometriesToDispose: THREE.BufferGeometry[];
   materialsToDispose: THREE.Material[];
@@ -85,6 +85,8 @@ const BONE_ORDER: SkinnedBoneName[] = [
 const BONE_INDEX: Record<SkinnedBoneName, number> = Object.fromEntries(
   BONE_ORDER.map((name, idx) => [name, idx])
 ) as Record<SkinnedBoneName, number>;
+
+export const SKINNED_BONE_INDEX: Readonly<Record<SkinnedBoneName, number>> = BONE_INDEX;
 
 function normalizeWeights(pairs: Array<[number, number]>): {
   indices: [number, number, number, number];
@@ -396,11 +398,16 @@ export function buildFlagshipSkinnedBody(
   spec: ResolvedCharacterArtSpec,
   charMats: CharacterPbrMaterials,
   quality: GraphicsPreset,
-  castShadow: boolean
+  castShadow: boolean,
+  anatomyOverride?: 'human_v4'
 ): SkinnedCharacterHandle {
   // v1.56.0 Faces, Forms & Fabrics: ALL 9 canonical characters use `sculptural_v2`
+  // Project HUMAN v4: Investigator 1986 Version B opt-in lean angular silhouette + genuine coat panels
   const isFlagshipV2 = true;
-  const anatomyProfile: SkinnedCharacterHandle['anatomyProfile'] = 'sculptural_v2';
+  const isHumanV4 = anatomyOverride === 'human_v4';
+  const anatomyProfile: SkinnedCharacterHandle['anatomyProfile'] = isHumanV4
+    ? 'human_v4'
+    : 'sculptural_v2';
 
   const radSegs = quality === 'performance' ? 14 : quality === 'cinematic' ? 28 : 22;
   const limbSegs = quality === 'performance' ? 12 : quality === 'cinematic' ? 22 : 16;
@@ -408,19 +415,24 @@ export function buildFlagshipSkinnedBody(
   const props = spec.proportions;
   const phys = PHYSIQUE_VOLUME[props.physique] ?? PHYSIQUE_VOLUME.average;
   const ageLimbTaper = props.age === 'youth' ? 0.94 : props.age === 'elder' ? 0.96 : 1.0;
-  const limbVol = phys.limb * ageLimbTaper * (props.limbThickness ?? 1.0);
-  const shoulderSlope = props.shoulderSlope;
+  // Leaner, less puffy forearms/biceps/calves on Version B
+  const limbVol = phys.limb * ageLimbTaper * (props.limbThickness ?? 1.0) * (isHumanV4 ? 0.88 : 1.0);
+  const shoulderSlope = isHumanV4 ? Math.max(1.12, props.shoulderSlope) : props.shoulderSlope;
   const postureLean = props.postureForwardLean;
   const pelvisTilt = props.pelvisTilt;
   const ribCage = props.ribCageShape ?? 1.0;
   const pelvicW = props.pelvicWidth ?? 1.0;
-  const wristOvalX = 0.86; // authentic flat-oval human wrist (narrower X than Z)
-  const wristOvalZ = 1.06;
+  const wristOvalX = isHumanV4 ? 0.82 : 0.86; // authentic flat-oval human wrist (narrower X than Z)
+  const wristOvalZ = isHumanV4 ? 1.04 : 1.06;
 
-  const hipScale = spec.hipWidthScale * pelvicW;
-  const waistScale = spec.waistTaperScale * phys.waist * 0.98;
-  const chestScale = spec.chestWidthScale * Math.min(1.08, phys.torso) * (0.94 + ribCage * 0.06);
-  const shoulderScale = spec.shoulderWidthScale;
+  const hipScale = spec.hipWidthScale * pelvicW * (isHumanV4 ? 0.92 : 1.0);
+  const waistScale = spec.waistTaperScale * phys.waist * (isHumanV4 ? 0.89 : 0.98);
+  const chestScale =
+    spec.chestWidthScale *
+    Math.min(1.08, phys.torso) *
+    (0.94 + ribCage * 0.06) *
+    (isHumanV4 ? 0.91 : 1.0);
+  const shoulderScale = spec.shoulderWidthScale * (isHumanV4 ? 0.93 : 1.0);
 
   // 1. Construct real 17-bone anatomical skeleton matching `characterRig.ts` exact metrics
   const bones = {} as Record<SkinnedBoneName, THREE.Bone>;
@@ -585,22 +597,24 @@ export function buildFlagshipSkinnedBody(
   );
   makeSkinned('skinned_neck', neckGeo, charMats.skinShadowMat);
 
-  // 4. CONTINUOUS TAILORED COAT SKIRT (weighted to pelvis + gentle leg follow, matched to garmentPattern)
+  // 4. CONTINUOUS TAILORED COAT SKIRT (skipped on `human_v4` where genuine separate garment panels attach)
   const isShort = spec.shortJacket;
-  const skirtGeo = buildTailoredCoatSkirtGeometry({
-    waistScale,
-    chestScale,
-    hipScale,
-    radialSegments: radSegs,
-    isShort,
-    bonePelvis: b.pelvis,
-    boneSpine: b.spine,
-    boneLeftHip: b.left_hip,
-    boneRightHip: b.right_hip,
-    isVoss: spec.id === 'voss',
-    garmentPattern: spec.garmentPattern,
-  });
-  makeSkinned('skinned_coat_skirt', skirtGeo, charMats.coatMat);
+  if (!isHumanV4) {
+    const skirtGeo = buildTailoredCoatSkirtGeometry({
+      waistScale,
+      chestScale,
+      hipScale,
+      radialSegments: radSegs,
+      isShort,
+      bonePelvis: b.pelvis,
+      boneSpine: b.spine,
+      boneLeftHip: b.left_hip,
+      boneRightHip: b.right_hip,
+      isVoss: spec.id === 'voss',
+      garmentPattern: spec.garmentPattern,
+    });
+    makeSkinned('skinned_coat_skirt', skirtGeo, charMats.coatMat);
+  }
 
   // 5. CONTINUOUS LEFT & RIGHT ARMS (deltoid -> biceps -> smooth cubital/elbow -> forearm -> wrist cuff)
   const buildArm = (side: 'left' | 'right') => {

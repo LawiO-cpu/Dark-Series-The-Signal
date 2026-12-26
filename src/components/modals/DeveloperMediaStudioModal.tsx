@@ -13,6 +13,7 @@ import {
   Palette,
   Sparkles,
   Unlock,
+  Upload,
   User,
   X,
 } from 'lucide-react';
@@ -21,6 +22,7 @@ import {
   PromotionalStudioPanels,
   type PromotionalTabId,
 } from '../studio/PromotionalStudioPanels';
+import { CharacterImportLab } from '../studio/CharacterImportLab';
 import {
   ASSET_MANIFEST,
   BRAND_ICONOGRAPHY,
@@ -50,6 +52,7 @@ import { downloadCardPng, type RenderedShareCard } from '../../utils/episodeShar
 
 type StudioTab =
   | PromotionalTabId
+  | 'import_lab'
   | 'brand'
   | 'covers'
   | 'social'
@@ -110,6 +113,12 @@ export const DeveloperMediaStudioModal: React.FC<DeveloperMediaStudioModalProps>
       if (previewCard?.previewUrl) URL.revokeObjectURL(previewCard.previewUrl);
     };
   }, [previewCard]);
+
+  useEffect(() => {
+    if (!isDevCreator && tab === 'import_lab') {
+      setTab('character');
+    }
+  }, [isDevCreator, tab]);
 
   if (!isOpen) return null;
 
@@ -243,6 +252,9 @@ export const DeveloperMediaStudioModal: React.FC<DeveloperMediaStudioModalProps>
     { id: 'character', label: 'Character Studio', icon: <User className="h-3.5 w-3.5" /> },
     { id: 'environment', label: 'Environment Studio', icon: <Box className="h-3.5 w-3.5" /> },
     { id: 'showcase', label: 'Showcase & Compare', icon: <Sparkles className="h-3.5 w-3.5" /> },
+    ...(isDevCreator
+      ? [{ id: 'import_lab' as const, label: 'Import Lab (Dev)', icon: <Upload className="h-3.5 w-3.5" /> }]
+      : []),
     { id: 'brand', label: 'Brand Kit', icon: <Palette className="h-3.5 w-3.5" /> },
     { id: 'covers', label: 'Key Art & Covers', icon: <ImageIcon className="h-3.5 w-3.5" /> },
     { id: 'social', label: 'Social Library', icon: <Layers className="h-3.5 w-3.5" /> },
@@ -343,6 +355,9 @@ export const DeveloperMediaStudioModal: React.FC<DeveloperMediaStudioModalProps>
               onStatus={setStatusMsg}
               onOpenPhotoMode={onOpenPhotoMode}
             />
+          )}
+          {isDevCreator && tab === 'import_lab' && (
+            <CharacterImportLab onStatus={setStatusMsg} />
           )}
           {tab === 'brand' && (
             <div className="space-y-8">

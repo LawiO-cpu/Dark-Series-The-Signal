@@ -10,6 +10,7 @@ import {
   formatRegionKey,
   getCountryName,
   getMacroRegion,
+  isGenericRelayHub,
   resolveReadableRegion,
   resolveTimezoneHub,
   roundCoarseCoord,
@@ -135,9 +136,22 @@ interface SessionEngagementRecord {
   geo: CoarseGeoHub | null;
   geoSource: GeoResolutionSource;
   sessionGeoCounted: boolean;
+  sessionGeoCountedKey?: {
+    countryName: string;
+    regionKey: string;
+    cityKey: string;
+    macroKey: string;
+    geoSource: GeoResolutionSource;
+  };
   visitedLanding: boolean;
   landingVisitCounted: boolean;
   landingGeoCounted: boolean;
+  landingGeoCountedKey?: {
+    countryName: string;
+    regionKey: string;
+    cityKey: string;
+    macroKey: string;
+  };
   startedPlayFromLanding: boolean;
   landingRegionKey: string;
   landingCountryName: string;
@@ -332,6 +346,13 @@ function incrementCounter(map: Record<string, number>, key: string, maxKeys = 12
   if (!key) return;
   if (!(key in map) && Object.keys(map).length >= maxKeys) return;
   map[key] = (map[key] || 0) + 1;
+}
+
+function decrementCounter(map: Record<string, number>, key: string): void {
+  if (!key || !(key in map)) return;
+  const next = (map[key] || 0) - 1;
+  if (next <= 0) delete map[key];
+  else map[key] = next;
 }
 
 function parseUserAgent(uaRaw: string | undefined): {
@@ -805,11 +826,15 @@ async function startServer(): Promise<void> {
       sessionRecords.set(sessionId, engagementRec);
     }
 
-    const geoQualityRank: Record<GeoResolutionSource, number> = {
-      unlocated: 0,
-      timezone_hub: 1,
-      ip_geoip: 2,
-      edge_header: 3,
+    const geoQualityScore = (geo: CoarseGeoHub | null, src: GeoResolutionSource): number => {
+      if (!geo) return 0;
+      const base: Record<GeoResolutionSource, number> = {
+        unlocated: 0,
+        timezone_hub: 10,
+        ip_geoip: 20,
+        edge_header: 30,
+      };
+      return base[src] + (isGenericRelayHub(geo) ? 0 : 5) + (geo.city ? 2 : 0);
     };
 
     session.lastSeenAt = now;
@@ -820,7 +845,9 @@ async function startServer(): Promise<void> {
       engagementRec.geo = null;
     } else if (
       resolvedGeo &&
-      (!engagementRec.geo || geoQualityRank[resolvedGeoSource] >= geoQualityRank[engagementRec.geoSource])
+      (!engagementRec.geo ||
+        geoQualityScore(resolvedGeo, resolvedGeoSource) >=
+          geoQualityScore(engagementRec.geo, engagementRec.geoSource))
     ) {
       session.geo = resolvedGeo;
       engagementRec.geo = resolvedGeo;
@@ -839,25 +866,119 @@ async function startServer(): Promise<void> {
     engagementRec.lastSeenAt = now;
     if (episodeId) engagementRec.visitedEpisodes.add(episodeId);
 
-    const recordSessionGeoOnce = (geo: CoarseGeoHub | null) => {
-      if (engagementRec.sessionGeoCounted || !geo) return;
-      engagementRec.sessionGeoCounted = true;
-      incrementCounter(countryCounts, geo.countryName);
-      incrementCounter(regionCounts, formatRegionKey(geo), 160);
-      incrementCounter(
-        macroRegionCounts,
-        geo.macroRegion || getMacroRegion(geo.countryCode),
-        24,
-      );
-      if (geo.city) {
-        incrementCounter(cityCounts, `${geo.city}, ${geo.countryCode}`, 160);
+    const syncSessionGeoCounters = (geo: CoarseGeoHub | null) => {
+      if (!geo) return;
+      const nextKey = {
+        countryName: geo.countryName,
+        regionKey: formatRegionKey(geo),
+        cityKey: geo.city ? `${geo.city}, ${geo.countryCode}` : '',
+        macroKey: geo.macroRegion || getMacroRegion(geo.countryCode),
+        geoSource: engagementRec.geoSource,
+      };
+      const prev = engagementRec.sessionGeoCountedKey;
+      if (
+        prev &&
+        prev.countryName === nextKey.countryName &&
+        prev.regionKey === nextKey.regionKey &&
+        prev.cityKey === nextKey.cityKey &&
+        prev.macroKey === nextKey.macroKey &&
+        prev.geoSource === nextKey.geoSource
+      ) {
+        return;
       }
-      geoSourceCounts[engagementRec.geoSource] = (geoSourceCounts[engagementRec.geoSource] || 0) + 1;
+      if (prev) {
+        decrementCounter(countryCounts, prev.countryName);
+        decrementCounter(regionCounts, prev.regionKey);
+        decrementCounter(macroRegionCounts, prev.macroKey);
+        if (prev.cityKey) decrementCounter(cityCounts, prev.cityKey);
+        if (geoSourceCounts[prev.geoSource] > 0) geoSourceCounts[prev.geoSource] -= 1;
+      }
+      engagementRec.sessionGeoCounted = true;
+      engagementRec.sessionGeoCountedKey = nextKey;
+      incrementCounter(countryCounts, nextKey.countryName, 250);
+      incrementCounter(regionCounts, nextKey.regionKey, 400);
+      incrementCounter(macroRegionCounts, nextKey.macroKey, 24);
+      if (nextKey.cityKey) {
+        incrementCounter(cityCounts, nextKey.cityKey, 400);
+      }
+      geoSourceCounts[nextKey.geoSource] = (geoSourceCounts[nextKey.geoSource] || 0) + 1;
+    };
+
+    const syncLandingVisitGeoCounters = (geo: CoarseGeoHub | null) => {
+      if (!geo) return;
+      const nextKey = {
+        countryName: geo.countryName,
+        regionKey: formatRegionKey(geo),
+        cityKey: geo.city ? `${geo.city}, ${geo.countryCode}` : '',
+        macroKey: geo.macroRegion || getMacroRegion(geo.countryCode),
+      };
+      const prev = engagementRec.landingGeoCountedKey;
+      if (
+        prev &&
+        prev.countryName === nextKey.countryName &&
+        prev.regionKey === nextKey.regionKey &&
+        prev.cityKey === nextKey.cityKey &&
+        prev.macroKey === nextKey.macroKey
+      ) {
+        return;
+      }
+      if (prev) {
+        decrementCounter(landingCountryCounts, prev.countryName);
+        decrementCounter(landingRegionCounts, prev.regionKey);
+        decrementCounter(landingMacroRegionCounts, prev.macroKey);
+        if (prev.cityKey) decrementCounter(landingCityCounts, prev.cityKey);
+        const prevRegConv = landingRegionConversions.get(prev.regionKey);
+        if (prevRegConv) {
+          prevRegConv.visits = Math.max(0, prevRegConv.visits - 1);
+          if (engagementRec.startedPlayFromLanding) {
+            prevRegConv.plays = Math.max(0, prevRegConv.plays - 1);
+          }
+          if (prevRegConv.visits === 0) landingRegionConversions.delete(prev.regionKey);
+        }
+        const prevCtyConv = landingCountryConversions.get(prev.countryName);
+        if (prevCtyConv) {
+          prevCtyConv.visits = Math.max(0, prevCtyConv.visits - 1);
+          if (engagementRec.startedPlayFromLanding) {
+            prevCtyConv.plays = Math.max(0, prevCtyConv.plays - 1);
+          }
+          if (prevCtyConv.visits === 0) landingCountryConversions.delete(prev.countryName);
+        }
+      }
+      engagementRec.landingGeoCounted = true;
+      engagementRec.landingGeoCountedKey = nextKey;
+      engagementRec.landingRegionKey = nextKey.regionKey;
+      engagementRec.landingCountryName = nextKey.countryName;
+      incrementCounter(landingCountryCounts, nextKey.countryName, 250);
+      incrementCounter(landingRegionCounts, nextKey.regionKey, 400);
+      incrementCounter(landingMacroRegionCounts, nextKey.macroKey, 24);
+      if (nextKey.cityKey) {
+        incrementCounter(landingCityCounts, nextKey.cityKey, 400);
+      }
+      const regConv = landingRegionConversions.get(nextKey.regionKey) ?? {
+        label: nextKey.regionKey,
+        visits: 0,
+        plays: 0,
+      };
+      regConv.visits += 1;
+      if (engagementRec.startedPlayFromLanding) regConv.plays += 1;
+      landingRegionConversions.set(nextKey.regionKey, regConv);
+
+      const ctyConv = landingCountryConversions.get(nextKey.countryName) ?? {
+        label: nextKey.countryName,
+        visits: 0,
+        plays: 0,
+      };
+      ctyConv.visits += 1;
+      if (engagementRec.startedPlayFromLanding) ctyConv.plays += 1;
+      landingCountryConversions.set(nextKey.countryName, ctyConv);
     };
 
     if (shareGeo && session.geo) {
-      // Backfill session geo counters even if session_start originally arrived unlocated
-      recordSessionGeoOnce(session.geo);
+      // Backfill & upgrade session geo counters whenever quality improves (never stuck on fallback)
+      syncSessionGeoCounters(session.geo);
+      if (engagementRec.visitedLanding) {
+        syncLandingVisitGeoCounters(session.geo);
+      }
       const bucketId = makeGeoBucketId(session.geo);
       let bucket = recentGeoBuckets.get(bucketId);
       if (!bucket) {
@@ -897,35 +1018,17 @@ async function startServer(): Promise<void> {
       const hourBucket = ensureHourlyStat(now);
       hourBucket.events += 1;
 
+      const recordSessionGeoOnce = (geo: CoarseGeoHub | null) => {
+        syncSessionGeoCounters(geo);
+      };
+
       const recordLandingVisitGeo = (geo: CoarseGeoHub | null) => {
         engagementRec.visitedLanding = true;
         if (!engagementRec.landingVisitCounted) {
           engagementRec.landingVisitCounted = true;
           totalLandingVisitsSinceBoot += 1;
         }
-        if (engagementRec.landingGeoCounted || !geo) return;
-        engagementRec.landingGeoCounted = true;
-        const regKey = formatRegionKey(geo);
-        const macroKey = geo.macroRegion || getMacroRegion(geo.countryCode);
-        engagementRec.landingRegionKey = regKey;
-        engagementRec.landingCountryName = geo.countryName;
-        incrementCounter(landingCountryCounts, geo.countryName, 120);
-        incrementCounter(landingRegionCounts, regKey, 160);
-        incrementCounter(landingMacroRegionCounts, macroKey, 24);
-        if (geo.city) {
-          incrementCounter(landingCityCounts, `${geo.city}, ${geo.countryCode}`, 160);
-        }
-        const regConv = landingRegionConversions.get(regKey) ?? { label: regKey, visits: 0, plays: 0 };
-        regConv.visits += 1;
-        landingRegionConversions.set(regKey, regConv);
-
-        const ctyConv = landingCountryConversions.get(geo.countryName) ?? {
-          label: geo.countryName,
-          visits: 0,
-          plays: 0,
-        };
-        ctyConv.visits += 1;
-        landingCountryConversions.set(geo.countryName, ctyConv);
+        syncLandingVisitGeoCounters(geo);
       };
 
       const markPlayFromLanding = () => {
@@ -1301,6 +1404,27 @@ async function startServer(): Promise<void> {
       unlocated: unlocatedSessionsCount,
     };
 
+    // Reconcile recentGeoBuckets so any hub visible on /api/network/map is guaranteed in /api/owner/stats
+    const reconciledCountries: Record<string, number> = { ...countryCounts };
+    const reconciledRegions: Record<string, number> = { ...regionCounts };
+    const reconciledCities: Record<string, number> = { ...cityCounts };
+    const reconciledMacros: Record<string, number> = { ...macroRegionCounts };
+    for (const bucket of recentGeoBuckets.values()) {
+      const weight = Math.max(1, bucket.recentSessionLastSeen.size);
+      const cc = (bucket.countryCode || '').toUpperCase();
+      const cName = bucket.countryName || getCountryName(cc);
+      const regLabel = resolveReadableRegion(bucket.region, cc, undefined, bucket.city);
+      const regKey = formatRegionKey({ region: regLabel, countryCode: cc, countryName: cName, city: bucket.city });
+      const macroKey = getMacroRegion(cc);
+      reconciledCountries[cName] = Math.max(reconciledCountries[cName] || 0, weight);
+      reconciledRegions[regKey] = Math.max(reconciledRegions[regKey] || 0, weight);
+      reconciledMacros[macroKey] = Math.max(reconciledMacros[macroKey] || 0, weight);
+      if (bucket.city) {
+        const cityKey = cc ? `${bucket.city}, ${cc}` : bucket.city;
+        reconciledCities[cityKey] = Math.max(reconciledCities[cityKey] || 0, weight);
+      }
+    }
+
     res.json({
       serverStartedAt: new Date(SERVER_STARTED_AT).toISOString(),
       uptimeSec: Math.floor((now - SERVER_STARTED_AT) / 1000),
@@ -1319,10 +1443,10 @@ async function startServer(): Promise<void> {
       osCounts,
       referrerCounts,
       channelCounts,
-      countryCounts,
-      regionCounts,
-      cityCounts,
-      macroRegionCounts,
+      countryCounts: reconciledCountries,
+      regionCounts: reconciledRegions,
+      cityCounts: reconciledCities,
+      macroRegionCounts: reconciledMacros,
       geoResolution: {
         locatedSessionsCount,
         unlocatedSessionsCount,

@@ -29,9 +29,25 @@ import {
   buildArticulatedHandGroup,
   buildFlagshipSkinnedBody,
   FLAGSHIP_SHOULDER_BASE_X,
+  SKINNED_BONE_INDEX,
   type ArticulatedHandRig,
   type SkinnedCharacterHandle,
 } from './skinnedCharacterBuilder';
+import {
+  buildHandcraftedAlmondEyes,
+  buildHumanV4HairGroup,
+  computeHandcraftedHeadLandmarks,
+  createHandcraftedEarGeometry,
+  createHandcraftedEyebrowGeometry,
+  createHandcraftedHeadGeometry,
+  createHandcraftedLipPatchGeometry,
+  createHandcraftedOralCreaseGeometry,
+  createHumanV4Materials,
+} from './handcraftedHumanCore';
+import {
+  buildPaneledTrenchCoatSkinnedMeshes,
+  buildPaneledTrenchCoatUpperAndDetails,
+} from './handcraftedCoatPanels';
 import {
   buildFlagshipHeadwear,
   buildModularWardrobeGarment,
@@ -186,8 +202,8 @@ export function buildCharacterRig3D(
     castShadow?: boolean;
     quality?: GraphicsPreset;
     forceProcedural?: boolean;
-    /** Renaissance 2.0 prototype switch (defaults to v3 prototype for `maren`, v2 for cast). */
-    characterPrototype?: 'v2' | 'v3_maren_prototype';
+    /** Renaissance 2.0 / Project HUMAN prototype switch (`v2` | `v3_maren_prototype` | `human_v4`). */
+    characterPrototype?: 'v2' | 'v3_maren_prototype' | 'human_v4';
     proportionOverrides?: Partial<CharacterProportionProfile>;
   } = {}
 ): CharacterRig3D {
@@ -261,16 +277,35 @@ export function buildCharacterRig3D(
 
   const useSkinnedFlagship = !options.forceProcedural;
   const isMarenV3 =
-    useSkinnedFlagship && archetype === 'maren' && options.characterPrototype !== 'v2';
+    useSkinnedFlagship &&
+    archetype === 'maren' &&
+    options.characterPrototype === 'v3_maren_prototype';
+  const isInvestigatorHumanV4 =
+    useSkinnedFlagship &&
+    options.characterPrototype !== 'v2' &&
+    !isMarenV3;
+  const humanV4Landmarks = isInvestigatorHumanV4 ? computeHandcraftedHeadLandmarks(spec.face) : null;
   const rigMode: CharacterRig3D['rigMode'] = useSkinnedFlagship
     ? 'skinned_skeleton'
     : 'segmented_procedural';
   const skinnedHandle: SkinnedCharacterHandle | undefined = useSkinnedFlagship
-    ? buildFlagshipSkinnedBody(spec, charMats, quality, castShadow)
+    ? buildFlagshipSkinnedBody(
+        spec,
+        charMats,
+        quality,
+        castShadow,
+        isInvestigatorHumanV4 ? 'human_v4' : undefined
+      )
     : undefined;
   const marenV3Mats = isMarenV3 ? createMarenV3Materials(spec, charMats, isEcho) : null;
   if (marenV3Mats) {
     materialsToDispose.push(...marenV3Mats.materialsToDispose);
+  }
+  const humanV4Mats = isInvestigatorHumanV4
+    ? createHumanV4Materials(spec, charMats, quality, isEcho)
+    : null;
+  if (humanV4Mats) {
+    materialsToDispose.push(...humanV4Mats.materialsToDispose);
   }
   if (skinnedHandle) {
     if (isMarenV3 && marenV3Mats) {
@@ -283,6 +318,51 @@ export function buildCharacterRig3D(
           sm.material = marenV3Mats.matteWoolCoat;
         }
       }
+    } else if (isInvestigatorHumanV4 && humanV4Mats) {
+      skinnedHandle.anatomyProfile = 'human_v4';
+      for (const sm of skinnedHandle.skinnedMeshes) {
+        if (
+          sm.name === 'skinned_torso_shoulders' ||
+          sm.name === 'skinned_left_arm' ||
+          sm.name === 'skinned_right_arm'
+        ) {
+          sm.material = humanV4Mats.woolCoatMat;
+        } else if (sm.name === 'skinned_neck') {
+          sm.material = humanV4Mats.skinShadowMat;
+        }
+      }
+      // Attach genuine separate thickness-extruded trench coat panels with localized hip weights
+      const coatPanels = buildPaneledTrenchCoatSkinnedMeshes({
+        rootGroup: skinnedHandle.rootGroup,
+        skeleton: skinnedHandle.skeleton,
+        bones: {
+          pelvis: SKINNED_BONE_INDEX.pelvis,
+          spine: SKINNED_BONE_INDEX.spine,
+          chest: SKINNED_BONE_INDEX.chest,
+          leftHip: SKINNED_BONE_INDEX.left_hip,
+          rightHip: SKINNED_BONE_INDEX.right_hip,
+        },
+        materials: humanV4Mats,
+        waistScale: spec.waistTaperScale * 0.89,
+        hipScale: spec.hipWidthScale * 0.92,
+        garmentPattern: spec.garmentPattern,
+        shortJacket: spec.shortJacket,
+        quality,
+        castShadow,
+      });
+      skinnedHandle.skinnedMeshes.push(...coatPanels.meshes);
+      skinnedHandle.geometriesToDispose.push(...coatPanels.geometriesToDispose);
+      for (const g of coatPanels.geometriesToDispose) {
+        skinnedHandle.vertexCount += g.attributes.position.count;
+        skinnedHandle.triangleCount += g.index
+          ? g.index.count / 3
+          : g.attributes.position.count / 3;
+      }
+      const baseSync = skinnedHandle.syncFromRigTransforms;
+      skinnedHandle.syncFromRigTransforms = (r: CharacterRig3D) => {
+        baseSync(r);
+        coatPanels.updateForRigPose(r);
+      };
     }
     geometriesToDispose.push(...skinnedHandle.geometriesToDispose);
     materialsToDispose.push(...skinnedHandle.materialsToDispose);
@@ -539,7 +619,19 @@ export function buildCharacterRig3D(
   coatHem.position.set(0, 0.04, 0);
   torso.add(coatHem);
 
-  if (isMarenV3 && marenV3Mats) {
+  if (isInvestigatorHumanV4 && humanV4Mats) {
+    buildPaneledTrenchCoatUpperAndDetails({
+      spec,
+      torso,
+      materials: humanV4Mats,
+      brassMat: mats.brass,
+      scarfMat,
+      cyanGlowMat: mats.radioCyanGlow,
+      quality,
+      castShadow,
+      trackGeo,
+    });
+  } else if (isMarenV3 && marenV3Mats) {
     buildMarenStructuredWardrobeGroup({
       spec,
       torso,
@@ -1065,7 +1157,7 @@ export function buildCharacterRig3D(
   scarfSeg2.position.set(0, -0.056, -0.152);
   scarfSeg1.add(scarfSeg2);
 
-  if (spec.hasScarf && !isMarenV3) {
+  if (spec.hasScarf && !isMarenV3 && !isInvestigatorHumanV4) {
     const scarfCollar = new THREE.Mesh(
       trackGeo(
         isFlagshipMaster
@@ -1150,11 +1242,13 @@ export function buildCharacterRig3D(
   // Sculpted mid-poly human head with 10 GPU morph targets on Balanced & Cinematic
   const headMorphMesh = new THREE.Mesh(
     trackGeo(
-      isMarenV3
+      isInvestigatorHumanV4
+        ? createHandcraftedHeadGeometry(f, quality)
+        : isMarenV3
         ? createMarenIndexedHeadGeometry(f, quality)
         : createSculptedHeadGeometry(f, quality)
     ),
-    skinMat
+    isInvestigatorHumanV4 && humanV4Mats ? humanV4Mats.skinMat : skinMat
   );
   headMorphMesh.name = 'head_morph_mesh';
   headMorphMesh.castShadow = castShadow;
@@ -1184,8 +1278,8 @@ export function buildCharacterRig3D(
     headGroup.add(browRidge);
   }
 
-  // Smooth sculpted nose (skipped on Maren v3 where nose bridge/tip/nostrils are integrated in head mesh!)
-  if (!isMarenV3) {
+  // Smooth sculpted nose (skipped on Maren v3 and Project HUMAN v4 where nose is integrated in head mesh!)
+  if (!isMarenV3 && !isInvestigatorHumanV4) {
     const nose = new THREE.Mesh(
       trackGeo(createSculptedNoseGeometry(f, quality)),
       skinMat
@@ -1196,17 +1290,29 @@ export function buildCharacterRig3D(
   }
 
   // Sculpted upper + lower lips with Cupid's bow + recessed dark oral parting crease
-  const baseMouthY = isMarenV3 ? MAREN_V3_LANDMARKS.mouthY : 0.088;
+  const baseMouthY = isInvestigatorHumanV4 && humanV4Landmarks
+    ? humanV4Landmarks.mouthY
+    : isMarenV3
+    ? MAREN_V3_LANDMARKS.mouthY
+    : 0.088;
   const mouthLine = new THREE.Mesh(
     trackGeo(
-      isMarenV3
+      isInvestigatorHumanV4
+        ? createHandcraftedLipPatchGeometry(f, quality)
+        : isMarenV3
         ? createMarenIntegratedLipGeometry(f, quality)
         : createSculptedLipsGeometry(quality, f)
     ),
-    isMarenV3 && marenV3Mats ? marenV3Mats.lipMat : lipMat
+    isInvestigatorHumanV4 && humanV4Mats
+      ? humanV4Mats.lipMat
+      : isMarenV3 && marenV3Mats
+      ? marenV3Mats.lipMat
+      : lipMat
   );
   mouthLine.name = 'mouth_line';
-  if (isMarenV3) {
+  if (isInvestigatorHumanV4 && humanV4Landmarks) {
+    mouthLine.position.set(0, baseMouthY, humanV4Landmarks.mouthZ);
+  } else if (isMarenV3) {
     mouthLine.position.set(0, baseMouthY, MAREN_V3_LANDMARKS.mouthZ);
   } else {
     mouthLine.position.set(0, baseMouthY, isFlagshipMaster ? 0.1155 : 0.111);
@@ -1215,28 +1321,42 @@ export function buildCharacterRig3D(
 
   const mouthCrease = new THREE.Mesh(
     trackGeo(
-      isMarenV3
+      isInvestigatorHumanV4
+        ? createHandcraftedOralCreaseGeometry(f, quality)
+        : isMarenV3
         ? createMarenOralCreaseGeometry(f, quality)
         : createSculptedMouthCreaseGeometry(quality, f)
     ),
-    mouthCreaseMat
+    isInvestigatorHumanV4 && humanV4Mats ? humanV4Mats.mouthCreaseMat : mouthCreaseMat
   );
   mouthCrease.name = 'mouth_crease';
-  if (isMarenV3) {
+  if (isMarenV3 || isInvestigatorHumanV4) {
     mouthCrease.position.set(0, 0, 0);
   } else {
     mouthCrease.position.set(0, 0.0008, isFlagshipMaster ? 0.0108 : 0.0096);
   }
   mouthLine.add(mouthCrease);
 
-  // Sculpted jaw-hugging facial hair (stubble / weathered stubble / trimmed mustache / full beard)
-  if (f.facialHair !== 'none') {
+  // Sculpted jaw-hugging facial hair (human_v4 uses painterly stubble in UV texture, keeps 3D mustache/beard for Lukas & Emil)
+  const needsSculptedFacialHair =
+    f.facialHair !== 'none' &&
+    (!isInvestigatorHumanV4 || f.facialHair === 'trimmed_mustache' || f.facialHair === 'full_beard');
+  if (needsSculptedFacialHair) {
     const fhGeo = createSculptedFacialHairGeometry(f.facialHair, f, quality);
     if (fhGeo) {
-      const fhMesh = new THREE.Mesh(trackGeo(fhGeo), facialHairMat);
+      const fhMesh = new THREE.Mesh(
+        trackGeo(fhGeo),
+        isInvestigatorHumanV4 && humanV4Mats ? humanV4Mats.hairDarkMat : facialHairMat
+      );
       fhMesh.name = 'facial_hair';
       if (f.facialHair === 'trimmed_mustache') {
-        fhMesh.position.set(0, 0.104, 0.111);
+        fhMesh.position.set(
+          0,
+          isInvestigatorHumanV4 && humanV4Landmarks ? humanV4Landmarks.mouthY + 0.0155 : 0.104,
+          isInvestigatorHumanV4 && humanV4Landmarks ? humanV4Landmarks.mouthZ - 0.002 : 0.111
+        );
+      } else if (isInvestigatorHumanV4 && humanV4Landmarks && f.facialHair === 'full_beard') {
+        fhMesh.position.set(0, humanV4Landmarks.chinY - 0.072, humanV4Landmarks.mouthZ - 0.108);
       }
       headGroup.add(fhMesh);
     }
@@ -1244,21 +1364,32 @@ export function buildCharacterRig3D(
 
   // Sculpted outer ears with helix rim, concha hollow, and character ear scale
   const earScale = f.earScale ?? 1;
-  const earOuterGeo = trackGeo(createSculptedEarGeometry(quality, earScale));
+  const earOuterGeo = trackGeo(
+    isInvestigatorHumanV4
+      ? createHandcraftedEarGeometry(quality, earScale)
+      : createSculptedEarGeometry(quality, earScale)
+  );
   const earInnerGeo = trackGeo(
     new THREE.SphereGeometry(0.011 * earScale, Math.max(6, Math.round(limbSegs * 0.5)), Math.max(6, Math.round(limbSegs * 0.5)))
   );
-  const earBaseX = isMarenV3
+  const earBaseX = isInvestigatorHumanV4 && humanV4Landmarks
+    ? humanV4Landmarks.earX
+    : isMarenV3
     ? MAREN_V3_LANDMARKS.earX
     : 0.092 * (f.faceWidth ?? 1) * (0.94 + 0.06 * f.jawWidth);
-  const earY = isMarenV3 ? MAREN_V3_LANDMARKS.earY : 0.136 + (f.earHeight ?? 0) * 0.012;
+  const earY = isInvestigatorHumanV4 && humanV4Landmarks
+    ? humanV4Landmarks.earY
+    : isMarenV3
+    ? MAREN_V3_LANDMARKS.earY
+    : 0.136 + (f.earHeight ?? 0) * 0.012;
+  const earMat = isInvestigatorHumanV4 && humanV4Mats ? humanV4Mats.skinShadowMat : skinMat;
   [-1, 1].forEach((s) => {
-    const ear = new THREE.Mesh(earOuterGeo, skinMat);
+    const ear = new THREE.Mesh(earOuterGeo, earMat);
     ear.position.set(s * earBaseX, earY, -0.002);
     ear.rotation.z = s * -0.09;
     ear.rotation.y = s * -0.22;
     headGroup.add(ear);
-    if (isHighDetail) {
+    if (isHighDetail && !isInvestigatorHumanV4) {
       const earIn = new THREE.Mesh(earInnerGeo, skinShadowMat);
       earIn.scale.set(0.4, 1.25, 0.72);
       earIn.position.set(s * (earBaseX + 0.0045 * earScale), earY, 0.002);
@@ -1266,24 +1397,40 @@ export function buildCharacterRig3D(
     }
   });
 
-  // Independent tapered arched eyebrows hugging curved supraorbital brow ridge (proud of z >= 0.112)
-  const baseBrowY = isMarenV3 ? MAREN_V3_LANDMARKS.browY : 0.174;
+  // Independent tapered arched eyebrows hugging curved supraorbital brow ridge
+  const baseBrowY = isInvestigatorHumanV4 && humanV4Landmarks
+    ? humanV4Landmarks.browY
+    : isMarenV3
+    ? MAREN_V3_LANDMARKS.browY
+    : 0.174;
   const baseBrowTilt = f.browSlantBias;
-  const eyeX = isMarenV3 ? MAREN_V3_LANDMARKS.eyeX : 0.0325 * (f.eyeSpacing ?? 1);
-  const browMat = isMarenV3 && marenV3Mats ? marenV3Mats.matteHair : hairMat;
+  const eyeX = isInvestigatorHumanV4 && humanV4Landmarks
+    ? humanV4Landmarks.eyeX
+    : isMarenV3
+    ? MAREN_V3_LANDMARKS.eyeX
+    : 0.0325 * (f.eyeSpacing ?? 1);
+  const browMat = isInvestigatorHumanV4 && humanV4Mats
+    ? humanV4Mats.hairDarkMat
+    : isMarenV3 && marenV3Mats
+    ? marenV3Mats.matteHair
+    : hairMat;
   const makeBrow = (xPos: number, side: 'left' | 'right') => {
     const browPivot = new THREE.Group();
     browPivot.name = `${side}_brow`;
     browPivot.position.set(
       xPos,
       baseBrowY,
-      isMarenV3 ? 0.1085 : isFlagshipMaster ? 0.116 : 0.112
+      isInvestigatorHumanV4 ? 0.1045 : isMarenV3 ? 0.1085 : isFlagshipMaster ? 0.116 : 0.112
     );
     browPivot.rotation.z = side === 'left' ? -baseBrowTilt : baseBrowTilt;
     headGroup.add(browPivot);
 
     const bar = new THREE.Mesh(
-      trackGeo(createSculptedEyebrowGeometry(f.browThickness, quality, side, f.browArch ?? 0)),
+      trackGeo(
+        isInvestigatorHumanV4
+          ? createHandcraftedEyebrowGeometry(f.browThickness, quality, side, f.browArch ?? 0.14)
+          : createSculptedEyebrowGeometry(f.browThickness, quality, side, f.browArch ?? 0)
+      ),
       browMat
     );
     browPivot.add(bar);
@@ -1292,81 +1439,117 @@ export function buildCharacterRig3D(
   const leftBrow = makeBrow(-eyeX, 'left');
   const rightBrow = makeBrow(eyeX, 'right');
 
-  // Anatomically scaled mature human eyeballs (eliminates oversized cartoon saucers) with upper & lower eyelids
-  const eyeSize = f.eyeSize ?? 0.94;
-  const eyeY = isMarenV3 ? MAREN_V3_LANDMARKS.eyeY : 0.151;
-  const eyeZ = isMarenV3
-    ? MAREN_V3_LANDMARKS.eyeZ
-    : 0.095 - Math.max(-0.004, Math.min(0.006, ((f.eyeDepth ?? 1) - 1) * 0.012));
-  const eyeSegs = quality === 'performance' ? 10 : quality === 'cinematic' ? 18 : 14;
-  const scleraR = 0.0132 * eyeSize;
-  const scleraGeo = trackGeo(new THREE.SphereGeometry(scleraR, eyeSegs, Math.max(8, Math.round(eyeSegs * 0.75))));
-  const irisGeo = trackGeo(new THREE.CircleGeometry(scleraR * 0.52, eyeSegs));
-  const catchlightGeo = trackGeo(new THREE.CircleGeometry(scleraR * 0.15, 8));
-  const eyelidGeo = trackGeo(
-    new THREE.SphereGeometry(scleraR * 1.12, eyeSegs, Math.max(8, Math.round(eyeSegs * 0.6)), 0, Math.PI * 2, 0, Math.PI * 0.55)
-  );
-  const lowerLidGeo = trackGeo(
-    new THREE.SphereGeometry(scleraR * 1.1, eyeSegs, Math.max(6, Math.round(eyeSegs * 0.5)), 0, Math.PI * 2, Math.PI * 0.62, Math.PI * 0.38)
-  );
-  const lashLineGeo = trackGeo(new THREE.CapsuleGeometry(0.0012, scleraR * 1.6, 2, 8));
-  lashLineGeo.rotateZ(Math.PI / 2);
+  // Anatomically scaled mature human eyeballs with fitted almond eyelids on Project HUMAN v4
+  let leftEyeBuild: { eyePivot: THREE.Group; eyelid: THREE.Mesh; lowerLid: THREE.Mesh };
+  let rightEyeBuild: { eyePivot: THREE.Group; eyelid: THREE.Mesh; lowerLid: THREE.Mesh };
+  if (isInvestigatorHumanV4 && humanV4Mats) {
+    const almondEyes = buildHandcraftedAlmondEyes({
+      headGroup,
+      spec,
+      face: f,
+      eyelidMat: humanV4Mats.skinShadowMat,
+      lashMat: humanV4Mats.hairDarkMat,
+      quality,
+      trackGeo,
+      trackMat,
+    });
+    leftEyeBuild = {
+      eyePivot: almondEyes.leftEyePivot,
+      eyelid: almondEyes.leftEyelid,
+      lowerLid: almondEyes.leftLowerLid,
+    };
+    rightEyeBuild = {
+      eyePivot: almondEyes.rightEyePivot,
+      eyelid: almondEyes.rightEyelid,
+      lowerLid: almondEyes.rightLowerLid,
+    };
+  } else {
+    const eyeSize = f.eyeSize ?? 0.94;
+    const eyeY = isMarenV3 ? MAREN_V3_LANDMARKS.eyeY : 0.151;
+    const eyeZ = isMarenV3
+      ? MAREN_V3_LANDMARKS.eyeZ
+      : 0.095 - Math.max(-0.004, Math.min(0.006, ((f.eyeDepth ?? 1) - 1) * 0.012));
+    const eyeSegs = quality === 'performance' ? 10 : quality === 'cinematic' ? 18 : 14;
+    const scleraR = 0.0132 * eyeSize;
+    const scleraGeo = trackGeo(new THREE.SphereGeometry(scleraR, eyeSegs, Math.max(8, Math.round(eyeSegs * 0.75))));
+    const irisGeo = trackGeo(new THREE.CircleGeometry(scleraR * 0.52, eyeSegs));
+    const catchlightGeo = trackGeo(new THREE.CircleGeometry(scleraR * 0.15, 8));
+    const eyelidGeo = trackGeo(
+      new THREE.SphereGeometry(scleraR * 1.12, eyeSegs, Math.max(8, Math.round(eyeSegs * 0.6)), 0, Math.PI * 2, 0, Math.PI * 0.55)
+    );
+    const lowerLidGeo = trackGeo(
+      new THREE.SphereGeometry(scleraR * 1.1, eyeSegs, Math.max(6, Math.round(eyeSegs * 0.5)), 0, Math.PI * 2, Math.PI * 0.62, Math.PI * 0.38)
+    );
+    const lashLineGeo = trackGeo(new THREE.CapsuleGeometry(0.0012, scleraR * 1.6, 2, 8));
+    lashLineGeo.rotateZ(Math.PI / 2);
 
-  const makeEye = (xPos: number, side: 'left' | 'right') => {
-    const eyePivot = new THREE.Group();
-    eyePivot.name = `${side}_eye`;
-    eyePivot.position.set(xPos, eyeY, eyeZ);
-    headGroup.add(eyePivot);
+    const makeEye = (xPos: number, side: 'left' | 'right') => {
+      const eyePivot = new THREE.Group();
+      eyePivot.name = `${side}_eye`;
+      eyePivot.position.set(xPos, eyeY, eyeZ);
+      headGroup.add(eyePivot);
 
-    const sclera = new THREE.Mesh(scleraGeo, scleraMat);
-    sclera.scale.set(1.08, 0.74, 0.78);
-    eyePivot.add(sclera);
+      const sclera = new THREE.Mesh(scleraGeo, scleraMat);
+      sclera.scale.set(1.08, 0.74, 0.78);
+      eyePivot.add(sclera);
 
-    const iris = new THREE.Mesh(irisGeo, irisMat);
-    iris.position.z = scleraR * 0.79;
-    eyePivot.add(iris);
+      const iris = new THREE.Mesh(irisGeo, irisMat);
+      iris.position.z = scleraR * 0.79;
+      eyePivot.add(iris);
 
-    // Subtle crisp corneal catchlight dot brings noir eyes to life
-    const catchlight = new THREE.Mesh(catchlightGeo, catchlightMat);
-    catchlight.position.set(scleraR * 0.18, scleraR * 0.16, scleraR * 0.83);
-    eyePivot.add(catchlight);
+      // Subtle crisp corneal catchlight dot brings noir eyes to life
+      const catchlight = new THREE.Mesh(catchlightGeo, catchlightMat);
+      catchlight.position.set(scleraR * 0.18, scleraR * 0.16, scleraR * 0.83);
+      eyePivot.add(catchlight);
 
-    // Upper eyelid shutter closing cleanly over corneal front during blink & fatigue droop
-    // Subtle character lid resting shape (negative = hooded/heavy like Voss/Jonas, positive = open like Hannah/Daniel)
-    const lidShape = typeof f.eyeLidShape === 'number' ? f.eyeLidShape : 0;
-    const lidRestScale = THREE.MathUtils.clamp(0.24 - lidShape * 0.25, 0.16, 0.36);
-    const eyelid = new THREE.Mesh(eyelidGeo, eyelidMat);
-    eyelid.name = `${side}_eyelid`;
-    eyelid.scale.set(1.1, lidRestScale, 0.88);
-    eyelid.position.set(xPos, eyeY + 0.008, eyeZ);
-    eyelid.rotation.x = 0.18;
-    headGroup.add(eyelid);
+      // Upper eyelid shutter closing cleanly over corneal front during blink & fatigue droop
+      const lidShape = typeof f.eyeLidShape === 'number' ? f.eyeLidShape : 0;
+      const lidRestScale = THREE.MathUtils.clamp(0.24 - lidShape * 0.25, 0.16, 0.36);
+      const eyelid = new THREE.Mesh(eyelidGeo, eyelidMat);
+      eyelid.name = `${side}_eyelid`;
+      eyelid.scale.set(1.1, lidRestScale, 0.88);
+      eyelid.position.set(xPos, eyeY + 0.008, eyeZ);
+      eyelid.rotation.x = 0.18;
+      headGroup.add(eyelid);
 
-    // Subtle upper lash line frames mature almond eye opening cleanly
-    const lash = new THREE.Mesh(lashLineGeo, browMat);
-    lash.position.set(xPos, eyeY + 0.0065, eyeZ + scleraR * 0.78);
-    lash.rotation.y = side === 'left' ? -0.18 : 0.18;
-    headGroup.add(lash);
+      // Subtle upper lash line frames mature almond eye opening cleanly
+      const lash = new THREE.Mesh(lashLineGeo, browMat);
+      lash.position.set(xPos, eyeY + 0.0065, eyeZ + scleraR * 0.78);
+      lash.rotation.y = side === 'left' ? -0.18 : 0.18;
+      headGroup.add(lash);
 
-    // Lower eyelid rim lifts slightly during cheek_squint / suspicion / smiles
-    const lowerLid = new THREE.Mesh(lowerLidGeo, eyelidMat);
-    lowerLid.name = `${side}_lower_lid`;
-    lowerLid.scale.set(1.08, 0.24, 0.86);
-    lowerLid.position.set(xPos, eyeY - 0.007, eyeZ);
-    headGroup.add(lowerLid);
+      // Lower eyelid rim lifts slightly during cheek_squint / suspicion / smiles
+      const lowerLid = new THREE.Mesh(lowerLidGeo, eyelidMat);
+      lowerLid.name = `${side}_lower_lid`;
+      lowerLid.scale.set(1.08, 0.24, 0.86);
+      lowerLid.position.set(xPos, eyeY - 0.007, eyeZ);
+      headGroup.add(lowerLid);
 
-    return { eyePivot, eyelid, lowerLid };
-  };
-  const leftEyeBuild = makeEye(-eyeX, 'left');
-  const rightEyeBuild = makeEye(eyeX, 'right');
+      return { eyePivot, eyelid, lowerLid };
+    };
+    leftEyeBuild = makeEye(-eyeX, 'left');
+    rightEyeBuild = makeEye(eyeX, 'right');
+  }
 
-  // Sculpted fitted Hair silhouette centered 1:1 on head cranium (0, 0.148, 0.004) — ZERO forehead clipping!
+  // Sculpted fitted Hair silhouette centered 1:1 on head cranium (0, 0.148, 0.004)
   const hairSwayGroup = new THREE.Group();
   hairSwayGroup.name = 'hair_sway_group';
   hairSwayGroup.position.set(0, 0.148, 0.004);
   headGroup.add(hairSwayGroup);
 
-  if (isMarenV3 && marenV3Mats) {
+  if (isInvestigatorHumanV4 && humanV4Mats) {
+    buildHumanV4HairGroup({
+      hairStyle: spec.hairStyle,
+      hairSwayGroup,
+      face: f,
+      hairMat: humanV4Mats.hairMat,
+      hairDarkMat: humanV4Mats.hairDarkMat,
+      brassMat: mats.brass,
+      quality,
+      castShadow,
+      trackGeo,
+    });
+  } else if (isMarenV3 && marenV3Mats) {
     buildMarenSculpturalHairGroup({
       hairSwayGroup,
       face: f,
@@ -1476,7 +1659,7 @@ export function buildCharacterRig3D(
       hairSwayGroup.add(sweep);
     }
   };
-  if (!isMarenV3) {
+  if (!isMarenV3 && !isInvestigatorHumanV4) {
     addHairStyleDetails(spec.hairStyle);
   }
 
@@ -1666,7 +1849,7 @@ export function buildCharacterRig3D(
   const makeArm = (side: 'left' | 'right', xOffset: number, isVossWatchArm = false) => {
     const shoulder = new THREE.Group();
     shoulder.name = `${side}_shoulder`;
-    shoulder.position.set(xOffset * shoulderScale, 0.39, 0);
+    shoulder.position.set(skinnedHandle ? xOffset : xOffset * shoulderScale, 0.39, 0);
     torso.add(shoulder);
 
     // Smooth anatomical shoulder cap seamlessly blending coat yoke into sleeve
@@ -1855,7 +2038,11 @@ export function buildCharacterRig3D(
     return { shoulder, elbow, wrist, handSocket, handGrip };
   };
 
-  const armBaseX = useSkinnedFlagship ? FLAGSHIP_SHOULDER_BASE_X : 0.226;
+  const armBaseX = skinnedHandle
+    ? skinnedHandle.bones.right_shoulder.position.x
+    : useSkinnedFlagship
+    ? FLAGSHIP_SHOULDER_BASE_X
+    : 0.226;
   const leftArm = makeArm('left', -armBaseX, archetype === 'voss');
   const rightArm = makeArm('right', armBaseX, false);
 
@@ -2077,6 +2264,10 @@ export function buildCharacterRig3D(
     const garment = torso.getObjectByName('wardrobe_outer_coat');
     if (garment) {
       mergeStaticMeshesByMaterial(garment, { trackGeo, castShadow, receiveShadow: true });
+    }
+    const humanV4Tailoring = torso.getObjectByName('human_v4_coat_tailoring');
+    if (humanV4Tailoring) {
+      mergeStaticMeshesByMaterial(humanV4Tailoring, { trackGeo, castShadow, receiveShadow: true });
     }
     const innerBlouse = torso.getObjectByName('maren_inner_blouse');
     if (innerBlouse) {

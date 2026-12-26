@@ -260,7 +260,9 @@ export const PromotionalStudioPanels: React.FC<PromotionalStudioPanelsProps> = (
     }
   }, [characters, selectedCharEntry]);
 
-  // Refresh live rig stats whenever character or presentation mode changes
+  const [investigatorSoloProto, setInvestigatorSoloProto] = useState<'v2' | 'human_v4'>('human_v4');
+
+  // Refresh live rig stats whenever character, prototype, or presentation mode changes
   useEffect(() => {
     if (activeTab !== 'character') return;
     const t = window.setTimeout(() => {
@@ -268,7 +270,7 @@ export const PromotionalStudioPanels: React.FC<PromotionalStudioPanelsProps> = (
       if (stats) setRigStats(stats);
     }, 120);
     return () => window.clearTimeout(t);
-  }, [activeTab, characterId, charYear, renderSettings.presentationMode]);
+  }, [activeTab, characterId, charYear, renderSettings.presentationMode, investigatorSoloProto]);
 
   useEffect(() => {
     if (selectedEnvEntry && !selectedEnvEntry.unlocked) {
@@ -780,6 +782,8 @@ export const PromotionalStudioPanels: React.FC<PromotionalStudioPanelsProps> = (
   // ============================================================================
   if (activeTab === 'character') {
     const coreLightingIds: StudioLightingPresetId[] = [
+      'sculpting_inspection',
+      'handcrafted_noir',
       'neutral_studio',
       'cinematic_noir',
       'hero_lighting',
@@ -816,6 +820,11 @@ export const PromotionalStudioPanels: React.FC<PromotionalStudioPanelsProps> = (
             animationPlaying={animationPlaying}
             renderSettings={renderSettings}
             inspectionLab={inspectionLab}
+            characterPrototype={
+              renderSettings.presentationMode === 'solo'
+                ? investigatorSoloProto
+                : undefined
+            }
           />
           {!hideControls && (
             <div className="pointer-events-none absolute left-3 top-3 flex max-w-[78%] flex-wrap items-center gap-x-2 gap-y-0.5 bg-[#070c14]/90 px-2.5 py-1 border border-white/12 font-mono text-[10px] text-slate-200">
@@ -919,6 +928,25 @@ export const PromotionalStudioPanels: React.FC<PromotionalStudioPanelsProps> = (
                     {yr}
                   </button>
                 ))}
+                {renderSettings.presentationMode === 'solo' && (
+                  <>
+                    <span className="mx-1 text-slate-600">|</span>
+                    <button
+                      type="button"
+                      onClick={() => setInvestigatorSoloProto('v2')}
+                      className={controlBtn(investigatorSoloProto === 'v2')}
+                    >
+                      Ver. A (v2)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setInvestigatorSoloProto('human_v4')}
+                      className={controlBtn(investigatorSoloProto === 'human_v4')}
+                    >
+                      Ver. B (human_v4)
+                    </button>
+                  </>
+                )}
               </div>
               {rigStats && (
                 <p className="font-mono text-[9px] text-slate-400">
@@ -942,6 +970,7 @@ export const PromotionalStudioPanels: React.FC<PromotionalStudioPanelsProps> = (
                 {(
                   [
                     ['solo', 'Solo'],
+                    ['investigator_compare', 'Cast A vs B'],
                     ['lineup', 'Lineup'],
                     ['cast_lineup', 'Cast 4'],
                     ['maren_compare', 'Maren v2/v3'],
@@ -953,7 +982,10 @@ export const PromotionalStudioPanels: React.FC<PromotionalStudioPanelsProps> = (
                     type="button"
                     onClick={() => {
                       patchRender('presentationMode', mode);
-                      if (mode === 'maren_compare') {
+                      if (mode === 'investigator_compare') {
+                        setCharLighting('sculpting_inspection');
+                        setCharExpression('neutral');
+                      } else if (mode === 'maren_compare') {
                         const def = getDefaultStudioPresentation('maren');
                         setCharacterId('maren');
                         setCharPose(def.pose);
@@ -967,6 +999,11 @@ export const PromotionalStudioPanels: React.FC<PromotionalStudioPanelsProps> = (
                   </button>
                 ))}
               </div>
+              {renderSettings.presentationMode === 'investigator_compare' && (
+                <p className="text-[10px] text-slate-400">
+                  Left: {selectedCharEntry.displayName} ({charYear}) Version A (v2 fallback) · Right: Version B (human_v4 handcrafted face, almond eyes, painterly skin, paneled coat &amp; ribbon hair).
+                </p>
+              )}
               {renderSettings.presentationMode === 'lineup' && (
                 <p className="text-[10px] text-slate-400">
                   Side-by-side scale check: Investigator &amp; Inspector H. Voss.

@@ -41,6 +41,7 @@ export interface FirestoreTelemetryRow {
 }
 
 export interface FirestoreWorldSignalRow {
+  id?: string;
   countryCode: string;
   countryName: string;
   region?: string;
@@ -49,6 +50,15 @@ export interface FirestoreWorldSignalRow {
   surface?: 'landing' | 'game';
   episodeId: string;
   createdAtMs: number;
+}
+
+export interface ReconciledWorldSignalRow extends FirestoreWorldSignalRow {
+  locationLabel: string;
+  regionKey: string;
+  countryLabel: string;
+  macroLabel: string;
+  matchStatus: 'matched' | 'upgraded' | 'solo';
+  matchedSessionId?: string;
 }
 
 export interface LandingRegionConversionRow {
@@ -357,6 +367,7 @@ export interface AggregatedCloudTelemetry {
   landingGeo: LandingGeoSummary;
   sessionGeoById: Record<string, SessionGeoSummary>;
   geoDiagnostics: CloudGeoDiagnostics;
+  reconciledWorldSignals: ReconciledWorldSignalRow[];
   arcade: Record<string, number>;
   arcadeBreakdown: ArcadeTelemetryBreakdown;
   sharesByEpisode: Record<string, number>;
@@ -424,11 +435,30 @@ export function aggregateCloudTelemetry(
       sRec.events += 1;
       if (r.referrerHost && r.referrerHost !== 'direct') sRec.channel = ch;
       if (r.episodeId) sRec.eps.add(r.episodeId);
-      if (r.countryCode && !sRec.countryCode) sRec.countryCode = r.countryCode;
-      if (r.countryName && !sRec.countryName) sRec.countryName = r.countryName;
-      if (r.region && !sRec.region) sRec.region = r.region;
-      if (r.city && !sRec.city) sRec.city = r.city;
-      if (r.macroRegion && !sRec.macroRegion) sRec.macroRegion = r.macroRegion;
+      if (r.countryCode || r.countryName || r.region || r.city) {
+        const curHasGeo = Boolean(sRec.countryCode || sRec.countryName || sRec.region || sRec.city);
+        const curIsGeneric = curHasGeo ? isGenericRelayHub(sRec) : true;
+        const nextIsGeneric = isGenericRelayHub(r);
+        const curHasCity = Boolean(sRec.city);
+        const nextHasCity = Boolean(r.city);
+        const shouldReplace =
+          !curHasGeo ||
+          (curIsGeneric && !nextIsGeneric) ||
+          (!nextIsGeneric && !curHasCity && nextHasCity);
+        if (shouldReplace) {
+          sRec.countryCode = r.countryCode || sRec.countryCode;
+          sRec.countryName = r.countryName || sRec.countryName;
+          sRec.region = r.region || sRec.region;
+          sRec.city = r.city || sRec.city;
+          sRec.macroRegion = r.macroRegion || sRec.macroRegion;
+        } else {
+          if (r.countryCode && !sRec.countryCode) sRec.countryCode = r.countryCode;
+          if (r.countryName && !sRec.countryName) sRec.countryName = r.countryName;
+          if (r.region && !sRec.region) sRec.region = r.region;
+          if (r.city && !sRec.city) sRec.city = r.city;
+          if (r.macroRegion && !sRec.macroRegion) sRec.macroRegion = r.macroRegion;
+        }
+      }
       if (
         r.eventType === 'puzzle_solved' ||
         r.eventType === 'ending_reached' ||
@@ -524,6 +554,7 @@ export function aggregateCloudTelemetry(
   // sessions stuck on a generic continent relay fallback (1-to-1, zero double-count).
   const CORRELATION_WINDOW_MS = 180_000;
   const matchedWorldIndices = new Set<number>();
+  const worldSignalMatchMap = new Map<number, { status: 'matched' | 'upgraded'; sessionId: string }>();
   let upgradedFromBeaconSessions = 0;
   const sortedSessions = [...allSessionRecords].sort((a, b) => a.minMs - b.minMs);
 
@@ -563,7 +594,56 @@ export function aggregateCloudTelemetry(
       s.macroRegion = w.macroRegion || (cc ? getMacroRegion(cc) : 'Global');
       if (hasGenericOnly) {
         upgradedFromBeaconSessions += 1;
+        worldSignalMatchMap.set(bestIdx, { status: 'upgraded', sessionId: s.sessionId });
+      } else {
+        worldSignalMatchMap.set(bestIdx, { status: 'matched', sessionId: s.sessionId });
       }
+    }
+  }
+
+  // Second pass: link remaining beacons emitted by already-located non-generic sessions
+  // (1 beacon per session, matching country + city/region within session window) so they are
+  // reported as 'matched' rather than double-counted as 'solo'.
+  const sessionsMatchedInPass1 = new Set<string>(
+    Array.from(worldSignalMatchMap.values()).map((m) => m.sessionId)
+  );
+  for (const s of sortedSessions) {
+    if (sessionsMatchedInPass1.has(s.sessionId)) continue;
+    const sCc = (s.countryCode || '').toUpperCase();
+    const sCity = (s.city || '').trim().toLowerCase();
+    const sReg = resolveReadableRegion(s.region, sCc, undefined, s.city).trim().toLowerCase();
+    if (!sCc && !sCity) continue;
+    if (isGenericRelayHub(s)) continue;
+
+    let bestIdx = -1;
+    let bestScore = Number.POSITIVE_INFINITY;
+    for (let i = 0; i < worldSignalRows.length; i += 1) {
+      if (matchedWorldIndices.has(i)) continue;
+      const w = worldSignalRows[i];
+      const withinRange =
+        w.createdAtMs >= s.minMs - CORRELATION_WINDOW_MS &&
+        w.createdAtMs <= s.maxMs + CORRELATION_WINDOW_MS;
+      if (!withinRange) continue;
+      const wCc = (w.countryCode || '').toUpperCase();
+      if (sCc && wCc && sCc !== wCc) continue;
+      const wCity = (w.city || '').trim().toLowerCase();
+      const wReg = resolveReadableRegion(w.region, wCc, undefined, w.city).trim().toLowerCase();
+      const sameCity = Boolean(sCity && wCity && sCity === wCity);
+      const sameRegionOnly = Boolean((!sCity || !wCity) && sReg && wReg && sReg === wReg);
+      if (!sameCity && !sameRegionOnly) continue;
+
+      const deltaMin = Math.abs(w.createdAtMs - s.minMs);
+      const epMatch = Boolean(w.episodeId && s.eps.has(w.episodeId));
+      const score = deltaMin - (epMatch ? 30_000 : 0);
+      if (score < bestScore) {
+        bestScore = score;
+        bestIdx = i;
+      }
+    }
+
+    if (bestIdx !== -1) {
+      matchedWorldIndices.add(bestIdx);
+      worldSignalMatchMap.set(bestIdx, { status: 'matched', sessionId: s.sessionId });
     }
   }
 
@@ -607,10 +687,9 @@ export function aggregateCloudTelemetry(
 
   // Apply all remaining unmatched historical `world_signals` beacons at full +1 weight
   const unmatchedWorldSignals: FirestoreWorldSignalRow[] = [];
+  const reconciledWorldSignals: ReconciledWorldSignalRow[] = [];
   for (let i = 0; i < worldSignalRows.length; i += 1) {
-    if (matchedWorldIndices.has(i)) continue;
     const w = worldSignalRows[i];
-    unmatchedWorldSignals.push(w);
     const cc = (w.countryCode || '').toUpperCase();
     const countryLabel = w.countryName || (cc ? getCountryName(cc) : 'Unknown Region');
     const regLabel = resolveReadableRegion(w.region, cc, undefined, w.city);
@@ -621,6 +700,27 @@ export function aggregateCloudTelemetry(
       city: w.city,
     });
     const macroLabel = w.macroRegion || (cc ? getMacroRegion(cc) : 'Global');
+    const locParts: string[] = [];
+    if (w.city) locParts.push(w.city);
+    if (regLabel && regLabel.toLowerCase() !== (w.city || '').toLowerCase()) locParts.push(regLabel);
+    if (cc) locParts.push(cc);
+    else if (countryLabel) locParts.push(countryLabel);
+    const matchInfo = worldSignalMatchMap.get(i);
+    reconciledWorldSignals.push({
+      ...w,
+      countryCode: cc,
+      countryName: countryLabel,
+      region: regLabel,
+      macroRegion: macroLabel,
+      locationLabel: locParts.join(', ') || countryLabel,
+      regionKey: regKey,
+      countryLabel,
+      macroLabel,
+      matchStatus: matchInfo ? matchInfo.status : 'solo',
+      matchedSessionId: matchInfo?.sessionId,
+    });
+    if (matchedWorldIndices.has(i)) continue;
+    unmatchedWorldSignals.push(w);
     countries[countryLabel] = (countries[countryLabel] || 0) + 1;
     regions[regKey] = (regions[regKey] || 0) + 1;
     macroRegions[macroLabel] = (macroRegions[macroLabel] || 0) + 1;
@@ -808,6 +908,7 @@ export function aggregateCloudTelemetry(
     landingGeo,
     sessionGeoById,
     geoDiagnostics,
+    reconciledWorldSignals,
     arcade,
     arcadeBreakdown,
     sharesByEpisode,

@@ -7,11 +7,13 @@ import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { BokehPass } from 'three/examples/jsm/postprocessing/BokehPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { buildEpisodeScene3D, type UnifiedScene3DHandle } from '../../assets/3d/environments/episodeScenes3D';
+import { type CharacterArchetypeId } from '../../assets/3d/characters/characterRig';
 import {
-  buildCharacterRig3D,
-  type CharacterArchetypeId,
-  type CharacterRig3D,
-} from '../../assets/3d/characters/characterRig';
+  createUnifiedCharacterAsset,
+  tryUpgradeCharacterAssetWithGltf,
+  type GltfCharacterInstance,
+  type UnifiedCharacterAssetHandle,
+} from '../../assets/3d/animations/gltfClipAdapter';
 import {
   applyMotionTargetsToRig,
   computeInvestigatorTargets,
@@ -74,22 +76,14 @@ function createContactShadowTex(): THREE.CanvasTexture {
   return new THREE.CanvasTexture(c);
 }
 
-function disposeRig(rig: CharacterRig3D | null): void {
-  if (!rig) return;
-  for (const g of rig.geometriesToDispose) {
-    try {
-      g.dispose();
-    } catch {
-      // ignore
-    }
-  }
-  for (const m of rig.materialsToDispose) {
-    try {
-      m.dispose();
-    } catch {
-      // ignore
-    }
-  }
+function disposeCharacterAsset(
+  scene: THREE.Scene | null,
+  asset: UnifiedCharacterAssetHandle | null,
+  gltf: GltfCharacterInstance | null
+): void {
+  if (scene && gltf) scene.remove(gltf.scene);
+  if (scene && asset) scene.remove(asset.rig.root);
+  asset?.dispose();
 }
 
 export const EnvironmentStudioViewport = forwardRef<
@@ -123,7 +117,8 @@ export const EnvironmentStudioViewport = forwardRef<
   const bokehPassRef = useRef<BokehPass | null>(null);
   const matsRef = useRef<NoirMaterialLibrary | null>(null);
   const envHandleRef = useRef<UnifiedScene3DHandle | null>(null);
-  const rigRef = useRef<CharacterRig3D | null>(null);
+  const charAssetRef = useRef<UnifiedCharacterAssetHandle | null>(null);
+  const charGltfRef = useRef<GltfCharacterInstance | null>(null);
   const contactTexRef = useRef<THREE.CanvasTexture | null>(null);
   const lightsRef = useRef<{
     key: THREE.DirectionalLight;
@@ -416,38 +411,51 @@ export const EnvironmentStudioViewport = forwardRef<
         });
       }
 
-      // Optional character-in-environment subtle idle animation
-      const rig = rigRef.current;
-      if (rig) {
-        rig.root.visible = s.includeCharacter && s.renderSettings.showCharacter;
-        if (rig.root.visible) {
-          const targets =
-            s.characterId === 'investigator'
-              ? computeInvestigatorTargets({
-                  pose: 'idle',
-                  stridePhase: 0,
-                  breathPhase: timeSec * 1.25,
-                  flashlightOn: true,
-                  archetype: 'investigator',
-                  expression: 'curiosity',
-                  timeSec,
-                })
-              : computeNpcTargets({
-                  archetype: s.characterId,
-                  breathPhase: timeSec * 1.3,
-                  timeSec,
-                  expression: 'neutral',
-                  isTalking: false,
-                  isEcho: s.characterId === 'operator',
-                  emote: 'idle',
-                  idleActivity: s.characterId === 'operator' ? 'echo_float' : 'stand',
-                });
-          applyMotionTargetsToRig(rig, targets, dt, 'right', {
-            showFlashlight: s.characterId === 'investigator',
-            flashlightOn: s.characterId === 'investigator',
-            showRadio: false,
-          });
-          rig.root.rotation.y = Math.PI * 0.18;
+      // Optional character-in-environment subtle idle animation (procedural fallback + optional GLB)
+      const asset = charAssetRef.current;
+      if (asset) {
+        const rig = asset.rig;
+        const shouldShow = s.includeCharacter && s.renderSettings.showCharacter;
+        const gltfInst = charGltfRef.current;
+        if (gltfInst) {
+          rig.root.visible = false;
+          gltfInst.scene.visible = shouldShow;
+          if (shouldShow) {
+            gltfInst.scene.position.copy(rig.root.position);
+            gltfInst.scene.rotation.y = Math.PI * 0.18;
+            gltfInst.update('idle', dt, 1);
+          }
+        } else {
+          rig.root.visible = shouldShow;
+          if (shouldShow) {
+            const targets =
+              s.characterId === 'investigator'
+                ? computeInvestigatorTargets({
+                    pose: 'idle',
+                    stridePhase: 0,
+                    breathPhase: timeSec * 1.25,
+                    flashlightOn: true,
+                    archetype: 'investigator',
+                    expression: 'curiosity',
+                    timeSec,
+                  })
+                : computeNpcTargets({
+                    archetype: s.characterId,
+                    breathPhase: timeSec * 1.3,
+                    timeSec,
+                    expression: 'neutral',
+                    isTalking: false,
+                    isEcho: s.characterId === 'operator',
+                    emote: 'idle',
+                    idleActivity: s.characterId === 'operator' ? 'echo_float' : 'stand',
+                  });
+            applyMotionTargetsToRig(rig, targets, dt, 'right', {
+              showFlashlight: s.characterId === 'investigator',
+              flashlightOn: s.characterId === 'investigator',
+              showRadio: false,
+            });
+            rig.root.rotation.y = Math.PI * 0.18;
+          }
         }
       }
 
@@ -472,8 +480,9 @@ export const EnvironmentStudioViewport = forwardRef<
       controls.dispose();
       envHandleRef.current?.dispose();
       envHandleRef.current = null;
-      disposeRig(rigRef.current);
-      rigRef.current = null;
+      disposeCharacterAsset(scene, charAssetRef.current, charGltfRef.current);
+      charAssetRef.current = null;
+      charGltfRef.current = null;
       matsRef.current?.dispose();
       matsRef.current = null;
       contactTexRef.current?.dispose();
@@ -524,23 +533,39 @@ export const EnvironmentStudioViewport = forwardRef<
     scene.add(built.root);
     envHandleRef.current = built;
 
-    // Also rebuild optional character-in-environment rig with fresh era materials
-    if (rigRef.current) {
-      scene.remove(rigRef.current.root);
-      disposeRig(rigRef.current);
-      rigRef.current = null;
-    }
+    // Also rebuild optional character-in-environment via shared hybrid asset provider
+    let cancelled = false;
+    disposeCharacterAsset(scene, charAssetRef.current, charGltfRef.current);
+    charAssetRef.current = null;
+    charGltfRef.current = null;
     if (includeCharacter && contactTexRef.current) {
-      const rig = buildCharacterRig3D(characterId, year, mats, contactTexRef.current, {
+      const charAsset = createUnifiedCharacterAsset({
+        archetype: characterId,
+        year,
+        mats,
+        contactShadowTex: contactTexRef.current,
         isEcho: characterId === 'operator',
         castShadow: !isSoftRef.current,
         quality: isSoftRef.current ? 'performance' : 'cinematic',
       });
-      rig.root.position.set(-0.25, 0, 1.35);
-      rig.root.rotation.y = Math.PI * 0.18;
-      scene.add(rig.root);
-      rigRef.current = rig;
+      charAsset.rig.root.position.set(-0.25, 0, 1.35);
+      charAsset.rig.root.rotation.y = Math.PI * 0.18;
+      scene.add(charAsset.rig.root);
+      charAssetRef.current = charAsset;
+      void tryUpgradeCharacterAssetWithGltf(charAsset, {
+        castShadow: !isSoftRef.current,
+        isCancelled: () => cancelled,
+        onAttached: (inst) => {
+          inst.scene.position.copy(charAsset.rig.root.position);
+          inst.scene.rotation.y = Math.PI * 0.18;
+          scene.add(inst.scene);
+          charGltfRef.current = inst;
+        },
+      });
     }
+    return () => {
+      cancelled = true;
+    };
   }, [episodeId, roomId, year, includeCharacter, characterId]);
 
   // 3. Apply lighting profile & independent studio rendering controls
